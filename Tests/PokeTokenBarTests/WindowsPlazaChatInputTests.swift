@@ -127,6 +127,29 @@ import XCTest
         XCTAssertEqual(r.input.counts.refused, 1)
     }
 
+    /// A line that is taken while the field stays (a guess in the drawing quiz): emptied, the megaphone off, the keyboard kept, and the next
+    /// line is whole.
+    func testClearEmptiesTheLineAndKeepsTheField() async throws {
+        let r = try rig()
+        r.input.onSubmit = { [weak input = r.input] in r.box.sent.append($0); input?.clear(); return false }
+        key(r, 0x09)
+        XCTAssertTrue(r.input.isLoud, "test precondition")
+        type(r, "배")
+        key(r, 0x0D)
+        XCTAssertEqual(r.box.sent, ["배"])
+        XCTAssertTrue(r.input.isOpen)
+        XCTAssertEqual(r.box.closes, 0)
+        XCTAssertEqual(r.input.text, "")
+        XCTAssertFalse(r.input.isLoud, "the next line starts as an ordinary line")
+        type(r, "감")
+        key(r, 0x0D)
+        XCTAssertEqual(r.box.sent, ["배", "감"])
+        XCTAssertTrue(r.input.isOpen)
+        r.input.close()
+        r.input.clear()
+        XCTAssertFalse(r.input.isOpen, "clearing a closed line opens nothing")
+    }
+
     func testEnterWhileComposingOnlyFinishesTheSyllable() async throws {
         let r = try rig()
         compose(r, ["ㅎ", "하"])

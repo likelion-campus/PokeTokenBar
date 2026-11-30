@@ -1,4 +1,7 @@
 import XCTest
+#if os(macOS)
+import AppKit
+#endif
 @testable import PokeTokenBar
 
 private struct EmptyFetcher: PlazaSpriteFetching {
@@ -30,6 +33,9 @@ private struct EmptyFetcher: PlazaSpriteFetching {
         text = ""
         onClose?()
     }
+
+    /// The line was taken and the field stays for the next one.
+    func clear() { text = "" }
 
     func type(_ line: String) { text = line }
 
@@ -388,6 +394,249 @@ final class PlazaDrawControllerTests: XCTestCase {
         XCTAssertTrue(w.input.submit())
         XCTAssertEqual(sentChats(w), ["과일이야"])
     }
+
+    // MARK: - Guessing
+
+    /// A teammate (the first drawer) is drawing and I have opened the chat line to guess.
+    private func guessing(_ w: World) async {
+        await lock(w, first: w.b.id)
+        await beginEntry(w)
+        await teammateSetsWord(w, w.b)
+        press(w.c, returnKey)
+        XCTAssertTrue(w.input.isOpen, "test precondition")
+        XCTAssertEqual(w.input.purpose, .chat, "test precondition")
+    }
+
+    func testAGuessLeavesTheLineOpenAndEmptyForTheNextGuess() async {
+        let w = await world()
+        await guessing(w)
+        w.input.type("배")
+        XCTAssertFalse(w.input.submit(), "the field is not closed")
+        XCTAssertTrue(w.input.isOpen, "the next guess is typed straight away: a closed field sends its letters to the plaza's shortcut keys")
+        XCTAssertEqual(w.input.text, "", "the guess is out of the line")
+        XCTAssertEqual(sentChats(w), ["배"])
+        now += 1
+        w.input.type("감")
+        w.input.submit()
+        XCTAssertTrue(w.input.isOpen)
+        XCTAssertEqual(w.input.text, "")
+        XCTAssertEqual(sentChats(w), ["배", "감"])
+        w.input.close()   // Esc
+        XCTAssertFalse(w.input.isOpen, "Esc still closes it")
+    }
+
+    /// The habit from the chat (Enter opens the line again) must not close the line that is already open.
+    func testEnterOnAnEmptyGuessLineKeepsItOpen() async {
+        let w = await world()
+        await guessing(w)
+        XCTAssertFalse(w.input.submit())
+        XCTAssertTrue(w.input.isOpen)
+        w.input.type("   ")
+        XCTAssertFalse(w.input.submit())
+        XCTAssertTrue(w.input.isOpen)
+        XCTAssertEqual(sentChats(w), [])
+    }
+
+    func testAGuessSentTooSoonStaysInTheLine() async {
+        let w = await world()
+        await guessing(w)
+        w.input.type("배")
+        w.input.submit()
+        w.input.type("감")   // within the chat's interval
+        XCTAssertFalse(w.input.submit())
+        XCTAssertEqual(w.input.text, "감", "the line is not emptied when nothing was sent")
+        XCTAssertEqual(sentChats(w), ["배"])
+    }
+
+    func testALineSentWhenNoGuessCanBeMadeClosesTheField() async {
+        let w = await world()
+        await lock(w, first: w.b.id)
+        await beginEntry(w)   // the drawer is still choosing the word
+        press(w.c, returnKey)
+        w.input.type("기대돼")
+        XCTAssertTrue(w.input.submit())
+        XCTAssertFalse(w.input.isOpen, "nothing is being drawn: a chat line as always")
+        XCTAssertEqual(sentChats(w), ["기대돼"])
+    }
+
+    func testTheDrawersOwnLineClosesTheField() async {
+        let w = await world()
+        await myDrawing(w)
+        press(w.c, returnKey)
+        w.input.type("어렵다")
+        XCTAssertTrue(w.input.submit())
+        XCTAssertFalse(w.input.isOpen)
+    }
+
+    func testAWatchersLineClosesTheField() async {
+        let w = await world()
+        await lock(w, first: w.b.id, meJoins: false)
+        await beginEntry(w)
+        await teammateSetsWord(w, w.b)
+        press(w.c, returnKey)
+        w.input.type("배")
+        XCTAssertTrue(w.input.submit(), "a watcher cannot guess")
+        XCTAssertFalse(w.input.isOpen)
+    }
+
+    private func drawer(_ w: World) -> String? {
+        w.c.gameState?.draw.flatMap { $0.order.indices.contains($0.turn) ? $0.order[$0.turn] : nil }
+    }
+
+    /// Teammates draw and nobody solves it, with `during` run in each drawing, until the turn that just ended leaves me as the next drawer
+    /// (its result is showing).
+    private func teammatesDrawUntilIAmNext(_ w: World, during: () -> Void) async {
+        for _ in 0..<3 {
+            guard let who = w.others.first(where: { $0.id == drawer(w) }) else { break }
+            await teammateSetsWord(w, who)
+            now += 1
+            during()
+            now += PlazaDraw.drawSeconds + 1
+            await sync(w)
+            if drawer(w) == w.me.id { return }
+            now += PlazaDraw.revealSeconds + 1
+            await sync(w)
+        }
+        XCTFail("test precondition: my turn comes")
+    }
+
+    /// The line kept open for guesses must not hold my own word field back when my turn comes: the first step of my entry opens the word
+    /// field, and the board never asks me to close a chat line I did not open.
+    func testTheLineKeptForGuessesMakesWayForMyWordField() async {
+        let w = await world()
+        await lock(w, first: w.b.id)
+        await beginEntry(w)
+        await teammatesDrawUntilIAmNext(w) {
+            if !w.input.isOpen { press(w.c, returnKey) }
+            w.input.type("배")
+            XCTAssertFalse(w.input.submit(), "test precondition: the line was kept open")
+        }
+        XCTAssertTrue(w.input.isOpen, "the turn's end does not close the line under the fingers")
+        XCTAssertEqual(w.input.purpose, .chat)
+        w.input.type("아깝")   // half a line typed while the result shows
+        now += PlazaDraw.revealSeconds + 1
+        w.c.advanceGame()   // one step: my entry begins
+        XCTAssertNotNil(w.c.gameState?.draw?.entryAt, "test precondition: my entry began")
+        XCTAssertTrue(w.input.isOpen)
+        XCTAssertEqual(w.input.purpose, .quizWord, "the word field took the place of the kept line")
+        XCTAssertEqual(w.input.text, "", "and starts empty")
+        XCTAssertEqual(w.c.drawBoard?.cover, L(.ko).plazaDrawMyEntry(seconds: Int(PlazaDraw.wordSeconds)),
+                       "not for one step does the board ask for a chat line to be closed")
+        XCTAssertEqual(sentChats(w).filter { $0 != "배" }, [], "the half line was not sent")
+    }
+
+    /// A chat line I opened myself after the guessing still makes my word field wait: only the line a guess kept open makes way.
+    func testAChatLineOpenedAfterTheKeptLineWasClosedStillHoldsTheWordField() async {
+        let w = await world()
+        await lock(w, first: w.b.id)
+        await beginEntry(w)
+        await teammatesDrawUntilIAmNext(w) {
+            if !w.input.isOpen { press(w.c, returnKey) }
+            w.input.type("배")
+            XCTAssertFalse(w.input.submit(), "test precondition: the line was kept open")
+            w.input.close()   // Esc
+        }
+        press(w.c, returnKey)
+        w.input.type("안녕")
+        now += PlazaDraw.revealSeconds + 1
+        await sync(w)
+        XCTAssertNotNil(w.c.gameState?.draw?.entryAt, "test precondition: my entry began")
+        XCTAssertEqual(w.input.purpose, .chat)
+        XCTAssertEqual(w.input.text, "안녕", "my chat line is not thrown away")
+        XCTAssertEqual(w.c.drawBoard?.cover, L(.ko).plazaDrawMyEntryAfterChat(seconds: Int(PlazaDraw.wordSeconds)))
+    }
+
+    /// A line the kept line turned into (sent as plain chat between turns) is an ordinary chat line again.
+    func testAfterTheTurnTheKeptLineSendsAndClosesAsAChatLine() async {
+        let w = await world()
+        await guessing(w)
+        w.input.type("배")
+        w.input.submit()
+        now += PlazaDraw.drawSeconds + 1
+        await sync(w)
+        XCTAssertNotNil(w.c.gameState?.draw?.last, "test precondition: the turn ended")
+        XCTAssertTrue(w.input.isOpen)
+        w.input.type("아깝다")
+        XCTAssertTrue(w.input.submit())
+        XCTAssertFalse(w.input.isOpen)
+    }
+
+    #if os(macOS)
+    /// The same through the real window and the real field (built, never shown): a guess leaves the field's own editor in place with the keyboard,
+    /// and neither Enter nor Tab on the emptied line closes it.
+    func testGuessingThroughTheRealFieldKeepsItsEditor() async throws {
+        let me = node("나")
+        let others = [node("가"), node("다")]
+        let prefs = PlazaPreferences(defaults: TestDefaults.make(suite: "plaza.draw.prefs.\(UUID())"))
+        prefs.saveLastTile(TilePoint(x: 10, y: 6))
+        let autosave = "PlazaDrawControllerTests.\(UUID())"
+        let shell = PlazaMacWindow(autosaveName: autosave, styleMask: [.borderless], front: { _ in })
+        let c = PlazaWindowController(preferences: prefs, loader: PlazaCharacterLoader(fetcher: EmptyFetcher()),
+                                      nickname: { "나" }, memberID: { me.settings.memberID },
+                                      subject: { .init(speciesID: 25, isShiny: false) },
+                                      myRosterEntry: { nil }, session: me.session, clock: { [unowned self] in now },
+                                      renderCheckSleep: Self.park, focusTickSleep: Self.park,
+                                      dittoLoopSleep: ParkedDitto.loopSleep, dittoSeed: { ParkedDitto.seed },
+                                      shell: shell)
+        c.show()
+        defer {
+            shell.stopPresenting()
+            shell.dismantle()
+            c.handleClose()
+            NSWindow.removeFrame(usingName: autosave)
+        }
+        var peers: [String: TeamPeerID] = [:]
+        var links: [FakeConnection] = []
+        for o in others {
+            let link = hub.connect(me.transport, to: o.transport)
+            links.append(link)
+            peers[o.id] = link.peerID(on: me.transport)
+        }
+        hub.connect(others[0].transport, to: others[1].transport)
+        await settle()
+        for (i, o) in others.enumerated() {
+            o.session.updatePlazaPosition(inPlaza: true, tile: TilePoint(x: 11 + i, y: 6), facing: .left, isWalking: false, isFlushed: false)
+        }
+        await settle()
+        let w = World(c: c, me: me, others: others, input: PlazaTypingChatInput(), peers: peers, links: links)
+        let input = try XCTUnwrap(c.chatInputForTesting as? PlazaChatInput)
+        let window = try XCTUnwrap(shell.windowForTesting)
+        func editor() throws -> NSTextView { try XCTUnwrap(input.field.currentEditor() as? NSTextView) }
+        func enter() throws { try editor().doCommand(by: #selector(NSResponder.insertNewline(_:))) }
+
+        await lock(w, first: w.b.id)
+        await beginEntry(w)
+        await teammateSetsWord(w, w.b)
+        press(c, returnKey)
+        XCTAssertTrue(input.isOpen, "test precondition")
+        let first = try editor()
+        first.insertText("배", replacementRange: first.selectedRange())
+        try enter()
+        XCTAssertEqual(sentChats(w), ["배"])
+        XCTAssertTrue(input.isOpen)
+        XCTAssertFalse(input.view.isHidden)
+        XCTAssertTrue(window.firstResponder === (try editor()), "the field keeps the keyboard")
+        XCTAssertEqual(try editor().string, "")
+        try enter()   // the chat's habit: Enter to open the line again
+        XCTAssertTrue(input.isOpen, "Enter on the empty line does not close it")
+        try editor().doCommand(by: #selector(NSResponder.insertTab(_:)))
+        XCTAssertTrue(input.isLoud)
+        XCTAssertTrue(input.isOpen, "nor does the megaphone on the empty line")
+        try editor().doCommand(by: #selector(NSResponder.insertTab(_:)))
+        XCTAssertFalse(input.isLoud)
+        XCTAssertTrue(window.firstResponder === (try editor()))
+        now += 1
+        let second = try editor()
+        second.setMarkedText("ㄱ", selectedRange: NSRange(location: 1, length: 0), replacementRange: second.selectedRange())
+        second.insertText("감", replacementRange: second.markedRange())
+        try enter()
+        XCTAssertEqual(sentChats(w), ["배", "감"], "the second guess is whole")
+        XCTAssertTrue(input.isOpen)
+        try editor().doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        XCTAssertFalse(input.isOpen, "Esc closes it")
+        XCTAssertTrue(window.firstResponder === shell.skViewForTesting, "and the plaza has the keys again")
+    }
+    #endif
 
     // MARK: - Strokes out
 

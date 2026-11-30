@@ -69,6 +69,8 @@ import Foundation
         }
     }
 
+    func clear() { isLoud = false }
+
     func close() {
         purpose = .chat
         guard isOpen else { return }

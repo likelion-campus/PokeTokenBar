@@ -102,6 +102,64 @@ final class PlazaChatInputTests: XCTestCase {
         w.contentView = nil
     }
 
+    /// A line that is taken while the field stays (a guess in the drawing quiz): the same editor goes on, emptied, and the next letters land in it.
+    func testClearEmptiesTheLineAndKeepsTheEditor() throws {
+        let (i, box) = input()
+        let (w, editor) = try editing(i)
+        i.onSubmit = { [weak i] in box.sent.append($0); i?.clear(); return false }
+        editor.insertText("배", replacementRange: editor.selectedRange())
+        editor.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        XCTAssertTrue(i.isLoud, "test precondition")
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(box.sent, ["배"])
+        XCTAssertTrue(i.isOpen)
+        XCTAssertEqual(box.closes, 0)
+        XCTAssertTrue(i.field.currentEditor() === editor, "the field is still being edited by the same editor")
+        XCTAssertTrue(w.firstResponder === editor, "and still has the keyboard")
+        XCTAssertEqual(editor.string, "")
+        XCTAssertEqual(i.field.stringValue, "")
+        XCTAssertFalse(i.isLoud, "the next line starts as an ordinary line")
+        editor.setMarkedText("ㄱ", selectedRange: NSRange(location: 1, length: 0), replacementRange: editor.selectedRange())
+        editor.insertText("감", replacementRange: editor.markedRange())
+        editor.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(box.sent, ["배", "감"], "the next line is whole: nothing of the first is left in it")
+        XCTAssertTrue(i.isOpen)
+        XCTAssertEqual(box.closes, 0)
+        i.close()
+        i.clear()
+        XCTAssertFalse(i.isOpen, "clearing a closed line opens nothing")
+        w.contentView = nil
+    }
+
+    /// AppKit ends the editing of an EMPTY field when its placeholder changes (and goes on editing it). The megaphone changes the placeholder:
+    /// Tab on a line just opened closed the line.
+    func testTabOnAnEmptyLineKeepsTheLineOpen() throws {
+        let (i, box) = input()
+        let (w, editor) = try editing(i)
+        XCTAssertEqual(editor.string, "", "test precondition: nothing typed yet")
+        editor.doCommand(by: #selector(NSResponder.insertTab(_:)))
+        XCTAssertTrue(i.isLoud)
+        XCTAssertTrue(i.isOpen, "the megaphone does not close the line")
+        XCTAssertEqual(box.closes, 0)
+        XCTAssertFalse(i.view.isHidden)
+        XCTAssertTrue(w.firstResponder === i.field.currentEditor(), "the field keeps the keyboard")
+        let now = try XCTUnwrap(i.field.currentEditor() as? NSTextView)
+        now.insertText("모여", replacementRange: now.selectedRange())
+        now.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+        XCTAssertEqual(box.sent, ["모여"], "and the line typed after it is sent")
+        w.contentView = nil
+    }
+
+    /// Leaving the field for another view still closes it (a click on the map).
+    func testLeavingTheFieldStillClosesIt() throws {
+        let (i, box) = input()
+        let (w, _) = try editing(i)
+        XCTAssertTrue(w.makeFirstResponder(nil))
+        XCTAssertFalse(i.isOpen)
+        XCTAssertEqual(box.closes, 1)
+        w.contentView = nil
+    }
+
     func testEnterWhileComposingOnlyFinishesTheSyllable() throws {
         let (i, box) = input()
         let (w, editor) = try editing(i)
