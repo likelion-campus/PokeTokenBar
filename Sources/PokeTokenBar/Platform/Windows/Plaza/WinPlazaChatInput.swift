@@ -237,6 +237,14 @@ import WinSDK
         onClose?()
     }
 
+    /// The line was taken and the field stays open for the next one (a guess in the drawing quiz): emptied, the megaphone off. The
+    /// field keeps the keyboard.
+    func clear() {
+        guard isOpen else { return }
+        bar.isLoud = false
+        resetField()
+    }
+
     /// The field takes the keyboard (the controller's `focusChatInput`, and the window getting active again with the line open).
     @discardableResult
     func focus() -> Bool {

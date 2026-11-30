@@ -25,6 +25,8 @@ import AppKit
     /// 지금 키가 눌린 채 반복 중인지. 테스트에서 바꿔 끼운다.
     var isKeyRepeating: () -> Bool = { NSApp.currentEvent?.isARepeat == true }
     private(set) var isOpen = false
+    /// 안내 글을 바꾸는 중이다. 이때 오는 편집 종료 알림은 무시한다(`controlTextDidEndEditing`).
+    private var isChangingPlaceholder = false
     /// 무엇을 받는 입력창인지. 열기 전에 정하고, 닫으면 `.chat`으로 돌아온다. 제시어는 확성기·이모지 없이 12자까지.
     var purpose: PlazaChatInputPurpose = .chat {
         didSet { refreshLoud(); emojiButton.isHidden = purpose != .chat }
@@ -127,6 +129,19 @@ import AppKit
         onClose?()
     }
 
+    /// The line was taken and the field stays open for the next one (a guess in the drawing quiz). The text goes through the
+    /// editor: the field keeps it and the keyboard.
+    func clear() {
+        guard isOpen else { return }
+        isLoud = false
+        if let editor = field.currentEditor() as? NSTextView {
+            if editor.hasMarkedText() { editor.unmarkText() }
+            editor.string = ""
+        } else {
+            field.stringValue = ""
+        }
+    }
+
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
@@ -155,9 +170,11 @@ import AppKit
         let l = L(.ko)
         let placeholder = purpose == .quizWord ? l.plazaDrawWordPlaceholder
             : isLoud ? l.plazaLoudPlaceholder : l.plazaChatPlaceholder
+        isChangingPlaceholder = true
         field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
             .font: PlazaResources.font(.body), .foregroundColor: NSColor.white.withAlphaComponent(0.6),
         ])
+        isChangingPlaceholder = false
         view.layer?.borderColor = isLoud ? CGColor(srgbRed: 0xF0 / 255, green: 0x8A / 255, blue: 0x24 / 255, alpha: 1)
             : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.5)
     }
@@ -201,7 +218,10 @@ import AppKit
     }
 
     /// 지도를 눌러 입력창을 벗어나면 닫는다. 닫지 않으면 Esc가 입력창 대신 광장을 닫는다.
+    /// 빈 입력칸의 안내 글을 바꾸면 AppKit이 편집을 끝냈다고 알린 뒤 그대로 이어서 편집한다(글이 있으면 알리지 않는다). 그 알림은
+    /// 입력창을 벗어난 것이 아니므로 닫지 않는다: 막 연 입력창에서 Tab(확성기)을 누르면 입력창이 닫혔다.
     func controlTextDidEndEditing(_ notification: Notification) {
+        if isChangingPlaceholder { return }
         close()
     }
 }

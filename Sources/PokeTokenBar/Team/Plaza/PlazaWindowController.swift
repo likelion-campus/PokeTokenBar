@@ -400,6 +400,7 @@ import Observation
         self.chatInput.onClose = { [weak self] in
             guard let self else { return }
             self.quiz.note = nil
+            self.quiz.keptLine = false
             self.shell.setChatLogAboveInput(false)
             refreshHint()
             self.shell.focusScene()
@@ -715,7 +716,12 @@ import Observation
     /// 내 말풍선은 바로 띄운다. 보낼 글이 없으면 true(입력창을 닫는다), 너무 빠르면 false(글을 남겨 둔다).
     private func submitChat(_ raw: String) -> Bool {
         if chatInput.purpose == .quizWord { return submitWord(raw) }
-        guard let scene, let text = TeamChat.prepared(raw) else { return true }
+        guard let scene else { return true }
+        // While I guess in the drawing quiz the line stays open: a field that closed after every guess sent the next guess's
+        // letters to the plaza's keys (photo mode, the dance, the game menu). Enter on an empty line does not close it either.
+        let guessing = isGuessing
+        if guessing { quiz.keptLine = true }
+        guard let text = TeamChat.prepared(raw) else { return !guessing }
         if game.blocksOwnLine(text) {   // the drawer may not give the word away
             showBanner(L(.ko).plazaDrawOwnWordBlocked)
             return false
@@ -733,7 +739,9 @@ import Observation
         chatLog.append(time: now, name: nickname(), text: text, color: scene.nameColor, isLoud: loud)
         session?.sendChat(text, loud: loud)
         if loud { showMegaphoneBanner(L(.ko).teamMegaphoneNotice(nickname: nickname(), text: text)) }
-        return true
+        guard guessing else { return true }
+        chatInput.clear()
+        return false
     }
 
     /// 떠 있는 동안 또 뛰지 않는다.
@@ -3008,6 +3016,8 @@ fileprivate struct DrawQuiz {
     var wordTurn: Key?
     /// Why the word was refused; shown as the hint while the word field is open.
     var note: String?
+    /// The open chat line was kept open by a guess (it would have closed as a chat line does): it makes way for my word field.
+    var keptLine = false
 }
 
 extension PlazaWindowController {
@@ -3032,8 +3042,14 @@ extension PlazaWindowController {
     fileprivate var wordEntryWait: PlazaGameView.EntryWait? {
         guard isWordEntryOn, !(chatInput.isOpen && chatInput.purpose == .quizWord), let s = game.state, let d = s.draw,
               quiz.wordTurn != DrawQuiz.Key(game: s.id, turn: d.turn) else { return nil }
-        if chatInput.isOpen { return .chatOpen }
+        if chatInput.isOpen { return quiz.keptLine ? nil : .chatOpen }
         return overlayModel.content != .none || isPhotoMode ? .overlay : nil
+    }
+
+    /// A guess of mine can count now: I play, the picture is being drawn, and not by me.
+    fileprivate var isGuessing: Bool {
+        if game.isPlayer, !game.isDrawer, case .drawing? = drawPhaseNow { return true }
+        return false
     }
 
     private var isDrawing: Bool {
@@ -3059,6 +3075,8 @@ extension PlazaWindowController {
         // The word field: opened once per turn (it waits for a chat line being typed), closed unsent when the entry is over.
         let entry = isWordEntryOn
         if chatInput.isOpen, chatInput.purpose == .quizWord, !entry { chatInput.close() }
+        // The line a guess kept open was never asked for as a chat line: my word field does not wait for it.
+        if entry, quiz.keptLine, chatInput.isOpen, chatInput.purpose == .chat { chatInput.close() }
         // It waits like it does for a chat line: an overlay or photo mode has the keyboard.
         if entry, !chatInput.isOpen, overlayModel.content == .none, !isPhotoMode, let s = game.state, let d = s.draw,
            quiz.wordTurn != DrawQuiz.Key(game: s.id, turn: d.turn) {

@@ -82,6 +82,8 @@ enum PlazaChatInputPurpose: Equatable, Sendable {
     var purpose: PlazaChatInputPurpose { get set }
     func open()
     func close()
+    /// The line was taken and the field stays open for the next one: emptied, the megaphone off, as it opens.
+    func clear()
     /// The typed line. false keeps the field open with the line in it.
     var onSubmit: ((String) -> Bool)? { get set }
     /// Called whenever the field closes.
