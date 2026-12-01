@@ -192,6 +192,55 @@ private struct NoSprites: PlazaSpriteFetching {
     /// While a menu is open its panel catches every click the controls above it do not take: the guide, toggle and picker (and
     /// the chat log) take theirs first, the minimap and the clock (no clicks) let them through to the catcher, and it sits
     /// above the roster and the scene. Nothing catches clicks while no menu is open.
+    /// At a table, the bubbles keep clear of the REAL chat log and field, with the emoji grid closed and open (the grid makes the field about 130 pt taller).
+    func testTableBubblesStayClearOfTheRealChatLogAndFieldWithTheEmojiGridOpen() async throws {
+        let name = "PlazaWindowMacShellTests.\(UUID())"
+        defer { NSWindow.removeFrame(usingName: name) }
+        let shell = PlazaMacWindow(autosaveName: name, front: { _ in XCTFail("this test never brings a window forward") })
+        let c = controller(shell: shell)
+        c.prepareScene()
+        let scene = try XCTUnwrap(c.scene)
+        let overlays = c.overlayBindings
+        shell.open(stage: scene.stage, title: "팀 광장", overlays: overlays)
+        let w = try XCTUnwrap(shell.windowForTesting)
+        XCTAssertFalse(w.isVisible, "never ordered on screen")
+        w.setContentSize(NSSize(width: 800, height: 500))
+        let container = try XCTUnwrap(w.contentView)
+        container.layoutSubtreeIfNeeded()
+        let chat = try XCTUnwrap(overlays.chatInput as? PlazaChatInput)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        for (i, line) in ["하나", "둘", "셋", "넷"].enumerated() {
+            overlays.chatLog.append(time: now, name: "가", text: line, color: PlazaNameColor.palette[0], isLoud: i == 3)
+        }
+        c.setBerryBoardForTesting(PlazaBerryTablePanelTests.board(seats: 8))
+        for seat in 0..<8 { c.tableChat.show("안녕하세요 \(seat)", by: "m\(seat)", at: PlazaBerry.uptime() + Double(seat)) }
+        scene.handleKeyDown(keyCode: 36, characters: nil, isRepeat: false)   // Enter at the table
+        XCTAssertTrue(chat.isOpen, "test precondition")
+        let table = try XCTUnwrap(c.hud.panels.first { $0.id == .berryTable } as? PlazaBerryTablePanel)
+
+        func windowFrame(_ v: NSView) -> CGRect {
+            container.layoutSubtreeIfNeeded()
+            let f = v.frame
+            return CGRect(x: f.minX, y: container.isFlipped ? f.minY : container.bounds.height - f.maxY, width: f.width, height: f.height)
+        }
+        func settle() async { for _ in 0..<40 { await Task.yield() } }
+        var closedHeight: CGFloat = 0
+        for grid in [false, true] {
+            if grid { chat.emojiButton.performClick(nil) }
+            XCTAssertEqual(chat.isEmojiPanelOpen, grid)
+            await settle()
+            let bar = windowFrame(chat.view)
+            if !grid { closedHeight = bar.height } else { XCTAssertGreaterThan(bar.height, closedHeight + 100, "test precondition: the grid makes the field taller") }
+            let frames = c.hud.layout(viewport: c.hud.viewport, scale: c.hud.scale)
+            let log = try XCTUnwrap(frames[.chatLog], "the log shows while the field is open")
+            XCTAssertFalse(table.placedBubbles.isEmpty, "test precondition: bubbles are placed")
+            for b in table.placedBubbles {
+                XCTAssertFalse(b.frame.intersects(bar), "grid \(grid): the bubble of seat \(b.seat) \(b.frame) is over the field \(bar)")
+                XCTAssertFalse(b.frame.intersects(log), "grid \(grid): the bubble of seat \(b.seat) \(b.frame) is over the log \(log)")
+            }
+        }
+    }
+
     func testAnOpenMenuCatchesClicksBelowTheControls() async throws {
         let name = "PlazaWindowMacShellTests.\(UUID())"
         defer { NSWindow.removeFrame(usingName: name) }

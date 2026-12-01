@@ -659,6 +659,50 @@ final class PlazaBerryControllerTests: XCTestCase {
         withExtendedLifetime(host) {}
     }
 
+    func testOpeningTheTableTwiceStillRestoresTheLog() async {
+        let w = await world()
+        XCTAssertFalse(w.c.isChatLogReduced, "test precondition")
+        w.c.setBerryBoardForTesting(PlazaBerryTablePanelTests.board(seats: 3))
+        w.c.setBerryBoardForTesting(PlazaBerryTablePanelTests.board(seats: 3, flip: 1))   // opens again, as the Windows selftest does a hundred times
+        XCTAssertTrue(w.c.isChatLogReduced)
+        w.c.setBerryBoardForTesting(nil)
+        XCTAssertFalse(w.c.isChatLogReduced, "the log is back as it was before the first open")
+    }
+
+    func testTheUIHiddenModeHidesTheBadgeButNotTheBubbles() async {
+        let w = await world()
+        w.c.cycleDisplayMode()
+        XCTAssertTrue(w.c.isUIHidden, "test precondition: the UI is hidden")
+        await lock(w, dJoins: false)
+        XCTAssertTrue(w.c.isBerryTableOpen)
+        w.c.showChat(memberID: w.b.id, text: "안녕")
+        XCTAssertEqual(w.c.tableChat.bubbles[w.b.id]?.text, "안녕", "bubbles still show")
+        w.c.showChat(memberID: w.d.id, text: "구경 중")
+        XCTAssertEqual(w.c.tableChat.missed, 0, "the chat log is hidden by the mode: nothing to read, nothing counted")
+        press(w, returnKey)
+        XCTAssertTrue(w.input.isOpen)
+        XCTAssertEqual(w.c.tableChat.logHeight, 0, "no log: bubbles avoid only the field")
+        // The other side: with the UI shown the same line counts and the log has a height.
+        let v = await world()
+        await lock(v, dJoins: false)
+        v.c.showChat(memberID: v.d.id, text: "구경 중")
+        XCTAssertEqual(v.c.tableChat.missed, 1)
+        press(v, returnKey)
+        XCTAssertGreaterThan(v.c.tableChat.logHeight, 0)
+    }
+
+    func testTheLogHeaderIsIgnoredWhileTheLogIsReduced() async {
+        let w = await world()
+        await lock(w)
+        press(w, returnKey)
+        XCTAssertTrue(w.input.isOpen)
+        XCTAssertTrue(w.c.isChatLogReduced)
+        let expanded = w.c.isChatLogExpanded
+        w.c.hud.onAction?(.chatLog, PlazaPanelHit(action: "toggle", index: nil))
+        XCTAssertEqual(w.c.isChatLogExpanded, expanded, "a click on the header changes nothing while the log is reduced")
+        XCTAssertTrue(w.input.isOpen, "and does not close the field")
+    }
+
     func testNothingOfTheTableChatRunsWhileHiddenOrClosed() async {
         let w = await world()
         let host = RecordingPanelHost()

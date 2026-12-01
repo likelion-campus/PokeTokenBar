@@ -268,7 +268,9 @@ final class PlazaTableChatTests: XCTestCase {
         let host = RecordingPanelHost()
         hud.setViewport(viewport, scale: 2)
         hud.host = host
-        logPanel.inputHeight = PlazaTableChat.barHeight(text)   // the log sits above the field
+        let barHeight: CGFloat = 31   // an independent value: the field's real height is the window's, not derived from the font
+        logPanel.inputHeight = barHeight   // the log sits above the field
+        chat.barHeight = barHeight
         chat.fieldOpen = true
         chat.logHeight = logPanel.size(in: viewport, scale: 2, text: text).height
         hud.suppressed = PlazaTableChat.suppressed(hud.panels.map(\.id), table: .berryTable, fieldOpen: true)
@@ -292,7 +294,7 @@ final class PlazaTableChatTests: XCTestCase {
         XCTAssertTrue(hud.handleMouse(PlazaMouseEvent(kind: .down, location: onToggle), in: .chatLog))
         _ = hud.handleMouse(PlazaMouseEvent(kind: .up, location: onToggle), in: .chatLog)
         // Every placed bubble keeps clear of the log and the field.
-        let corner = try XCTUnwrap(PlazaTableChat.corner(viewport: viewport, text: text, fieldOpen: true, logHeight: chat.logHeight))
+        let corner = try XCTUnwrap(PlazaTableChat.corner(viewport: viewport, barHeight: barHeight, fieldOpen: true, logHeight: chat.logHeight))
         XCTAssertTrue(corner.contains(logFrame), "the corner holds the log")
         XCTAssertFalse(panel.placedBubbles.isEmpty)
         for (k, a) in panel.placedBubbles.enumerated() {
@@ -301,7 +303,7 @@ final class PlazaTableChatTests: XCTestCase {
         for b in panel.placedBubbles {
             XCTAssertTrue(PlazaTableGeometry.apart(PlazaTableGeometry.corners(of: b.frame), PlazaTableGeometry.corners(of: corner), gap: 0), "bubble \(b.seat) \(b.frame) is in the corner \(corner)")
         }
-        XCTAssertNil(PlazaTableChat.corner(viewport: viewport, text: text, fieldOpen: false, logHeight: chat.logHeight), "closed: no corner")
+        XCTAssertNil(PlazaTableChat.corner(viewport: viewport, barHeight: barHeight, fieldOpen: false, logHeight: chat.logHeight), "closed: no corner")
     }
 
     /// The panel reports the seats whose bubble the last render could not place; it writes no observed state while drawing.
@@ -329,6 +331,30 @@ final class PlazaTableChatTests: XCTestCase {
     }
 
     /// Bubbles are placed newest line first, so an old bubble never pushes out a newer line.
+    /// Beats and other renders with the same inputs reuse the last placement; a changed bubble, field or window places again.
+    func testRendersWithUnchangedInputsPlaceTheBubblesOnce() async throws {
+        let model = PlazaBerryModel(), chat = PlazaTableChatModel()
+        let panel = PlazaBerryTablePanel(model: model, chat: chat, icons: PlazaStubIconSource(), reduceMotion: { true })
+        let g = PlatformPlaza.graphics, viewport = CGSize(width: 960, height: 640)
+        model.board = Table.board(seats: 8)
+        for seat in [0, 2, 5] { chat.show("안녕하세요 \(seat)", by: "m\(seat)", at: 10) }
+        for _ in 0..<20 { _ = panel.render(scale: 2, viewport: viewport, graphics: g) }
+        XCTAssertEqual(panel.placementRuns, 1, "twenty renders, one placement")
+        XCTAssertEqual(panel.placedBubbles.count, 3, "the reused placement still draws every bubble")
+        chat.show("새로운 말", by: "m2", at: 12)
+        _ = panel.render(scale: 2, viewport: viewport, graphics: g)
+        XCTAssertEqual(panel.placementRuns, 2, "a new line places again")
+        chat.barHeight = 40
+        chat.logHeight = 90
+        chat.fieldOpen = true
+        _ = panel.render(scale: 2, viewport: viewport, graphics: g)
+        XCTAssertEqual(panel.placementRuns, 3, "the corner changed")
+        _ = panel.render(scale: 2, viewport: CGSize(width: 600, height: 372), graphics: g)
+        XCTAssertEqual(panel.placementRuns, 4, "the window changed")
+        _ = panel.render(scale: 2, viewport: CGSize(width: 600, height: 372), graphics: g)
+        XCTAssertEqual(panel.placementRuns, 4)
+    }
+
     func testTheNewestLineWinsTheRoom() async throws {
         let viewport = CGSize(width: 600, height: 372)
         var shown: [[Int]] = []

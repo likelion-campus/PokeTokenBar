@@ -19,10 +19,14 @@ import Observation
     }
     /// The height of the chat log while the field is open (the log wraps its lines, so only whoever shows the log knows it): the corner bubbles keep clear of.
     var logHeight: CGFloat = 0
+    /// The height of the chat field while it is open, as the window really has it (the emoji grid unfolded makes it taller): the corner's bottom.
+    var barHeight: CGFloat = 0
+    /// The "UI 숨기기" modes hide the chat log, so there is no log to read lines in: nothing counts for the badge then (bubbles still show).
+    var logHidden = false
 
     /// A line that showed no bubble.
     func miss() {
-        if !fieldOpen { missed += 1 }
+        if !fieldOpen, !logHidden { missed += 1 }
     }
 
     /// A member's new line replaces their old bubble and lives as long as a bubble in the plaza.
@@ -42,6 +46,7 @@ import Observation
         if missed != 0 { missed = 0 }
         fieldOpen = false
         if logHeight != 0 { logHeight = 0 }
+        if barHeight != 0 { barHeight = 0 }
     }
 }
 
@@ -131,17 +136,11 @@ enum PlazaTableBubbles {
         CGRect(x: margin, y: viewport.height - margin - barHeight, width: min(PlazaChatLog.width, viewport.width - 2 * margin), height: barHeight)
     }
 
-    /// The body line's height plus 16, as `WinPlazaPanels.defaultChatBarHeight`.
-    static func barHeight(_ text: any PlazaTextEngine) -> CGFloat {
-        let metrics = text.metrics(PlazaChatLogStyle.rowFont)
-        return (metrics.ascender - metrics.descender).rounded() + 16
-    }
-
     /// What the chat takes while the field is open: the field and, above it (`PlazaChatLogStyle.aboveInputGap` apart), the log `logHeight` tall.
     /// nil while the field is closed (the badge is all there is then, see `badge`).
-    static func corner(viewport: CGSize, text: any PlazaTextEngine, fieldOpen: Bool, logHeight: CGFloat) -> CGRect? {
+    static func corner(viewport: CGSize, barHeight: CGFloat, fieldOpen: Bool, logHeight: CGFloat) -> CGRect? {
         guard fieldOpen else { return nil }
-        let bar = inputBar(viewport: viewport, barHeight: barHeight(text))
+        let bar = inputBar(viewport: viewport, barHeight: barHeight)
         guard logHeight > 0 else { return bar }
         return bar.union(CGRect(x: bar.minX, y: bar.minY - PlazaChatLogStyle.aboveInputGap - logHeight, width: bar.width, height: logHeight))
     }
