@@ -81,7 +81,7 @@ import WinSDK
     var isLoud: Bool { madeParts?.bar.isLoud ?? false }
     /// The placeholder the field shows now (the tests read it).
     private(set) var cueText = ""
-    /// What the line asks for (`PlazaChatInputPurpose`): the word line has its own cue, no megaphone, no emoji grid and a 12-character cut.
+    /// What the line asks for (`PlazaChatInputPurpose`): a chat line is the only kind left (the drawing quiz's word line is gone).
     var purpose: PlazaChatInputPurpose = .chat {
         didSet { if purpose != oldValue { madeParts?.bar.hasEmojiButton = purpose == .chat; refreshCue() } }
     }

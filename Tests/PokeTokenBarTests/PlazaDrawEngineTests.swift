@@ -301,6 +301,42 @@ final class PlazaDrawEngineTests: XCTestCase {
         XCTAssertNil(room[d].myWord)
     }
 
+    /// The other side of the same line: a word that was being drawn is shown when the game ends for lack of players.
+    func testAWordThatWasBeingDrawnIsPublishedWhenTheGameEndsForLackOfPlayers() {
+        var room = Room(["a", "b"])
+        start(&room, host: "a")
+        let d = untilDrawing(&room), other = d == "a" ? "b" : "a"
+        room.engines[other]!.leave(now: room.now(other), present: room.present(for: other))
+        room.step(1)
+        room.step(Int(PlazaBomb.absenceGrace) + 1)
+        XCTAssertNotNil(room[d].state?.endedAt, "the game ended for lack of players")
+        XCTAssertEqual(room[d].state?.draw?.last?.word, word, "everyone saw the drawing: its word is told")
+    }
+
+    /// A turn the referee cuts short publishes no word, so only my own memory of the pick keeps me from drawing the same word again.
+    func testAWordFromMyTurnThatWasCutShortIsNotPickedAgain() {
+        var probe = Room(["a", "b", "c"])
+        start(&probe)
+        let d = probe.drawState!.order[0]   // the same seed draws the same order: the pick is made on the turn's first tick, inside `start`
+        var room = Room(["a", "b", "c"])
+        room.engines[d]!.drawWord = { used in PlazaDraw.pickWord(excluding: used, roll: 0) }
+        start(&room)
+        XCTAssertEqual(untilDrawing(&room), d)
+        let first = room[d].myWord
+        XCTAssertEqual(first, PlazaDraw.words[0])
+        room.frozen = [d]   // its app hangs mid-drawing: the referee ends the turn, and a referee knows no word
+        for _ in 0..<200 where room.drawState?.turn == 0 { room.step(1) }
+        XCTAssertEqual(room.drawState?.last?.turn, 0, "test precondition: the referee ended the first turn")
+        XCTAssertNil(room.drawState?.last?.word, "test precondition: nothing was published")
+        room.frozen = []
+        var results: [Int: PlazaDrawState.Result] = [:]
+        play(&room, results: &results)
+        let again = results.values.filter { $0.drawer == d && $0.turn > 0 }
+        XCTAssertEqual(again.count, 1, "test precondition: \(d) drew a second time")
+        XCTAssertNotNil(again.first?.word)
+        XCTAssertNotEqual(again.first?.word, first, "the word of the turn that was cut short is not drawn again")
+    }
+
     /// An older app's drawer types a word: it sits in the entry phase. Its states are made with the pure rules here, since no engine
     /// of this build ticks into them.
     func testAWatchingMachineFollowsAnOlderDrawersEntryAndSkippedTurn() {
@@ -321,6 +357,14 @@ final class PlazaDrawEngineTests: XCTestCase {
         XCTAssertEqual(view.board?.cover, L(.ko).plazaDrawOtherEntry(nickname: d, seconds: Int(PlazaDraw.wordSeconds)))
         room.step(5)
         assertPhase(room, "entry", about: PlazaDraw.wordSeconds - 5)
+        // The older drawer's own skip: 20 s without a word, the turn ends from the entry phase.
+        var skipped = room
+        let skip = PlazaDraw.ended(room[watcher].state!, word: nil, solver: nil, playing: Set(room.live), at: room.base)
+        for id in skipped.live { _ = skipped.engines[id]!.learn(skip, from: d, now: skipped.now(id)) }
+        assertPhase(skipped, "reveal", about: PlazaDraw.revealSeconds)
+        let skippedView = PlazaGameView.make(engine: skipped[watcher], now: skipped.now(watcher), joinedCount: 3, canPlay: true, flash: nil, name: { $0 })
+        XCTAssertEqual(skippedView.board?.foot, .lines([L(.ko).plazaDrawResultUnknown, L(.ko).plazaDrawResultNoPoints]))
+        // Or the word arrives and the drawing runs.
         feed(PlazaDraw.wordSet(room[watcher].state!, by: d, at: room.base))
         assertPhase(room, "drawing", about: PlazaDraw.drawSeconds)
         feed(PlazaDraw.ended(room[watcher].state!, word: nil, solver: nil, playing: Set(room.live), at: room.base))
