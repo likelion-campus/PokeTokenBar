@@ -313,7 +313,7 @@ final class PlazaChipControllerTests: XCTestCase {
         XCTAssertNil(w.c.chipBoard)
         XCTAssertNil(w.c.gameCard, "no countdown card")
         XCTAssertNil(w.c.gameTitle, "no countdown number")
-        XCTAssertNil(w.c.gameStatus, "no bomb roster line (the watcher's line is a later task's)")
+        XCTAssertEqual(w.c.gameStatus, L(.ko).plazaChipStatus(cardsLeft: 23), "the watcher's roster line, never the bomb's")
         XCTAssertNil(w.c.gameView.hint)
         XCTAssertNil(w.c.gameView.holder)
     }
@@ -823,6 +823,213 @@ final class PlazaChipControllerTests: XCTestCase {
             await run(w, seconds: 1)
             XCTAssertFalse(w.c.isChipTableOpen, "key \(key): it stays closed")
         }
+    }
+
+    // MARK: - Watchers and the result
+
+    /// The game ends at once with the given seats still playing (two seats when I do not play).
+    private func watchAndEnd(_ w: World, takers: [Int] = [], chips: [Int], playing: Set<Int>) async {
+        await lock(w, meJoins: false)
+        await run(w, seconds: PlazaGame.countdownSeconds + 0.3)
+        await endGame(w, takers: takers, chips: chips, playing: playing)
+    }
+
+    func testWatchersSeeTheCardsLeftAndNoTable() async throws {
+        let l = L(.ko)
+        let w = await world()
+        await lock(w, meJoins: false)
+        await run(w, seconds: PlazaGame.countdownSeconds + 0.3)
+        XCTAssertFalse(w.c.isChipTableOpen, "no table for a watcher")
+        XCTAssertEqual(w.c.gameStatus, l.plazaChipStatus(cardsLeft: 23))
+        XCTAssertTrue(w.c.gameStatus?.hasPrefix("\(l.plazaChipGameName) 진행 중") == true)
+        XCTAssertTrue(w.c.gameStatus?.hasSuffix("· 남은 23장") == true, "\(String(describing: w.c.gameStatus))")
+        XCTAssertNil(w.c.gameTitle)
+        XCTAssertNil(w.c.gameCard)
+        XCTAssertNil(w.c.gameView.hint)
+        XCTAssertNil(w.c.gameView.holder)
+        XCTAssertEqual(w.b.engine.chooseChip(take: true, now: now), .sent, "test precondition: the host takes")
+        w.b.tell()
+        let took = await until(w) { w.c.gameState?.chip?.takers.count == 1 }
+        XCTAssertTrue(took)
+        XCTAssertEqual(w.c.gameStatus, l.plazaChipStatus(cardsLeft: 22))
+        XCTAssertTrue(w.c.gameStatus?.hasSuffix("· 남은 22장") == true)
+        XCTAssertFalse(w.c.isChipTableOpen)
+    }
+
+    func testACopyWithoutThePayloadShowsTheWatcherLineNotTheBombs() async {
+        let w = await world()
+        await lock(w, meJoins: false)
+        var bare = w.b.engine.state!
+        bare.chip = nil   // what an older app's relay hands on
+        var engine = PlazaGameEngine(me: w.me.id)
+        engine.joinableKinds = PlazaGameKind.allCases
+        engine.learn(bare, now: now)
+        XCTAssertNotNil(engine.state, "test precondition: the copy is kept")
+        let view = PlazaGameView.make(engine: engine, now: now + 1, joinedCount: 0, canPlay: true, flash: nil, name: { _ in "가" })
+        XCTAssertEqual(view.status, L(.ko).plazaChipStatus(cardsLeft: nil))
+        XCTAssertFalse(view.status?.contains("폭탄") == true)
+        XCTAssertNil(view.title)
+        XCTAssertNil(view.card)
+        XCTAssertNil(view.hint)
+        XCTAssertNil(view.holder)
+    }
+
+    func testAPlazaReopenedMidGameWatchesWithTheLine() async throws {
+        let first = await world()
+        await lock(first, meJoins: false)
+        await run(first, seconds: 3.5)
+        let running = try XCTUnwrap(first.b.engine.state)
+        let w = await world()
+        w.b.session.updateGame(running, join: running.id, bell: nil)
+        await settle()
+        await run(w, seconds: 2)
+        XCTAssertEqual(w.c.gameState?.id, running.id, "test precondition: I follow the running game")
+        XCTAssertFalse(w.c.isChipTableOpen)
+        XCTAssertEqual(w.c.gameStatus, L(.ko).plazaChipStatus(cardsLeft: 23))
+    }
+
+    func testTheResultIsABannerForWatchersAndForPlayersAfterTheTable() async throws {
+        let l = L(.ko)
+        let name = l.plazaChipGameName
+        // A watcher at once: the host holds the most chips.
+        let w = await world()
+        await watchAndEnd(w, chips: [14, 8], playing: [0, 1])
+        XCTAssertEqual(w.c.gameState?.winner, w.b.id, "test precondition")
+        XCTAssertEqual(w.c.banner, l.plazaGameWinBanner(nickname: "가", game: name))
+        XCTAssertNil(w.c.gameTitle)
+        XCTAssertFalse(w.c.isChipTableOpen)
+
+        // A watcher, level at the top.
+        let t = await world()
+        await watchAndEnd(t, chips: [11, 11], playing: [0, 1])
+        XCTAssertNil(t.c.gameState?.winner)
+        XCTAssertEqual(t.c.banner, l.plazaChipTieBanner(names: ["가", "다"]))
+
+        // A player: the plate while the table shows, the banner when it closes (by time).
+        let p = await world()
+        await play(p)
+        await endGame(p, takers: [], chips: [10, 13, 10])
+        XCTAssertEqual(p.c.gameState?.winner, p.me.id, "test precondition")
+        XCTAssertTrue(p.c.isChipTableOpen)
+        XCTAssertNil(p.c.banner, "not while the result plate shows")
+        await run(p, seconds: 7)
+        XCTAssertNil(p.c.banner)
+        await run(p, seconds: 1.5)
+        XCTAssertFalse(p.c.isChipTableOpen)
+        XCTAssertEqual(p.c.banner, l.plazaGameWinBanner(nickname: "나", game: name))
+
+        // A player in a tie, closing the plate with Space.
+        let q = await world()
+        await play(q)
+        await endGame(q, takers: [], chips: [11, 11, 11])
+        XCTAssertNil(q.c.banner)
+        press(q, spaceKey)
+        XCTAssertFalse(q.c.isChipTableOpen)
+        XCTAssertEqual(q.c.banner, l.plazaChipTieBanner(names: ["가", "나", "다"]))
+    }
+
+    func testALeaverIsNeverNamedInATieOrAsAWinner() async throws {
+        let l = L(.ko)
+        // The third seat left with the same score as the other two: they share first place, without the leaver.
+        let w = await world()
+        await play(w)
+        await endGame(w, takers: [], chips: [11, 11, 11], playing: [0, 1])
+        XCTAssertNil(w.c.gameState?.winner)
+        press(w, spaceKey)
+        XCTAssertEqual(w.c.banner, l.plazaChipTieBanner(names: ["가", "나"]), "the leaver 다 is not named")
+
+        // Everyone but one left: that one wins, however the leavers' chips stand.
+        let v = await world()
+        await watchAndEnd(v, chips: [5, 17], playing: [0])
+        XCTAssertEqual(v.c.gameState?.winner, v.b.id)
+        XCTAssertEqual(v.c.banner, l.plazaGameWinBanner(nickname: "가", game: l.plazaChipGameName))
+    }
+
+    func testAnEndWithNoWinnerAndNoTieShowsThePlainOverBanner() async throws {
+        let l = L(.ko)
+        let w = await world()
+        await lock(w, meJoins: false)
+        var s = w.b.engine.state!
+        s.endedAt = now.timeIntervalSince1970   // the step cap's end: no winner written although one seat leads
+        s.chip!.chips = [14, 8]
+        s.chip!.pot = 0
+        s.chip!.step += 1
+        w.b.engine.learn(s, now: now)
+        w.b.tell()
+        await run(w, seconds: 0.3)
+        XCTAssertNil(w.c.gameState?.winner)
+        XCTAssertEqual(w.c.banner, l.plazaGameOverBanner(game: l.plazaChipGameName))
+    }
+
+    func testTheInvitationClosesAtSevenPlayers() async {
+        let me = node("나", id: "m-me")
+        let others = (0..<7).map { node("가\($0)", id: "o\($0)") }
+        let input = PlazaTypingChatInput()
+        let c = controller(me, input: input, shell: PlazaHeadlessShell())
+        c.openChipGateForTesting()
+        c.prepareScene()
+        for o in others { hub.connect(me.transport, to: o.transport) }
+        await settle()
+        for (i, o) in others.enumerated() {
+            o.session.updatePlazaPosition(inPlaza: true, tile: TilePoint(x: 11 + i, y: 6), facing: .left, isWalking: false, isFlushed: false)
+        }
+        await settle()
+        let host = others[0]
+        XCTAssertTrue(host.engine.open(.chip, now: now))
+        host.tell()
+        await settle()
+        c.advanceGame()
+        await settle()
+        let state = host.engine.state!
+        func join(_ n: Int) async {
+            for o in others.dropFirst().prefix(n) { o.session.updateGame(state, join: state.id) }
+            await settle()
+            c.advanceGame()
+            await settle()
+        }
+        let l = L(.ko), seconds = Int(PlazaGame.recruitSeconds)
+        await join(5)   // the host and five: six
+        var button = c.gameCard?.buttons.first { $0.action == "join" }
+        XCTAssertEqual(button?.isEnabled, true)
+        XCTAssertEqual(c.gameCard?.lines.last, l.plazaRecruitingOf(players: 6, of: PlazaChip.maxPlayers, seconds: seconds))
+        await join(6)   // seven
+        button = c.gameCard?.buttons.first { $0.action == "join" }
+        XCTAssertEqual(button?.isEnabled, false)
+        XCTAssertEqual(c.gameCard?.lines.last, l.plazaDrawFull)
+        XCTAssertTrue(c.gameCard?.lines.contains(l.plazaRecruitingOf(players: 7, of: PlazaChip.maxPlayers, seconds: seconds)) == true)
+        c.scene?.handleKeyDown(keyCode: yKey, characters: "ㅛ", isRepeat: false)
+        XCTAssertNil(c.gameJoined, "the Y key honours the disabled button")
+    }
+
+    func testPlayersAreRingedDuringTheGame() async {
+        let w = await world()
+        await lock(w)
+        XCTAssertEqual(w.scene.gameMarks, ["": .alive, w.b.id: .alive, w.d.id: .alive])
+        await run(w, seconds: PlazaGame.countdownSeconds + 0.3)
+        XCTAssertEqual(w.scene.gameMarks, ["": .alive, w.b.id: .alive, w.d.id: .alive])
+        XCTAssertFalse(w.scene.gameMarks.values.contains(.holder))
+        XCTAssertNil(w.c.gameView.holder)
+
+        let v = await world()
+        await lock(v, meJoins: false)
+        XCTAssertEqual(v.scene.gameMarks, [v.b.id: .alive, v.d.id: .alive], "a watcher sees the players ringed, not themself")
+    }
+
+    func testBeingIsolatedMidGameShowsTheLostConnectionBannerAndClosesTheTable() async {
+        let w = await world()
+        await play(w)
+        XCTAssertTrue(w.c.isChipTableOpen, "test precondition")
+        for link in w.links { hub.disconnect(link) }
+        await settle()
+        XCTAssertTrue(w.me.session.members.isEmpty, "test precondition: I hear nobody")
+        now += 1
+        w.c.advanceGame()
+        XCTAssertTrue(w.c.isChipTableOpen, "not yet")
+        now += PlazaGame.isolationLimit
+        w.c.advanceGame()
+        XCTAssertEqual(w.c.banner, L(.ko).plazaGameLostConnectionBanner)
+        XCTAssertFalse(w.c.isChipTableOpen)
+        XCTAssertNil(w.c.gameJoined)
     }
 
     // MARK: - Closing

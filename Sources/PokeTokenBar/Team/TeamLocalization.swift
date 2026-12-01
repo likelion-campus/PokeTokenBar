@@ -569,6 +569,10 @@ extension L {
     var plazaChipCloseHint: String { "스페이스나 Esc로 닫기" }
     var plazaChipNoChipsNote: String { "칩이 없어 가져가야 해요" }
     var plazaChipAwayNote: String { "자리 비움 · Y나 N을 누르면 돌아와요" }
+    /// The roster line for a teammate who is not at the table. `cardsLeft` is the deck's count as the table shows it; nil for a copy that has no payload.
+    func plazaChipStatus(cardsLeft: Int?) -> String { "\(plazaChipGameName) 진행 중" + (cardsLeft.map { " · \(plazaChipDeckLeft($0))" } ?? "") }
+    /// The top banner when the game ends level; a single winner gets `plazaGameWinBanner`.
+    func plazaChipTieBanner(names: [String]) -> String { "🏆 \(plazaChipGameName) 공동 1등: \(names.joined(separator: " · "))" }
     var plazaGameUnknownName: String { "새 미니게임" }
     func plazaGameRules(_ kind: PlazaGameKind) -> [String] {
         switch kind {

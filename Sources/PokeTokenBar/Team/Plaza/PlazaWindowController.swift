@@ -1406,8 +1406,9 @@ import Observation
             if game.lostConnection == s.id {
                 // 연결이 끊겨 내가 빠진 판: 누가 이겼는지는 이 Mac이 알 수 없다.
             } else if s.kind == PlazaGameKind.chip.rawValue, s.startsAt != nil {
-                // A player reads the result on the table (the plate). The watcher's banner is a later task's.
+                // A player reads the result on the table and gets the banner when it closes; a watcher gets it now.
                 if let winner = s.winner { scene.showEmote(memberID: winner == me ? nil : winner, kind: .party) }
+                if !iPlay { showBanner(chipResultBanner(s)) }
             } else if s.kind == PlazaGameKind.berry.rawValue, s.startsAt != nil {
                 // A player reads the result on the table and gets the banner when it closes; a watcher gets it now.
                 if let winner = s.winner { scene.showEmote(memberID: winner == me ? nil : winner, kind: .party) }
@@ -3473,8 +3474,9 @@ extension PlazaWindowController {
         chatLog.reducedLines = PlazaChatLog.reducedCount
         tableLogWasReduced = nil
         defer {   // the result a player read on the table, now as the banner a watcher got when it ended
-            if let s = game.state, s.kind == PlazaGameKind.berry.rawValue, s.id == tableOpenFor, s.endedAt != nil, s.startsAt != nil, game.lostConnection != s.id {
-                showBanner(berryResultBanner(s))
+            if let s = game.state, s.id == tableOpenFor, s.endedAt != nil, s.startsAt != nil, game.lostConnection != s.id {
+                if s.kind == PlazaGameKind.berry.rawValue { showBanner(berryResultBanner(s)) }
+                if s.kind == PlazaGameKind.chip.rawValue { showBanner(chipResultBanner(s)) }
             }
         }
         if restoreFocus, !chatInput.isOpen {   // an open field keeps its focus
@@ -3496,6 +3498,18 @@ extension PlazaWindowController {
         let leaders = ranking.filter { $0.score == best }
         guard best > 0, leaders.count > 1 else { return l.plazaGameOverBanner(game: l.plazaGameName(.berry)) }
         return l.plazaBerryTieBanner(names: leaders.map { name($0.id) })
+    }
+
+    /// The winner; everyone level at the best score among those who stayed; otherwise the plain "game is over" line (no payload, or the step cap).
+    /// A leaver is never named: the engine ranks only the seats that stayed, and so does this.
+    fileprivate func chipResultBanner(_ s: PlazaGameState) -> String {
+        let l = L(.ko), me = memberID()
+        func name(_ id: String) -> String { (id == me ? nickname() : members[id]?.nickname) ?? l.plazaGroupPhotoSomeone }
+        if let winner = s.winner { return l.plazaGameWinBanner(nickname: name(winner), game: l.plazaChipGameName) }
+        let ranked = PlazaChip.standings(s).filter { PlazaChip.ranksLeavers || !$0.left }
+        let leaders = ranked.filter { $0.score == ranked.first?.score }
+        guard leaders.count > 1 else { return l.plazaGameOverBanner(game: l.plazaChipGameName) }
+        return l.plazaChipTieBanner(names: leaders.map { name($0.id) })
     }
 
     /// The four berries and the bell, once each per game; a failed one is tried again with the next berry game.
