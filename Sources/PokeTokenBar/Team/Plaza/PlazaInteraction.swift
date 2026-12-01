@@ -136,11 +136,19 @@ struct PlazaCampfireMenu: Equatable {
     }
 }
 
-enum PlazaOverlayContent: Equatable { case none, card(PlazaCardState), board, memberMenu(PlazaMemberMenu), campfireMenu(PlazaCampfireMenu), gameMenu(PlazaGameMenu), berryTable }
+enum PlazaOverlayContent: Equatable { case none, card(PlazaCardState), board, memberMenu(PlazaMemberMenu), campfireMenu(PlazaCampfireMenu), gameMenu(PlazaGameMenu), berryTable, chipTable }
 
 extension PlazaOverlayContent {
     /// A game's table: it takes the whole window, shows its own chat and no megaphone banner.
-    var isGameTable: Bool { self == .berryTable }
+    var isGameTable: Bool { tablePanel != nil }
+    /// The HUD panel of a game's table.
+    var tablePanel: PlazaPanelID? {
+        switch self {
+        case .berryTable: .berryTable
+        case .chipTable: .chipTable
+        default: nil
+        }
+    }
 }
 
 /// 판이 열린 동안 장면이 넘기는 키. 판마다 쓰는 키가 다르다. Y와 N(`.yes`, `.no`)은 Cmd·Ctrl·Opt 없이 반복이 아닐 때만 간다.

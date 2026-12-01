@@ -552,6 +552,23 @@ extension L {
     func plazaChipCardLabel(card: Int, name: String?, chips: Int) -> String { "가운데 카드 \(card)\(name.map { " \($0)" } ?? "") · 칩 \(chips)개" }
     var plazaChipCountdownNote: String { "내 차례에 Y 가져가기 · N 넘기기" }
     func plazaChipNoChipsTook(nickname: String?) -> String { "\(nickname.map { "\($0)님이 " } ?? "")칩이 없어 가져갔어요" }
+    func plazaChipTurnOf(nickname: String) -> String { "\(nickname)님 차례" }
+    /// The event row: `nickname` nil is me.
+    func plazaChipPassed(nickname: String?) -> String { nickname.map { "\($0)님이 넘겼어요" } ?? "내가 넘겼어요" }
+    /// "21을 가져갔어요": 을 after a number whose last digit ends in a consonant (0, 1, 3, 6, 7, 8), 를 after the rest.
+    func plazaChipTook(nickname: String?, card: Int, chips: Int) -> String {
+        let particle = [0, 1, 3, 6, 7, 8].contains(card % 10) ? "을" : "를"
+        return "\(nickname.map { "\($0)님이 " } ?? "내가 ")\(card)\(particle) 가져갔어요 · 칩 +\(chips)"
+    }
+    func plazaChipTimedOut(nickname: String?) -> String { "\(nickname.map { "\($0)님" } ?? "내") 시간 초과 · 자동으로 넘김" }
+    func plazaChipResultLine(name: String, cards: Int, chips: Int, score: Int) -> String { "\(name) \(cards) − \(chips) = \(score)점" }
+    func plazaChipResultLeft(name: String) -> String { "\(name) 나감" }
+    func plazaChipRemoved(_ cards: [Int]) -> String { "빠진 카드 \(cards.map(String.init).joined(separator: " · "))" }
+    func plazaChipWinner(nickname: String?) -> String { nickname.map { "\($0)님이 이겼어요!" } ?? "내가 이겼어요!" }
+    func plazaChipTie(names: [String]) -> String { "공동 1등 \(names.joined(separator: " · "))" }
+    var plazaChipCloseHint: String { "스페이스나 Esc로 닫기" }
+    var plazaChipNoChipsNote: String { "칩이 없어 가져가야 해요" }
+    var plazaChipAwayNote: String { "자리 비움 · Y나 N을 누르면 돌아와요" }
     var plazaGameUnknownName: String { "새 미니게임" }
     func plazaGameRules(_ kind: PlazaGameKind) -> [String] {
         switch kind {
