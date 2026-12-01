@@ -1246,4 +1246,53 @@ final class PlazaDrawControllerTests: XCTestCase {
         XCTAssertEqual(w.c.banner, L(.ko).plazaGameLostPlayersBanner)
         XCTAssertNil(w.c.gameJoined)
     }
+
+    // MARK: - The ranking card closes
+
+    /// A quiz I only watch ends (one of its two players leaves): the ranking card is up in my plaza.
+    private func endedWhileIWatch(_ w: World) async {
+        await lock(w, first: w.b.id, meJoins: false)
+        await beginEntry(w)
+        await teammateSetsWord(w, w.b)
+        w.d.engine.leave(now: now, present: [w.b.id, w.me.id])
+        w.d.tell()
+        now += PlazaDraw.drawSeconds + 1
+        await sync(w)
+        now += PlazaBomb.absenceGrace + 1
+        await sync(w)
+        XCTAssertEqual(w.c.gameCard?.title, L(.ko).plazaDrawRankingTitle, "test precondition")
+    }
+
+    func testTheRankingCardClosesWithNAndStaysClosed() async {
+        let w = await world()
+        await endedWhileIWatch(w)
+        XCTAssertEqual(w.c.gameCard?.buttons, [.init(label: L(.ko).plazaGameButtonClose, action: "decline")])
+        press(w.c, PlazaKeyCode.n)
+        XCTAssertNil(w.c.gameCard)
+        for _ in 0..<5 {
+            now += 1
+            await sync(w)
+            XCTAssertNil(w.c.gameCard, "the ended game is still heard: the card does not come back")
+        }
+        XCTAssertNotNil(w.c.gameState?.endedAt, "closing the card keeps the ended game")
+    }
+
+    func testTheRankingCardsButtonClosesIt() async {
+        let w = await world()
+        await endedWhileIWatch(w)
+        w.c.gameAction("decline")
+        XCTAssertNil(w.c.gameCard)
+    }
+
+    func testTheRankingCardLeavesByItselfAfterTwentySeconds() async {
+        let w = await world()
+        await endedWhileIWatch(w)
+        now += PlazaDraw.rankingSeconds - 1
+        await sync(w)
+        XCTAssertEqual(w.c.gameCard?.title, L(.ko).plazaDrawRankingTitle)
+        now += 1
+        await sync(w)
+        XCTAssertNil(w.c.gameCard)
+        XCTAssertNotNil(w.c.gameState?.endedAt, "the ended game is kept for its minute")
+    }
 }

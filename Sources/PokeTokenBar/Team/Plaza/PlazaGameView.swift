@@ -186,14 +186,18 @@ extension PlazaGameView {
 
 extension PlazaGameView {
     /// A running or ended drawing quiz. A player gets the board, the hint line and the big title; a teammate who is not playing gets the name line
-    /// only, and at the end everyone in the plaza gets the ranking card. The rings are the bomb game's: every player is in, nobody holds anything.
+    /// only, and at the end everyone in the plaza gets the ranking card, with a close button, for as long as the engine shows it. The rings are the
+    /// bomb game's: every player is in, nobody holds anything.
     fileprivate static func drawView(engine: PlazaGameEngine, state s: PlazaGameState, phase: PlazaGame.Phase, now: Date, flash: Title?,
                                      drawNote: String?, entryWait: EntryWait?, playing: Set<String>?, name nick: (String) -> String) -> PlazaGameView {
         var view = PlazaGameView()
         let l = L(.ko), me = engine.me
         guard let d = s.draw else { return view }   // a copy an old app passed on: nothing to show
         if phase == .ended {
-            view.card = rankingCard(PlazaDraw.ranking(s), last: d.last.flatMap { resultLines($0, name: nick).first }, name: nick)
+            if engine.showsDrawRanking(now: now) {
+                view.card = rankingCard(PlazaDraw.ranking(s), last: d.last.flatMap { resultLines($0, name: nick).first }, name: nick)
+                view.card?.buttons = [Button(label: l.plazaGameButtonClose, action: "decline")]
+            }
             view.title = flash
             return view
         }

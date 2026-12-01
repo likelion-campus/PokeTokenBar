@@ -1499,7 +1499,12 @@ import Observation
     }
 
     /// 초대 카드의 단추와 Y·N·M 키가 하는 일. 모집 중이 아니면 아무 일도 없다. 알은 걸을 수 없어 참가하지 못한다.
+    /// 끝난 그림 퀴즈의 순위 카드는 "N 닫기"로 닫는다.
     func gameAction(_ action: String) {
+        if action == "decline", game.showsDrawRanking(now: clock()) {
+            stepGame { game, now in _ = game.closeDrawRanking(now: now) }
+            return shell.focusScene()
+        }
         guard game.phase(now: clock()) == .recruiting else { return }
         // A full drawing quiz shows the join button disabled; the Y key honours that too.
         if action == "join", gameView.card?.buttons.first(where: { $0.action == "join" })?.isEnabled == false { return }
