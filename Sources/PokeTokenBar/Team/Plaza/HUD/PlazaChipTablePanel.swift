@@ -101,7 +101,7 @@ struct PlazaChipBoard: Equatable {
         pictures = PlazaPictureCache(source: icons)
         self.reduceMotion = reduceMotion
         self.clock = clock
-        observer = PlazaChangeObserver(track: { _ = model.board; _ = model.chip; _ = model.names; _ = chat.bubbles; _ = chat.missed; _ = chat.fieldOpen; _ = chat.logHeight },
+        observer = PlazaChangeObserver(track: { _ = model.board; _ = model.chip; _ = model.names; _ = chat.bubbles; _ = chat.missed; _ = chat.fieldOpen; _ = chat.logHeight; _ = chat.barHeight },
                                        changed: { [weak self] in self?.modelChanged() })
         pictures.onArrival = { [weak self] in self?.onChange?() }
         self.clock.onTick = { [weak self] in self?.beat() }
@@ -163,6 +163,13 @@ struct PlazaChipBoard: Equatable {
     /// assigned once the render has decided, not observed state: the controller reads it on the game step and counts each such bubble once for the
     /// badge; the panel never calls `miss()` while it renders.
     private(set) var unplaced: [String: TimeInterval] = [:]
+    /// How many times the bubbles were placed (tests): a render with the same inputs reuses the last placement.
+    var placementRuns: Int { bubbleBoard.runs }
+    /// The table closed: its verdicts are about bubbles that are gone.
+    func forgetUnplaced() {
+        unplaced = [:]
+        bubbleBoard.forget()
+    }
 
     // MARK: animation
 
@@ -237,7 +244,7 @@ struct PlazaChipBoard: Equatable {
     private var laidOut: (key: LayoutKey, layout: PlazaChipTableLayout)?
 
     private func layout(viewport: CGSize, scale: CGFloat, text: any PlazaTextEngine) -> PlazaChipTableLayout {
-        let corner = PlazaTableChat.corner(viewport: viewport, text: text, fieldOpen: chat.fieldOpen, logHeight: chat.logHeight)
+        let corner = PlazaTableChat.corner(viewport: viewport, barHeight: chat.barHeight, fieldOpen: chat.fieldOpen, logHeight: chat.logHeight)
         let key = LayoutKey(viewport: viewport, scale: scale, seats: max(1, model.board?.seats.count ?? 0), corner: corner, metrics: PlazaChipTableLayout.Metrics(text))
         if let laidOut, laidOut.key == key { return laidOut.layout }
         let made = PlazaChipTableLayout.make(viewport: viewport, seats: key.seats, scale: scale, text: text, corner: corner)
@@ -348,7 +355,10 @@ struct PlazaChipBoard: Equatable {
     private var chipKey: String { "\(art) \(identity(model.chip))" }
 
     func render(scale: CGFloat, viewport: CGSize, graphics: any PlazaGraphics) -> PlazaPanelDrawing {
-        guard let board = model.board else { return PlazaPanelDrawing() }
+        guard let board = model.board else {
+            unplaced = [:]
+            return PlazaPanelDrawing()
+        }
         drewSinceBeat = true
         tablePictures.begin()
         defer { tablePictures.end() }
@@ -428,7 +438,7 @@ struct PlazaChipBoard: Equatable {
         // The chat bubbles at their seats and the badge. A bubble keeps clear of every other seat, my chips and cards, the middle, its own tiles, the
         // field's corner and the badge; it may cover a neighbour's tiles.
         let badgeFrame: CGRect? = !chat.fieldOpen && chat.missed > 0 ? PlazaTableChat.badge(viewport: viewport) : nil
-        let corner = PlazaTableChat.corner(viewport: viewport, text: graphics.text, fieldOpen: chat.fieldOpen, logHeight: chat.logHeight)
+        let corner = PlazaTableChat.corner(viewport: viewport, barHeight: chat.barHeight, fieldOpen: chat.fieldOpen, logHeight: chat.logHeight)
         let bubbles = bubbleBoard.place(chat: chat, seats: board.seats.indices.map { .init(id: board.seats[$0].id, box: layout.seats[$0].box) },
                                         centre: CGPoint(x: layout.felt.midX, y: layout.felt.midY), viewport: viewport, scale: scale, graphics: graphics, avoid: { i in
             var shapes: [[CGPoint]] = []

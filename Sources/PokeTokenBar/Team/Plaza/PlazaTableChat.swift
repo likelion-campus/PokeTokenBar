@@ -19,10 +19,14 @@ import Observation
     }
     /// The height of the chat log while the field is open (the log wraps its lines, so only whoever shows the log knows it): the corner bubbles keep clear of.
     var logHeight: CGFloat = 0
+    /// The height of the chat field while it is open, as the window really has it (the emoji grid unfolded makes it taller): the corner's bottom.
+    var barHeight: CGFloat = 0
+    /// The "UI 숨기기" modes hide the chat log, so there is no log to read lines in: nothing counts for the badge then (bubbles still show).
+    var logHidden = false
 
     /// A line that showed no bubble.
     func miss() {
-        if !fieldOpen { missed += 1 }
+        if !fieldOpen, !logHidden { missed += 1 }
     }
 
     /// A member's new line replaces their old bubble and lives as long as a bubble in the plaza.
@@ -42,6 +46,7 @@ import Observation
         if missed != 0 { missed = 0 }
         fieldOpen = false
         if logHeight != 0 { logHeight = 0 }
+        if barHeight != 0 { barHeight = 0 }
     }
 }
 
@@ -131,17 +136,11 @@ enum PlazaTableBubbles {
         CGRect(x: margin, y: viewport.height - margin - barHeight, width: min(PlazaChatLog.width, viewport.width - 2 * margin), height: barHeight)
     }
 
-    /// The body line's height plus 16, as `WinPlazaPanels.defaultChatBarHeight`.
-    static func barHeight(_ text: any PlazaTextEngine) -> CGFloat {
-        let metrics = text.metrics(PlazaChatLogStyle.rowFont)
-        return (metrics.ascender - metrics.descender).rounded() + 16
-    }
-
     /// What the chat takes while the field is open: the field and, above it (`PlazaChatLogStyle.aboveInputGap` apart), the log `logHeight` tall.
     /// nil while the field is closed (the badge is all there is then, see `badge`).
-    static func corner(viewport: CGSize, text: any PlazaTextEngine, fieldOpen: Bool, logHeight: CGFloat) -> CGRect? {
+    static func corner(viewport: CGSize, barHeight: CGFloat, fieldOpen: Bool, logHeight: CGFloat) -> CGRect? {
         guard fieldOpen else { return nil }
-        let bar = inputBar(viewport: viewport, barHeight: barHeight(text))
+        let bar = inputBar(viewport: viewport, barHeight: barHeight)
         guard logHeight > 0 else { return bar }
         return bar.union(CGRect(x: bar.minX, y: bar.minY - PlazaChatLogStyle.aboveInputGap - logHeight, width: bar.width, height: logHeight))
     }
@@ -171,17 +170,29 @@ enum PlazaTableBubbles {
     }
 
     private var pictures: [String: PlazaImage] = [:]
+    private var cached: (key: String, outcome: Outcome)?
+    /// How many times the bubbles were really placed (tests): placing is the costly part, and a beat of an animation changes none of its inputs,
+    /// so the last placement is reused until the window, the seats, the bubbles (id, text, `until`), what they keep clear of or the centre change.
+    private(set) var runs = 0
+    /// The table closed: nothing is kept.
+    func forget() { cached = nil }
 
     /// `avoid(i)` is what seat `i`'s bubble keeps clear of besides the bubbles already placed; `centre` is where bubbles head for.
     func place(chat: PlazaTableChatModel, seats: [Seat], centre: CGPoint, viewport: CGSize, scale: CGFloat, graphics: any PlazaGraphics,
                avoid: (Int) -> [[CGPoint]]) -> Outcome {
-        var outcome = Outcome()
-        var used: Set<String> = []
-        func snap(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
         // The newest line gets the room first (ties by seat), so an old bubble never pushes out a newer line.
         let speaking = seats.indices.compactMap { i in chat.bubbles[seats[i].id].map { (seat: i, until: $0.until) } }
             .sorted { $0.until != $1.until ? $0.until > $1.until : $0.seat < $1.seat }
-        for (i, until) in speaking.map({ ($0.seat, $0.until) }) {
+        let avoids = speaking.map { avoid($0.seat) }
+        let key = "\(viewport) \(scale) \(centre) \(seats.map { "\($0.id)|\($0.box)" }) "
+            + speaking.map { "\(seats[$0.seat].id)|\(chat.bubbles[seats[$0.seat].id]?.text ?? "")|\($0.until)" }.joined(separator: ";") + " \(avoids)"
+        if let cached, cached.key == key { return cached.outcome }
+        runs += 1
+        var outcome = Outcome()
+        var used: Set<String> = []
+        func snap(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
+        for (k, entry) in speaking.enumerated() {
+            let (i, until) = (entry.seat, entry.until)
             guard let bubble = chat.bubbles[seats[i].id] else { continue }
             func picture(width: CGFloat, tail: Bool) -> PlazaImage? {
                 let k = "\(scale) \(width) \(tail) \(bubble.text)"
@@ -193,7 +204,7 @@ enum PlazaTableBubbles {
                 return pictures[k]
             }
             guard let placed = PlazaTableBubbles.fit(seat: seats[i].box, centre: centre,
-                                                     avoid: avoid(i) + outcome.placed.map { PlazaTableGeometry.corners(of: $0.frame) },
+                                                     avoid: avoids[k] + outcome.placed.map { PlazaTableGeometry.corners(of: $0.frame) },
                                                      within: CGRect(origin: .zero, size: viewport), size: { width, tail in
                       picture(width: width, tail: tail).map { CGSize(width: CGFloat($0.width) / scale, height: CGFloat($0.height) / scale) }
                   }), let image = picture(width: placed.width, tail: placed.tail) else {
@@ -205,6 +216,7 @@ enum PlazaTableBubbles {
             outcome.placed.append((i, snapped))
         }
         pictures = pictures.filter { used.contains($0.key) }
+        cached = (key, outcome)
         return outcome
     }
 }

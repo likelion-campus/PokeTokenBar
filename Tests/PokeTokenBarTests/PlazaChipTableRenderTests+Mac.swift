@@ -204,14 +204,14 @@ import CoreText
                 log.isReduced = true
                 let panel = PlazaChatLogPanel(log: log)
                 panel.scrollIndicator.isDisabled = true
-                panel.inputHeight = PlazaTableChat.barHeight(text)
+                panel.inputHeight = PlazaChipTablePanelTests.barHeight(text)
                 height = panel.size(in: viewport, scale: scale, text: text).height
             }
-            if let corner = PlazaTableChat.corner(viewport: viewport, text: text, fieldOpen: true, logHeight: height), closed.cornerClearsCentre(corner) {
+            if let corner = PlazaTableChat.corner(viewport: viewport, barHeight: PlazaChipTablePanelTests.barHeight(text), fieldOpen: true, logHeight: height), closed.cornerClearsCentre(corner) {
                 return (corner, height, lines)
             }
         }
-        return (PlazaTableChat.inputBar(viewport: viewport, barHeight: PlazaTableChat.barHeight(text)), 0, 0)
+        return (PlazaTableChat.inputBar(viewport: viewport, barHeight: PlazaChipTablePanelTests.barHeight(text)), 0, 0)
     }
 
     private func issues(_ placed: PlazaChipTablePanel.Placed, viewport: CGSize) -> [(what: String, frame: CGRect)] {
@@ -231,7 +231,7 @@ import CoreText
 
     private func drawBarStandIn(_ ctx: CGContext, viewport: CGSize, scale: CGFloat, text: any PlazaTextEngine) {
         func rect(_ r: CGRect) -> CGRect { CGRect(x: r.minX * scale, y: (viewport.height - r.maxY) * scale, width: r.width * scale, height: r.height * scale) }
-        let r = rect(PlazaTableChat.inputBar(viewport: viewport, barHeight: PlazaTableChat.barHeight(text)))
+        let r = rect(PlazaTableChat.inputBar(viewport: viewport, barHeight: PlazaChipTablePanelTests.barHeight(text)))
         ctx.setFillColor(CGColor(srgbRed: 0.97, green: 0.97, blue: 0.96, alpha: 1))
         ctx.addPath(CGPath(roundedRect: r, cornerWidth: 6 * scale, cornerHeight: 6 * scale, transform: nil)); ctx.fillPath()
         ctx.setStrokeColor(CGColor(srgbRed: 0.35, green: 0.40, blue: 0.45, alpha: 1)); ctx.setLineWidth(1 * scale)
@@ -292,9 +292,10 @@ import CoreText
         hud.host = host
         hud.suppressed = PlazaTableChat.suppressed(hud.panels.map(\.id), table: .chipTable, fieldOpen: open)
         if open, let logPanel {
-            logPanel.inputHeight = PlazaTableChat.barHeight(g.text)
+            logPanel.inputHeight = PlazaChipTablePanelTests.barHeight(g.text)
             chat.logHeight = lines > 0 ? logPanel.size(in: s.viewport, scale: s.scale, text: g.text).height : 0
             chat.fieldOpen = true
+            chat.barHeight = PlazaChipTablePanelTests.barHeight(g.text)
         }
         if s.chat != .none { for (seat, line) in Self.bubbles(n) { chat.show(line, by: "m\(seat)", at: 0) } }
         if s.chat == .closed { for _ in 0..<3 { chat.miss() } }

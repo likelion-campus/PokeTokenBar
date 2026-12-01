@@ -32,8 +32,10 @@ enum PlazaChatLogStyle {
 
     /// The chat field's height while it is open (the log sits above it), nil while it is closed.
     var inputHeight: CGFloat? {
-        didSet { if inputHeight != oldValue { onChange?() } }
+        didSet { if inputHeight != oldValue { onChange?(); onInputHeightChange?() } }
     }
+    /// Told when `inputHeight` changes (the emoji grid unfolds the field): the table keeps its bubbles clear of the field's real height.
+    var onInputHeightChange: (() -> Void)?
 
     var offset: CGPoint {
         CGPoint(x: PlazaChatLogStyle.margin,

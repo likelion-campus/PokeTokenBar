@@ -88,6 +88,12 @@ final class PlazaChipTablePanelTests: XCTestCase {
         func item(_ kind: PlazaChipTablePanel.Placed.Kind) -> PlazaChipTablePanel.Placed.Item? { panel.placed.items.first { $0.kind == kind } }
     }
 
+    /// The chat field's height the window really has: the body line plus 16 (the controller sets `chat.barHeight` from the log panel's `inputHeight`).
+    static func barHeight(_ text: any PlazaTextEngine) -> CGFloat {
+        let metrics = text.metrics(PlazaChatLogStyle.rowFont)
+        return (metrics.ascender - metrics.descender).rounded() + 16
+    }
+
     static func settle() async { for _ in 0..<20 { await Task.yield() } }
 
     // MARK: shown
@@ -128,15 +134,15 @@ final class PlazaChipTablePanelTests: XCTestCase {
                 log.isReduced = true
                 let panel = PlazaChatLogPanel(log: log)
                 panel.scrollIndicator.isDisabled = true
-                panel.inputHeight = PlazaTableChat.barHeight(text)
+                panel.inputHeight = PlazaChipTablePanelTests.barHeight(text)
                 height = panel.size(in: viewport, scale: scale, text: text).height
             }
-            if let corner = PlazaTableChat.corner(viewport: viewport, text: text, fieldOpen: true, logHeight: height), closed.cornerClearsCentre(corner) {
+            if let corner = PlazaTableChat.corner(viewport: viewport, barHeight: PlazaChipTablePanelTests.barHeight(text), fieldOpen: true, logHeight: height), closed.cornerClearsCentre(corner) {
                 best = (corner, height)
                 break
             }
         }
-        let bar = PlazaTableChat.barHeight(text)
+        let bar = PlazaChipTablePanelTests.barHeight(text)
         return best ?? (PlazaTableChat.inputBar(viewport: viewport, barHeight: bar), 0)
     }
 
@@ -166,6 +172,7 @@ final class PlazaChipTablePanelTests: XCTestCase {
                                 let r = Rig(viewport: viewport, scale: scale, board: Self.board(seats: n, hands: hands, chatOpen: open))
                                 if let opened {
                                     r.chat.fieldOpen = true
+                                    r.chat.barHeight = Self.barHeight(graphics.text)
                                     r.chat.logHeight = opened.logHeight
                                 }
                                 for i in 0..<n { r.chat.show("두 줄이 되고도 남는 아주 긴 말풍선입니다 두 줄이 되고도 남는 아주 긴 말풍선입니다", by: "m\(i)", at: 10) }
@@ -401,6 +408,7 @@ final class PlazaChipTablePanelTests: XCTestCase {
         XCTAssertNil(closed.item(.hint))
         let open = Rig(viewport: wide, board: Self.board(chatOpen: true))
         open.chat.fieldOpen = true
+        open.chat.barHeight = Self.barHeight(PlatformPlaza.graphics.text)
         await Self.settle()
         XCTAssertEqual(open.item(.hint)?.text, hint)
     }
@@ -540,8 +548,42 @@ final class PlazaChipTablePanelTests: XCTestCase {
         XCTAssertEqual(r.panel.hit(CGPoint(x: badge.midX, y: badge.midY)), PlazaPanelHit(action: "chat", index: nil))
         XCTAssertTrue(try XCTUnwrap(r.host.drawings[.chipTable]).accessibility.contains { $0.action?.action == "chat" })
         r.chat.fieldOpen = true
+        r.chat.barHeight = Self.barHeight(PlatformPlaza.graphics.text)
         await Self.settle()
         XCTAssertNil(r.panel.placedBadge, "the badge is shown only while the field is closed")
+    }
+
+    /// The shared bubble board: placing runs once while its inputs stand still (beats of a pass change none), and a bubble with no room is
+    /// reported under its own `until` and forgotten when the board goes away.
+    func testBubblesArePlacedOnceAndUnplacedIsKeyedByUntil() async throws {
+        let r = Rig(viewport: narrow, board: Self.board(seats: 4, step: 4))
+        r.chat.show("안녕하세요", by: "m1", at: 10)
+        await Self.settle()
+        r.model.board = Self.board(seats: 4, step: 5, last: Board.Last(seat: 1, take: false, chips: 0, step: 5))
+        await Self.settle()
+        XCTAssertTrue(r.panel.isAnimating)
+        let runs = r.panel.placementRuns
+        XCTAssertGreaterThan(runs, 0)
+        for _ in 0..<8 { await r.beat() }
+        XCTAssertEqual(r.panel.placementRuns, runs, "a beat changes none of the placement's inputs")
+        r.chat.show("다른 말", by: "m1", at: 12)
+        await Self.settle()
+        XCTAssertGreaterThan(r.panel.placementRuns, runs, "a new bubble is placed again")
+
+        // Seven seats at the smallest window under big text: some bubble has no room; the verdict names that bubble's `until`.
+        let tight = Rig(viewport: narrow, scale: 2, board: Self.board(seats: 7, hands: Self.hands("early", seats: 7)))
+        for i in 0..<7 { tight.chat.show("두 줄이 되고도 남는 아주 긴 말풍선입니다 두 줄이 되고도 남는 아주 긴 말풍선입니다", by: "m\(i)", at: Double(10 + i)) }
+        _ = tight.panel.render(scale: 2, viewport: narrow, graphics: PlazaBerryTablePanelTests.EnlargedGraphics(factor: 1.5))
+        let missed = try XCTUnwrap(tight.panel.unplaced.first, "a bubble found no room")
+        XCTAssertEqual(missed.value, tight.chat.bubbles[missed.key]?.until, "keyed by that bubble's until")
+        tight.model.board = nil
+        _ = tight.panel.render(scale: 2, viewport: narrow, graphics: PlatformPlaza.graphics)
+        XCTAssertEqual(tight.panel.unplaced, [:], "no board, no verdicts")
+        tight.model.board = Self.board(seats: 7, hands: Self.hands("early", seats: 7))
+        _ = tight.panel.render(scale: 2, viewport: narrow, graphics: PlazaBerryTablePanelTests.EnlargedGraphics(factor: 1.5))
+        XCTAssertFalse(tight.panel.unplaced.isEmpty)
+        tight.panel.forgetUnplaced()
+        XCTAssertEqual(tight.panel.unplaced, [:])
     }
 
     // MARK: the middle

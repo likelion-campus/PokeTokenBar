@@ -42,10 +42,10 @@ final class PlazaChipTableLayoutTests: XCTestCase {
             log.isReduced = true
             let panel = PlazaChatLogPanel(log: log)
             panel.scrollIndicator.isDisabled = true
-            panel.inputHeight = PlazaTableChat.barHeight(text)
+            panel.inputHeight = PlazaChipTablePanelTests.barHeight(text)
             height = panel.size(in: viewport, scale: scale, text: text).height
         }
-        return PlazaTableChat.corner(viewport: viewport, text: text, fieldOpen: true, logHeight: height)
+        return PlazaTableChat.corner(viewport: viewport, barHeight: PlazaChipTablePanelTests.barHeight(text), fieldOpen: true, logHeight: height)
     }
 
     /// How many log lines (3, 2, 1, 0) the table lets the open field show before its corner covers the middle.

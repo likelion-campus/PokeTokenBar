@@ -12,6 +12,9 @@ import CoreText
     private typealias K = PlazaPanelRenderTests
     private let narrow = CGSize(width: 600, height: 372), wide = CGSize(width: 960, height: 640)
 
+    /// The stand-in field's height in these sheets (the real one is the window's).
+    private static let fieldHeight: CGFloat = 31
+
     private static let names = ["하늘", "민수", "지원", "도윤", "서연", "준호", "유나", "태오"]
     private static let species = [25, 133, 4, 1, 7, 39, 52, 54]
     private static let cards: [PlazaBerry.Card] = [
@@ -72,7 +75,8 @@ import CoreText
         let open = mode == .open
         hud.suppressed = PlazaTableChat.suppressed(hud.panels.map(\.id), table: .berryTable, fieldOpen: open)
         if open {
-            logPanel.inputHeight = PlazaTableChat.barHeight(text)   // the log sits above the field
+            logPanel.inputHeight = Self.fieldHeight   // the log sits above the field
+            chat.barHeight = Self.fieldHeight
             chat.logHeight = logPanel.size(in: viewport, scale: scale, text: text).height
             chat.fieldOpen = true
         }
@@ -111,7 +115,7 @@ import CoreText
         try drawPanel(.berryTable)
         try drawPanel(.chatLog)
         if open {   // the drawn stand-in for the field
-            let r = rect(PlazaTableChat.inputBar(viewport: viewport, barHeight: PlazaTableChat.barHeight(text)))
+            let r = rect(PlazaTableChat.inputBar(viewport: viewport, barHeight: Self.fieldHeight))
             ctx.setFillColor(CGColor(srgbRed: 0.97, green: 0.97, blue: 0.96, alpha: 1))
             ctx.addPath(CGPath(roundedRect: r, cornerWidth: 6 * scale, cornerHeight: 6 * scale, transform: nil)); ctx.fillPath()
             ctx.setStrokeColor(CGColor(srgbRed: 0.35, green: 0.40, blue: 0.45, alpha: 1)); ctx.setLineWidth(1 * scale)

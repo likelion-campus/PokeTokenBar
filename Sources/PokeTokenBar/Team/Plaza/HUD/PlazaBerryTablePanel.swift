@@ -88,7 +88,7 @@ struct PlazaBerryBoard: Equatable {
         pictures = PlazaPictureCache(source: icons)
         self.reduceMotion = reduceMotion
         self.clock = clock
-        observer = PlazaChangeObserver(track: { _ = model.board; _ = model.items; _ = chat.bubbles; _ = chat.missed; _ = chat.fieldOpen; _ = chat.logHeight }, changed: { [weak self] in self?.modelChanged() })
+        observer = PlazaChangeObserver(track: { _ = model.board; _ = model.items; _ = chat.bubbles; _ = chat.missed; _ = chat.fieldOpen; _ = chat.logHeight; _ = chat.barHeight }, changed: { [weak self] in self?.modelChanged() })
         pictures.onArrival = { [weak self] in self?.onChange?() }
         self.clock.onTick = { [weak self] in self?.beat() }
     }
@@ -223,7 +223,10 @@ struct PlazaBerryBoard: Equatable {
     private func identity(_ image: PlazaImage?) -> Int { image.map { ObjectIdentifier($0).hashValue } ?? 0 }
 
     func render(scale: CGFloat, viewport: CGSize, graphics: any PlazaGraphics) -> PlazaPanelDrawing {
-        guard let board = model.board else { return PlazaPanelDrawing() }
+        guard let board = model.board else {
+            unplaced = [:]
+            return PlazaPanelDrawing()
+        }
         drewSinceBeat = true
         lastViewport = viewport
         placedScale = scale
@@ -534,9 +537,11 @@ struct PlazaBerryBoard: Equatable {
         }
         placedFrames = layout.seats.map(\.box)
 
-        // The chat bubbles at their seats: the plaza's bubble, one picture per text, above the sprite where there is room.
+        // The chat bubbles at their seats: the plaza's bubble, one picture per text, above the sprite where there is room. The shared board places
+        // them and reuses its last placement until its inputs change (a beat of the animation changes none).
+        let corner = PlazaTableChat.corner(viewport: viewport, barHeight: chat.barHeight, fieldOpen: chat.fieldOpen, logHeight: chat.logHeight)
         var avoid = layout.bubbleAvoid(scoreRow: Self.scoreRowHeight(seatWidth: layout.seats[0].box.width, text: text))
-        if let corner = PlazaTableChat.corner(viewport: viewport, text: text, fieldOpen: chat.fieldOpen, logHeight: chat.logHeight) {
+        if let corner {
             avoid.append(PlazaTableGeometry.corners(of: corner))   // the log and the field are over the table's lower left while typing
         }
         let bubbles = bubbleBoard.place(chat: chat, seats: layout.seats.indices.map { .init(id: board.seats[$0].id, box: layout.seats[$0].box) },
@@ -544,7 +549,7 @@ struct PlazaBerryBoard: Equatable {
                                         avoid: { _ in avoid })
         layers += bubbles.layers
         placedBubbles = bubbles.placed
-        unplaced = Set(bubbles.unplaced.keys)
+        unplaced = bubbles.unplaced
         var accessibility = seatItems + plateItems
         if let bellItem { accessibility.append(bellItem) }
         // The chat badge: lines with no bubble since the field was last open; a press opens the field.
@@ -575,9 +580,17 @@ struct PlazaBerryBoard: Equatable {
     /// The bubbles the last render drew, by seat index (tests), and their pictures by scale and text.
     private(set) var placedBubbles: [(seat: Int, frame: CGRect)] = []
     private let bubbleBoard = PlazaTableBubbleBoard()
-    /// The member ids whose bubble the last render could not place (their line is in the chat log only). A plain property assigned once the
-    /// render has decided, not observed state: the controller reads it on the game step and counts each such bubble once for the badge.
-    private(set) var unplaced: Set<String> = []
+    /// The bubbles the last render could not place (their line is in the chat log only): member id to the `until` of that bubble. A plain property
+    /// assigned once the render has decided, not observed state: the controller reads it on the game step and counts a bubble for the badge only
+    /// when the verdict is about that very bubble (the same `until`).
+    private(set) var unplaced: [String: TimeInterval] = [:]
+    /// How many times the bubbles were placed (tests): a render with the same inputs reuses the last placement.
+    var placementRuns: Int { bubbleBoard.runs }
+    /// The table closed: its verdicts are about bubbles that are gone.
+    func forgetUnplaced() {
+        unplaced = [:]
+        bubbleBoard.forget()
+    }
 
     // MARK: shapes
 

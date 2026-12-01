@@ -148,13 +148,17 @@ import Observation
     private lazy var togglePanel = PlazaBackgroundTogglePanel(model: backgroundModel)
     private lazy var pickerPanel = PlazaNameColorPickerPanel(model: nameColorModel, toggle: togglePanel, background: backgroundModel)
     private lazy var pillsPanel = PlazaPillsPanel(model: overlayModel)
-    private lazy var chatLogPanel = PlazaChatLogPanel(log: chatLog)
+    private lazy var chatLogPanel: PlazaChatLogPanel = {
+        let panel = PlazaChatLogPanel(log: chatLog)
+        panel.onInputHeightChange = { [weak self] in self?.tableChatFieldChanged() }   // the field's real height follows its emoji grid
+        return panel
+    }()
     private lazy var menuPanel = PlazaMenuPanel(model: overlayModel, pills: pillsPanel)
     private let gameModel = PlazaGameModel()
     private lazy var gameCardPanel = PlazaGameCardPanel(game: gameModel, overlay: overlayModel, pills: pillsPanel)
     private lazy var gameTitlePanel = PlazaGameTitlePanel(game: gameModel)
     private let berryModel = PlazaBerryModel()
-    /// The bubbles at a table's seats; the chat lines reach it in a later step.
+    /// What a table shows of the chat: the bubbles at its seats, the badge and the corner the open field and log take.
     let tableChat = PlazaTableChatModel()
     /// The game whose table I closed (it never reopens for it), when I first saw its end, and the picture loads.
     fileprivate var berryTableClosedGame: String?
@@ -2047,6 +2051,9 @@ import Observation
 
     /// 대화 기록을 펼치거나 접는다. 누른 뒤에도 키는 장면이 받는다.
     func toggleChatLog() {
+        // Reduced (a table, the drawing quiz's board): the log is fixed at three lines and its fold does not show, so the header does nothing, and
+        // taking the focus here would close an open field.
+        guard !chatLog.isReduced else { return }
         chatLog.isExpanded.toggle()
         shell.focusScene()
     }
@@ -3315,21 +3322,24 @@ extension PlazaWindowController {
         if berryModel.board != board { berryModel.board = board }
     }
 
-    /// The table takes the window: a chat field in the making is closed unsent, another overlay is replaced, photo mode ends, every other
-    /// panel is hidden.
+    /// The table takes the window: another overlay is replaced, photo mode ends, every other panel is hidden. An open chat field stays open and
+    /// keeps its focus (Enter opens it at the table).
     fileprivate func openBerryTable() {
         if isPhotoMode { scene?.exitPhotoMode() }
         menuLook = nil
         openOverlay(.berryTable)
         berryTableOpenFor = game.state?.id
-        berryTableLogWasReduced = chatLog.isReduced
+        if berryTableLogWasReduced == nil { berryTableLogWasReduced = chatLog.isReduced }   // a second open keeps what the first saw
         chatLog.isReduced = true   // the log shows three lines while it shows at all
         tableChatFieldChanged()
     }
 
-    /// What the table has of the chat follows my field: the log (and the room bubbles leave for it) shows only while the field is open.
+    /// What the table has of the chat follows my field: the log (and the room bubbles leave for it) shows only while the field is open, and the room is the
+    /// field's real height (the window's, which the emoji grid makes taller) under the log's. The "UI 숨기기" modes hide the log: no log height, no badge.
     private func tableChatFieldChanged() {
         guard overlayModel.content.isGameTable else { return }
+        tableChat.logHidden = backgroundModel.isUIHidden
+        tableChat.barHeight = chatInput.isOpen ? chatLogPanel.inputHeight ?? 0 : 0
         tableChat.fieldOpen = chatInput.isOpen
         hud.suppressed = PlazaTableChat.suppressed(hud.panels.map(\.id), table: .berryTable, fieldOpen: chatInput.isOpen)
         refreshTableChatLogHeight()
@@ -3343,13 +3353,13 @@ extension PlazaWindowController {
         for (id, bubble) in tableChat.bubbles {
             let key = "\(id) \(bubble.until)"
             live.insert(key)
-            if berryPanel.unplaced.contains(id), berryTableCounted.insert(key).inserted { tableChat.miss() }
+            if berryPanel.unplaced[id] == bubble.until, berryTableCounted.insert(key).inserted { tableChat.miss() }
         }
         berryTableCounted.formIntersection(live)
     }
 
     private func refreshTableChatLogHeight() {
-        guard tableChat.fieldOpen else {
+        guard tableChat.fieldOpen, !tableChat.logHidden else {
             if tableChat.logHeight != 0 { tableChat.logHeight = 0 }
             return
         }
@@ -3377,6 +3387,7 @@ extension PlazaWindowController {
         hud.suppressed = []
         tableChat.clear()
         berryTableCounted = []
+        berryPanel.forgetUnplaced()
         if let reduced = berryTableLogWasReduced { chatLog.isReduced = reduced }
         berryTableLogWasReduced = nil
         defer {   // the result a player read on the table, now as the banner a watcher got when it ended
@@ -3390,6 +3401,7 @@ extension PlazaWindowController {
             overlayGeneration += 1
             overlayModel.content = .none
             scene?.isOverlayOpen = false
+            refreshHint()   // closeOverlay does this; an open field keeps its focus but the hint must follow the overlay
         }
     }
 
