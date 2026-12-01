@@ -821,6 +821,75 @@ final class PlazaDrawEngineTests: XCTestCase {
             XCTAssertLessThan(ended ?? .infinity, opened + PlazaGame.maxLife)
         }
     }
+
+    // MARK: - The ranking card (shown `rankingSeconds` from when this Mac saw the end, or until it is closed)
+
+    private func playedOut(_ room: inout Room) {
+        start(&room)
+        var results: [Int: PlazaDrawState.Result] = [:]
+        play(&room, results: &results)
+    }
+
+    func testTheRankingIsNotShownBeforeTheEndAndNeverForABombGame() {
+        var room = Room(["a", "b", "c"])
+        start(&room)
+        _ = untilEntry(&room)
+        for id in room.live {
+            XCTAssertFalse(room[id].showsDrawRanking(now: room.now(id)), id)
+            XCTAssertFalse(room[id].closeDrawRanking(now: room.now(id)), "nothing to close")
+        }
+        var bomb = Room(["a", "b"])
+        start(&bomb, host: "a", kind: .bomb)
+        for _ in 0..<200 where bomb["a"].state?.endedAt == nil { bomb.step(1) }
+        XCTAssertNotNil(bomb["a"].state?.endedAt, "test precondition")
+        XCTAssertFalse(bomb["a"].showsDrawRanking(now: bomb.now("a")))
+    }
+
+    func testTheRankingShowsForTwentySecondsWhileTheEndedGameIsStillHeld() {
+        var room = Room(["a", "b", "c"])
+        playedOut(&room)
+        for id in room.live { XCTAssertTrue(room[id].showsDrawRanking(now: room.now(id)), id) }
+        room.step(Int(PlazaDraw.rankingSeconds) - 1)
+        for id in room.live { XCTAssertTrue(room[id].showsDrawRanking(now: room.now(id)), id) }
+        room.step(1)
+        for id in room.live {
+            XCTAssertFalse(room[id].showsDrawRanking(now: room.now(id)), id)
+            XCTAssertNotNil(room[id].state?.endedAt, "the ended game is still held and passed on")
+        }
+        room.step(Int(PlazaGame.endedKeep))
+        for id in room.live { XCTAssertFalse(room[id].showsDrawRanking(now: room.now(id)), id) }
+    }
+
+    /// A Mac whose clock runs behind the one that ended the game kept the ended game (and its card) up to a minute longer: the card counts
+    /// on its own clock from when it saw the end, not from the end's stamp.
+    func testAClockThatRunsBehindShowsTheRankingNoLonger() {
+        let seen = Date(timeIntervalSince1970: 1_800_000_100)
+        var s = PlazaGameState(id: "b@1", kind: PlazaGameKind.draw.rawValue, host: "b", opensAt: 1_800_000_000)
+        s.startsAt = 1_800_000_030
+        s.players = ["a", "b"]
+        s.endedAt = seen.timeIntervalSince1970 + 45   // stamped by a clock 45 s ahead of mine
+        s.draw = PlazaDrawState(order: ["a", "b"], turn: 2, step: 9, scores: ["a": 5, "b": 10], last: .init(turn: 1, drawer: "b", word: word, solver: "a"))
+        var engine = PlazaGameEngine(me: "a")
+        XCTAssertTrue(engine.learn(s, from: "b", now: seen))
+        XCTAssertTrue(engine.showsDrawRanking(now: seen))
+        XCTAssertTrue(engine.showsDrawRanking(now: seen.addingTimeInterval(PlazaDraw.rankingSeconds - 1)))
+        let later = seen.addingTimeInterval(PlazaDraw.rankingSeconds)
+        engine.learn(s, from: "b", now: later)
+        XCTAssertNotNil(engine.state?.endedAt, "test precondition: my clock still holds the ended game")
+        XCTAssertFalse(engine.showsDrawRanking(now: later))
+    }
+
+    func testClosingTheRankingHidesItOnThatMacOnlyAndForGood() {
+        var room = Room(["a", "b", "c"])
+        playedOut(&room)
+        XCTAssertTrue(room["a"].closeDrawRanking(now: room.now("a")))
+        XCTAssertFalse(room["a"].showsDrawRanking(now: room.now("a")))
+        XCTAssertFalse(room["a"].closeDrawRanking(now: room.now("a")), "nothing left to close")
+        room.step(5)
+        XCTAssertFalse(room["a"].showsDrawRanking(now: room.now("a")), "hearing the ended game again does not bring it back")
+        XCTAssertTrue(room["b"].showsDrawRanking(now: room.now("b")), "closing is this Mac's own")
+        XCTAssertEqual(room["a"].state, room["b"].state, "closing writes nothing shared")
+    }
 }
 
 private extension Array {

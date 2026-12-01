@@ -302,10 +302,13 @@ struct PlazaGameEngine {
         var turnSeen: Double?
         var entrySeen: Double?
         var drawSeen: Double?
+        var endSeen: Double?
         var drawerAbsentSince: Double?
     }
     fileprivate struct DrawSecret { var game: String; var turn: Int; var word: String }
     fileprivate var drawClock: DrawClock?
+    /// The ended drawing quiz whose ranking card I closed (kept here only: the card stays away).
+    fileprivate var rankingClosed: String?
     /// This Mac's own memory of the berry five game it holds (first-seen times, my screen, my bell).
     fileprivate var berryLocal: PlazaBerryLocal?
     /// Same for the chip pass game I hold.
@@ -378,6 +381,7 @@ struct PlazaGameEngine {
         // The lock left me out (a ninth yes in a quiz, a 21st in the bomb): I am not in this game, so I keep no flag for it.
         if let s = state, s.startsAt != nil, joined == s.id, !s.players.contains(me) { joined = nil }
         if declined != state?.id { declined = nil }
+        if rankingClosed != state?.id { rankingClosed = nil }
         if lostConnection != state?.id { lostConnection = nil; lostWithTeammates = false }
         if state?.startsAt != nil || state == nil { startRequested = false }
         observeDraw(now: now)
@@ -677,8 +681,24 @@ extension PlazaGameEngine {
         }
         c.entrySeen = d.entryAt == nil ? nil : (c.entrySeen ?? t)
         c.drawSeen = d.drawAt == nil ? nil : (c.drawSeen ?? t)
+        c.endSeen = s.endedAt == nil ? nil : (c.endSeen ?? t)
         drawClock = c
         if let w = secret, w.game != s.id || w.turn != d.turn || s.endedAt != nil { secret = nil }
+    }
+
+    /// The ended quiz's ranking card is up: for `PlazaDraw.rankingSeconds` from when this Mac saw the end (its own clock, so a
+    /// clock that runs behind shows it no longer), while the ended game is still held, and not after I closed it.
+    func showsDrawRanking(now: Date) -> Bool {
+        guard isDrawGame, let s = state, s.draw != nil, s.endedAt != nil, rankingClosed != s.id, phase(now: now) == .ended,
+              let c = drawClock, c.game == s.id, let seen = c.endSeen else { return false }
+        return now.timeIntervalSince1970 - seen < PlazaDraw.rankingSeconds
+    }
+
+    /// N on the ranking card. True when there was a card to close. Nothing shared is written.
+    mutating func closeDrawRanking(now: Date) -> Bool {
+        guard showsDrawRanking(now: now) else { return false }
+        rankingClosed = state?.id
+        return true
     }
 
     /// The drawer's word. False (keep the field open) when it breaks the word rules or it is not my entry phase.

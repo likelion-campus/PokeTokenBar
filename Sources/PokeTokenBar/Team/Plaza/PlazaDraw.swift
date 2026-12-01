@@ -36,6 +36,9 @@ enum PlazaDraw {
         PlazaRGBA(r: UInt8($0 >> 16), g: UInt8(($0 >> 8) & 0xFF), b: UInt8($0 & 0xFF), a: 255)
     }
     static let wordSeconds: TimeInterval = 20, drawSeconds: TimeInterval = 60, revealSeconds: TimeInterval = 6
+    /// The ended quiz's ranking card stays this long from the moment this Mac saw the end, unless it is closed first. The ended game
+    /// itself is kept (and passed on) for `PlazaGame.endedKeep`, which is longer.
+    static let rankingSeconds: TimeInterval = 20
     static let refereeSlack: TimeInterval = 10
     /// A machine that is not playing drops a quiz in which it has seen no player playing for this long.
     static let abandonedAfter: TimeInterval = 5
