@@ -724,6 +724,30 @@ final class PlazaBerryControllerTests: XCTestCase {
         XCTAssertNil(w.c.gameStatus, "no spectator status either")
     }
 
+    /// Chip pass takes berry five's rule: a closed plaza's running copy is never taken, not even for the game I already hold.
+    func testAClosedPlazasRunningChipCopyIsNotTakenForTheGameIHold() async throws {
+        let w = await world()
+        func chip(step: Int) -> PlazaGameState {
+            var s = PlazaGameState(id: "chip-1", kind: "chip", host: w.b.id, opensAt: 1_800_000_000 - 10, startsAt: 1_800_000_000 - 5,
+                                   players: [w.b.id, w.me.id, w.d.id].sorted(), seed: 3)
+            s.chip = PlazaChipState(players: 3)
+            s.chip!.step = step
+            return s
+        }
+        w.b.session.updateGame(chip(step: 0), join: "chip-1", bell: nil)
+        await settle()
+        w.c.advanceGame()
+        XCTAssertEqual(w.c.gameState?.chip?.step, 0, "test precondition: I hold the game")
+        w.b.session.updatePlazaPosition(inPlaza: false, tile: nil, facing: nil, isWalking: false, isFlushed: false)
+        w.b.session.updateGame(chip(step: 5), join: "chip-1", bell: nil)
+        await settle()
+        XCTAssertEqual(w.me.session.members[w.b.id]?.game?.chip?.step, 5, "test precondition: I hear the closed copy")
+        w.c.advanceGame()
+        await settle()
+        w.c.advanceGame()
+        XCTAssertEqual(w.c.gameState?.chip?.step, 0, "a closed plaza cannot follow a chip game: its copy is not taken")
+    }
+
     func testARingThatChangesOnlyTheBellStillReachesTheTeammateAtOnce() async throws {
         let w = await world()
         await lock(w)

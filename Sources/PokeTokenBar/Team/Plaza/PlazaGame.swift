@@ -3,7 +3,7 @@ import Foundation
 /// A plaza minigame. A new game adds a case here, its payload on `PlazaGameState`, and its rules beside `PlazaBomb`.
 /// The lobby (open, join, countdown, result) is shared by every game.
 enum PlazaGameKind: String, CaseIterable, Sendable {
-    case bomb, draw, berry
+    case bomb, draw, berry, chip
 
     /// The most players a game of this kind takes.
     var maxPlayers: Int {
@@ -11,6 +11,7 @@ enum PlazaGameKind: String, CaseIterable, Sendable {
         case .bomb: PlazaGame.maxPlayers
         case .draw: PlazaDraw.maxPlayers
         case .berry: PlazaBerry.maxPlayers
+        case .chip: PlazaChip.maxPlayers
         }
     }
 
@@ -40,6 +41,7 @@ struct PlazaGameState: Codable, Hashable, Sendable {
     var bomb: PlazaBombState?
     var draw: PlazaDrawState?
     var berry: PlazaBerryState?
+    var chip: PlazaChipState?
 }
 
 /// 폭탄 돌리기. The holder passes the bomb by hitting another player; whoever holds it when the fuse runs out is out.
@@ -108,7 +110,7 @@ enum PlazaGame {
             guard starts.isFinite, starts >= s.opensAt, starts <= s.opensAt + recruitSeconds + hostGrace + countdownSeconds,
                   s.players.count >= minPlayers else { return nil }
         } else {
-            guard s.players.isEmpty, s.bomb == nil, s.draw == nil, s.berry == nil else { return nil }
+            guard s.players.isEmpty, s.bomb == nil, s.draw == nil, s.berry == nil, s.chip == nil else { return nil }
         }
         if s.kind == PlazaGameKind.draw.rawValue {
             guard s.bomb == nil else { return nil }   // the count is already held to the kind's cap above
@@ -129,7 +131,18 @@ enum PlazaGame {
             // Same reason: `precedes` reads the berry keys of every kind.
             guard s.berry == nil else { return nil }
         }
+        if s.kind == PlazaGameKind.chip.rawValue {
+            if let c = s.chip {
+                guard let kept = PlazaChip.accepted(c, players: s.players.count) else { return nil }
+                s.chip = kept
+            }
+        } else {
+            // Same reason: `precedes` reads the chip keys of every kind.
+            guard s.chip == nil else { return nil }
+        }
         if let ended = s.endedAt { guard okTime(ended, from: s.opensAt) else { return nil } }
+        // The 24th take ends the game in its own write: a running state with every card gone could never be dealt again.
+        if let c = s.chip, c.takers.count >= PlazaChip.cardsInPlay { guard s.endedAt != nil else { return nil } }
         if let winner = s.winner { guard s.endedAt != nil, s.players.contains(winner) else { return nil } }
         if let b = s.bomb {
             // A round only begins after someone went out, so the round can never run ahead of the out list.
@@ -160,6 +173,8 @@ enum PlazaGame {
         for (p, q) in zip(drawA, drawB) where p != q { return p < q }
         let berryA = PlazaBerry.keys(a.berry), berryB = PlazaBerry.keys(b.berry)
         for (p, q) in zip(berryA, berryB) where p != q { return p < q }
+        let chipA = PlazaChip.keys(a.chip), chipB = PlazaChip.keys(b.chip)
+        for (p, q) in zip(chipA, chipB) where p != q { return p < q }
         let x = a.bomb, y = b.bomb
         let keysA: [Double] = [Double(x?.out.count ?? -1), Double(x?.pass ?? -1), x?.roundStartsAt ?? 0, a.endedAt ?? 0, a.startsAt ?? 0]
         let keysB: [Double] = [Double(y?.out.count ?? -1), Double(y?.pass ?? -1), y?.roundStartsAt ?? 0, b.endedAt ?? 0, b.startsAt ?? 0]
@@ -167,9 +182,11 @@ enum PlazaGame {
         let tieA = [x?.holder ?? "", a.winner ?? "", a.players.joined(separator: ","), String(a.seed)]
         let tieB = [y?.holder ?? "", b.winner ?? "", b.players.joined(separator: ","), String(b.seed)]
         for (p, q) in zip(tieA, tieB) where p != q { return p > q }   // the smaller ID keeps the bomb
-        if a.berry == b.berry { return false }   // equal payloads: no need to encode them
+        if a.berry == b.berry && a.chip == b.chip { return false }   // equal payloads: no need to encode them
         let berryTieA = PlazaBerry.tie(a.berry), berryTieB = PlazaBerry.tie(b.berry)
         if berryTieA != berryTieB { return berryTieA < berryTieB }
+        let chipTieA = PlazaChip.tie(a.chip), chipTieB = PlazaChip.tie(b.chip)
+        if chipTieA != chipTieB { return chipTieA < chipTieB }
         return false
     }
 }
@@ -251,6 +268,16 @@ enum PlazaBerryPhase: Equatable, Sendable {
     case over
 }
 
+/// Where a chip pass game is, as this Mac sees it. The countdown is counted from when this Mac saw the lock.
+enum PlazaChipPhase: Equatable, Sendable {
+    case countdown(left: TimeInterval)
+    case playing
+    case over
+}
+
+/// What a press on Y or N did. `back`: an away player's key, which only returns them to the game.
+enum PlazaChipAnswer: Equatable, Sendable { case ignored, sent, back }
+
 /// What a press on the bell did.
 enum PlazaBerryRing: Equatable, Sendable { case ignored, right, wrong }
 
@@ -281,6 +308,8 @@ struct PlazaGameEngine {
     fileprivate var drawClock: DrawClock?
     /// This Mac's own memory of the berry five game it holds (first-seen times, my screen, my bell).
     fileprivate var berryLocal: PlazaBerryLocal?
+    /// Same for the chip pass game I hold.
+    fileprivate var chipLocal: PlazaChipLocal?
     /// The word I chose as the drawer. Never part of `state` before the turn ends.
     fileprivate var secret: DrawSecret?
     /// The game I dropped out of because this Mac lost every teammate (the plaza says so instead of naming a loser).
@@ -299,12 +328,18 @@ struct PlazaGameEngine {
     fileprivate var abandonedSince: Double?
     /// Since when fewer than two players of the drawing quiz are playing in my view (my clock), while I hear a player.
     fileprivate var lackSince: Double?
+    /// The kinds this build can be joined in: those the M menu offers. A kind outside it is treated like one this version does not know
+    /// (the invitation says to update), so a game whose table is not in this build is never joined. Tests of an unreleased kind set it.
+    var joinableKinds: [PlazaGameKind] = PlazaGameKind.offered
     /// Draws the seed when I lock a game as its host.
     var makeSeed: () -> UInt64 = { UInt64.random(in: .min ... .max) }
 
     init(me: String) { self.me = me }
 
     func phase(now: Date) -> PlazaGame.Phase? { PlazaGame.phase(state, now: now) }
+
+    /// The invitation's kind, when this build can be joined in it; nil otherwise (unknown, or not offered yet).
+    func joinableKind(_ raw: String) -> PlazaGameKind? { PlazaGameKind(rawValue: raw).flatMap { joinableKinds.contains($0) ? $0 : nil } }
 
     var isHost: Bool { state?.host == me }
 
@@ -347,6 +382,7 @@ struct PlazaGameEngine {
         if state?.startsAt != nil || state == nil { startRequested = false }
         observeDraw(now: now)
         observeBerry(now: now)
+        observeChip(now: now)
         let t = now.timeIntervalSince1970
         if let s = state, s.startsAt == nil, let ended = s.endedAt { cancelled[s.host] = max(cancelled[s.host] ?? ended, ended) }
         cancelled = cancelled.filter { t < $0.value + PlazaGame.reopenDelay }
@@ -389,7 +425,7 @@ struct PlazaGameEngine {
 
     /// Y or N on the invitation. Only while recruiting, and only for a game this version can play.
     mutating func answer(join: Bool, now: Date) {
-        guard let state, phase(now: now) == .recruiting, PlazaGameKind(rawValue: state.kind) != nil, state.host != me else { return }
+        guard let state, phase(now: now) == .recruiting, joinableKind(state.kind) != nil, state.host != me else { return }
         joined = join ? state.id : nil
         declined = join ? nil : state.id
     }
@@ -410,12 +446,10 @@ struct PlazaGameEngine {
             state = s
             settle(now: now)
         case .countdown, .playing:
-            if s.kind == PlazaGameKind.draw.rawValue {
-                joined = nil   // out for good: the others skip my turns, and reopening the plaza does not bring me back
-                return
-            }
-            if s.kind == PlazaGameKind.berry.rawValue {
-                joined = nil   // like the quiz: only the dealer ends a game (a cut-off Mac cannot tell "all left" from "I lost the network")
+            if PlazaGameKind(rawValue: s.kind)?.leavingKeepsTheGame == true {
+                // Out for good, and only the dealer ends a game (a cut-off Mac cannot tell "all left" from "I lost the network"): the others
+                // skip my turns, and reopening the plaza does not bring me back.
+                joined = nil
                 return
             }
             guard PlazaBomb.alive(s).contains(me) else { return }
@@ -454,7 +488,7 @@ struct PlazaGameEngine {
     /// `state` changed (publish it).
     @discardableResult
     mutating func tick(now: Date, present: Set<String>, joins: Set<String>, connected: Bool = true, heard: Set<String>? = nil,
-                       bells: [String: PlazaBerryBell] = [:]) -> Bool {
+                       bells: [String: PlazaBerryBell] = [:], choices: [String: PlazaChipChoice] = [:]) -> Bool {
         let before = state
         state = PlazaGame.accepted(state, now: now)
         settle(now: now)
@@ -468,6 +502,10 @@ struct PlazaGameEngine {
         }
         if s.kind == PlazaGameKind.berry.rawValue, s.startsAt != nil {
             tickBerry(now: now, joins: joins, connected: connected, heard: heard, bells: bells)
+            return state != before
+        }
+        if s.kind == PlazaGameKind.chip.rawValue, s.startsAt != nil {
+            tickChip(now: now, joins: joins, connected: connected, heard: heard, choices: choices)
             return state != before
         }
         if phase == .countdown || phase == .playing, PlazaBomb.alive(s).contains(me) {
@@ -512,6 +550,8 @@ struct PlazaGameEngine {
                                             scores: Dictionary(uniqueKeysWithValues: s.players.map { ($0, 0) }))
                 } else if s.kind == PlazaGameKind.berry.rawValue {
                     s.berry = PlazaBerryState(seats: s.players.count)
+                } else if s.kind == PlazaGameKind.chip.rawValue {
+                    s.chip = PlazaChipState(players: s.players.count)
                 }
                 state = s
             } else if timeUp {
@@ -540,6 +580,7 @@ struct PlazaGameEngine {
         }
         if state?.bomb?.holder != s.bomb?.holder || state?.bomb?.round != s.bomb?.round { holderAbsentSince = nil }
         observeBerry(now: now)   // a lock I just wrote is seen now, not a tick later
+        observeChip(now: now)
         return state != before
     }
 
@@ -670,7 +711,7 @@ extension PlazaGameEngine {
     /// and remember its id; nothing shared is written. Players who are out do not count, mine or theirs: a bomb player who
     /// left keeps their yes, and two of them would hold a dead game up for each other.
     fileprivate mutating func dropAbandoned(now: Date, joins: Set<String>, hearing: Bool) -> Bool {
-        guard let s = state, s.startsAt != nil, s.endedAt == nil, s.bomb != nil || s.draw != nil || s.berry != nil,
+        guard let s = state, s.startsAt != nil, s.endedAt == nil, s.bomb != nil || s.draw != nil || s.berry != nil || s.chip != nil,
               case let alive = PlazaBomb.alive(s), !(joined == s.id && alive.contains(me)), hearing, joins.isDisjoint(with: alive) else {
             abandonedSince = nil
             return false
@@ -926,5 +967,136 @@ extension PlazaGameEngine {
         }
         state = cur
         observeBerry(now: now)
+    }
+}
+
+// MARK: - 칩 넘기기
+
+/// Chip pass's engine, built like berry five's. The dealer (the host while it plays, else the smallest id playing once the host has been
+/// out for `absenceGrace`) is the only writer. It measures only its own intervals: a turn runs `turnSeconds` from when this machine
+/// first saw the step (or the rest after a take, or the end of the countdown), so no timestamp from another machine is compared.
+/// A choice rides its sender's presence with the step its screen showed, and the dealer applies it only to that step.
+extension PlazaGameEngine {
+    private var isChipGame: Bool { state?.kind == PlazaGameKind.chip.rawValue && state?.startsAt != nil && state?.chip != nil }
+
+    func chipPhase(now: Date) -> PlazaChipPhase? {
+        guard isChipGame, let s = state, let c = chipLocal, c.game == s.id, PlazaGame.phase(s, now: now) != nil else { return nil }
+        if s.endedAt != nil { return .over }
+        let t = now.timeIntervalSince1970
+        let left = PlazaGame.countdownSeconds - (t - (c.lockSeen ?? t))
+        return left > 1e-5 ? .countdown(left: left) : .playing
+    }
+
+    /// Who deals, as this machine saw it at the last tick.
+    var chipDealer: String? { chipLocal?.dealer }
+
+    /// `playing` at the last tick.
+    var chipPlaying: Set<String> { chipLocal?.playing ?? [] }
+
+    /// My last choice for this game; my presence carries it.
+    var chipChoice: PlazaChipChoice? { chipLocal?.choice }
+
+    /// Seconds left of the turn on my clock: `turnSeconds` during a rest; nil outside a running turn.
+    func chipTurnLeft(now: Date) -> TimeInterval? {
+        guard chipPhase(now: now) == .playing, let start = chipLocal?.turnStart else { return nil }
+        return max(0, PlazaChip.turnSeconds - max(0, now.timeIntervalSince1970 - start))
+    }
+
+    /// Remembers when this machine first saw the lock, each step and each take; forgets everything of another game.
+    fileprivate mutating func observeChip(now: Date) {
+        guard isChipGame, let s = state, let chip = s.chip else {
+            chipLocal = nil
+            return
+        }
+        var c = chipLocal?.game == s.id ? chipLocal! : PlazaChipLocal(game: s.id)
+        c.observe(step: chip.step, takes: chip.takers.count, at: now.timeIntervalSince1970)
+        chipLocal = c
+    }
+
+    /// Y (`take`) or N on my turn. `back`: I am away and the key only returns me. Nothing happens in the countdown, after the end,
+    /// in my rest after a take, off my turn, for a pass without chips, or twice for one step (the second press may be meant for a
+    /// card my screen has not shown yet).
+    mutating func chooseChip(take: Bool, now: Date) -> PlazaChipAnswer {
+        guard chipPhase(now: now) == .playing, let s = state, s.endedAt == nil, let chip = s.chip, var c = chipLocal, c.game == s.id,
+              joined == s.id, let seat = s.players.firstIndex(of: me), chip.chips.indices.contains(seat) else { return .ignored }
+        let t = now.timeIntervalSince1970
+        if let rest = c.restUntil, t < rest - 1e-5 { return .ignored }
+        if let last = c.choice, last.game == s.id, last.step == chip.step { return .ignored }
+        let away = chip.timeouts[seat] >= PlazaChip.awayAfter
+        if !away, chip.turn != seat || (!take && chip.chips[seat] == 0) { return .ignored }
+        c.serial += 1
+        c.choice = PlazaChipChoice(game: s.id, step: chip.step, take: take, serial: c.serial)
+        chipLocal = c
+        return away ? .back : .sent
+    }
+
+    fileprivate mutating func tickChip(now: Date, joins: Set<String>, connected: Bool, heard: Set<String>?, choices: [String: PlazaChipChoice]) {
+        // A state without its `chip` (an old app's relay) is passed on and never played or dealt.
+        guard let s = state, s.chip != nil, var c = chipLocal, c.game == s.id else { return }
+        let t = now.timeIntervalSince1970
+        let playing = joins.intersection(s.players).union(joined == s.id && s.players.contains(me) ? [me] : [])
+        c.playing = playing
+        chipLocal = c
+        guard s.endedAt == nil, s.players.contains(me), joined == s.id else { return }
+        // Cut off from everyone I cannot tell who is still here: I write nothing, and after a while I step out myself.
+        guard !isolated(s, playing: playing, connected: connected, heard: heard, at: t) else {
+            chipLocal?.lackSince = nil
+            chipLocal?.hostAbsentSince = nil
+            chipLocal?.dealer = nil
+            return
+        }
+        let seats = Dictionary(uniqueKeysWithValues: s.players.enumerated().map { ($1, $0) })
+        let seatSet = Set(playing.compactMap { seats[$0] })
+        let running = chipPhase(now: now) == .playing
+        c.hostAbsentSince = playing.contains(s.host) ? nil : (c.hostAbsentSince ?? t)
+        c.lackSince = running && PlazaChip.active(s.chip!, playing: seatSet).count < 2 ? (c.lackSince ?? t) : nil
+        c.dealer = Self.dealer(host: s.host, playing: playing, hostAbsentSince: c.hostAbsentSince, at: t)
+        chipLocal = c
+        guard c.dealer == me, running, let lockSeen = c.lockSeen else { return }
+
+        func commit(_ next: PlazaGameState) {
+            state = next
+            observeChip(now: now)
+        }
+        // The cap runs from the end of the countdown on my own clock; the card and its chips then belong to nobody.
+        if Self.reached(c.lackSince, PlazaBomb.absenceGrace, t) || Self.reached(lockSeen + PlazaGame.countdownSeconds, PlazaChip.maxPlaySeconds, t) {
+            commit(PlazaChip.ended(s, playing: seatSet, at: t))
+            return
+        }
+        // Every choice I know of: the others' (from their presences) and mine. Only those of players count.
+        var all = choices.filter { $0.key != me && playing.contains($0.key) }
+        if let mine = c.choice { all[me] = mine }
+        all = all.filter { $0.value.game == s.id }
+        var cur = s
+        // An away seat's key returns it, when it was pressed looking at the present state: an older key (dropped, and still in the
+        // presence) must not cancel the away it did not see coming.
+        for id in all.keys.sorted() where all[id]!.step == s.chip?.step {
+            if let seat = seats[id], playing.contains(id), let next = PlazaChip.returned(cur, seat: seat, serial: all[id]!.serial, playing: seatSet, at: t) { cur = next }
+        }
+        if let next = PlazaChip.skipped(cur, playing: seatSet, at: t) {
+            commit(next)
+            return
+        }
+        guard let turn = cur.chip?.turn, let start = chipLocal?.turnStart else {
+            if cur != s { commit(cur) }
+            return
+        }
+        // The holder's choice, for the step it saw (the step as this tick found it: a return does not change the card or the turn).
+        if let choice = all[s.players[turn]], choice.step == s.chip?.step, t >= start - 1e-5,
+           let next = choice.take ? PlazaChip.took(cur, seat: turn, serial: choice.serial, playing: seatSet, at: t)
+                                  : PlazaChip.passed(cur, seat: turn, serial: choice.serial, playing: seatSet, at: t) {
+            commit(next)
+            return
+        }
+        let broke = cur.chip?.chips[turn] == 0
+        if broke, Self.reached(start, PlazaChip.forcedTakeSeconds, t), let next = PlazaChip.took(cur, seat: turn, serial: nil, playing: seatSet, at: t) {
+            commit(next)
+            return
+        }
+        if !broke, Self.reached(start, PlazaChip.turnSeconds, t), let next = PlazaChip.timedOut(cur, playing: seatSet, at: t) {
+            commit(next)
+            return
+        }
+        if cur != s { commit(cur) }
     }
 }
