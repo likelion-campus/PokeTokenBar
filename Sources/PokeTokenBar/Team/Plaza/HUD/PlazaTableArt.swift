@@ -17,6 +17,28 @@ import Foundation
         }
     }
 
+    /// `s` broken at spaces only, greedy by `width` of each candidate line; a word wider than a line breaks between its characters. The
+    /// engines' own `wrappedLines` also break between a digit and the Korean after it ("5 / 개면"), which the plate must not do.
+    static func wordLines(_ s: String, width: CGFloat, measure: (String) -> CGFloat) -> [String] {
+        var lines: [String] = [], current = ""
+        for word in s.split(separator: " ", omittingEmptySubsequences: true).map(String.init) {
+            let joined = current.isEmpty ? word : current + " " + word
+            if measure(joined) <= width { current = joined; continue }
+            if !current.isEmpty { lines.append(current); current = "" }
+            var rest = word[...]
+            while measure(String(rest)) > width, rest.count > 1 {
+                var cut = rest.startIndex
+                for i in rest.indices.dropFirst() where measure(String(rest[..<rest.index(after: i)])) <= width { cut = rest.index(after: i) }
+                if cut == rest.startIndex { cut = rest.index(after: rest.startIndex) }
+                lines.append(String(rest[..<cut]))
+                rest = rest[cut...]
+            }
+            current = String(rest)
+        }
+        if !current.isEmpty { lines.append(current) }
+        return lines.isEmpty ? [""] : lines
+    }
+
     private static func canvasRect(_ r: CGRect, _ size: CGSize) -> CGRect { CGRect(x: r.minX, y: size.height - r.maxY, width: r.width, height: r.height) }
 
     /// `name` cut with "…" so that it is at most `width` wide; its drawn text and width.

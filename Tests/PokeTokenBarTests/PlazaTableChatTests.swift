@@ -76,8 +76,8 @@ final class PlazaTableChatTests: XCTestCase {
     func testBubblesKeepOffTheBerryCardsScoresAndPlate() async throws {
         let report = eachSeat(Self.wide) { viewport, n, seat, avoid, fit in
             guard let frame = fit?.frame else { return }
-            XCTAssertTrue(CGRect(origin: .zero, size: viewport).contains(frame), "\(viewport) n=\(n)")
-            XCTAssertFalse(frame.intersects(seat.box), "\(viewport) n=\(n): it keeps off its own seat")
+            XCTAssertTrue(PlazaTestGeometry.inside(frame, CGRect(origin: .zero, size: viewport)), "\(viewport) n=\(n)")
+            XCTAssertFalse(PlazaTestGeometry.overlaps(frame, seat.box), "\(viewport) n=\(n): it keeps off its own seat")
             for shape in avoid {
                 XCTAssertTrue(PlazaTableGeometry.apart(PlazaTableGeometry.corners(of: frame), shape, gap: 0), "\(viewport) n=\(n)")
             }
@@ -295,10 +295,10 @@ final class PlazaTableChatTests: XCTestCase {
         _ = hud.handleMouse(PlazaMouseEvent(kind: .up, location: onToggle), in: .chatLog)
         // Every placed bubble keeps clear of the log and the field.
         let corner = try XCTUnwrap(PlazaTableChat.corner(viewport: viewport, barHeight: barHeight, fieldOpen: true, logHeight: chat.logHeight))
-        XCTAssertTrue(corner.contains(logFrame), "the corner holds the log")
+        XCTAssertTrue(PlazaTestGeometry.inside(logFrame, corner), "the corner holds the log")
         XCTAssertFalse(panel.placedBubbles.isEmpty)
         for (k, a) in panel.placedBubbles.enumerated() {
-            for b in panel.placedBubbles[(k + 1)...] { XCTAssertFalse(a.frame.intersects(b.frame), "bubbles \(a.seat) and \(b.seat) overlap") }
+            for b in panel.placedBubbles[(k + 1)...] { XCTAssertFalse(PlazaTestGeometry.overlaps(a.frame, b.frame), "bubbles \(a.seat) and \(b.seat) overlap") }
         }
         for b in panel.placedBubbles {
             XCTAssertTrue(PlazaTableGeometry.apart(PlazaTableGeometry.corners(of: b.frame), PlazaTableGeometry.corners(of: corner), gap: 0), "bubble \(b.seat) \(b.frame) is in the corner \(corner)")

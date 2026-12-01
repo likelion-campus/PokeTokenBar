@@ -130,6 +130,118 @@ import XCTest
         print("COST berry table with three bubbles: render on an animation beat \(String(format: "%.3f", ms(spent) / 200)) ms (mean of 200), bubble placements computed: \(panel.placementRuns - runsBefore) of \(beats) beats, \(panel.placedBubbles.count) placed")
     }
 
+    /// What the chip pass table costs at its worst size: 7 seats at the default window on a 2x screen, after a step +1 (a take: the seat's hand
+    /// and the pot change) and on the beats of the take's animation. The beat mean above 4 ms would put the clock at 20 a second.
+    func testChipTableRenderCost() async throws {
+        @MainActor final class Pictures: PlazaIconSource {
+            let image = PlazaImage(bitmap: PlazaBitmap(width: 96, height: 96, fill: PlazaRGBA(r: 240, g: 200, b: 60, a: 255)))
+            func cachedIcon(speciesID: Int?) -> PlazaImage? { image }
+            func icon(speciesID: Int?) async -> PlazaImage? { image }
+            func sprite(speciesID: Int?, shiny: Bool, form: PokemonForm?) async -> PlazaImage? { image }
+        }
+        let model = PlazaChipModel()
+        for n in 3...35 { model.names[n] = "포켓몬\(n)" }
+        let clock = PlazaAnimationClock(interval: 1.0 / 30, schedule: { _, _ in {} })
+        let panel = PlazaChipTablePanel(model: model, chat: PlazaTableChatModel(), icons: Pictures(), reduceMotion: { false }, clock: clock)
+        func board(step: Int) -> PlazaChipBoard {
+            var hands = PlazaChipTablePanelTests.hands("late", seats: 7)
+            let seat = step % 7
+            hands[seat].append(100 + step)
+            var b = PlazaChipTablePanelTests.board(seats: 7, hands: hands, card: 3 + step % 33, pot: step % 5, step: step,
+                                                   last: PlazaChipBoard.Last(seat: seat, take: step % 2 == 0, chips: step % 5, step: step))
+            b.seats[seat].chips = 1 + step % 9
+            return b
+        }
+        let g = PlatformPlaza.graphics, viewport = CGSize(width: 960, height: 640)
+        let clockNow = ContinuousClock()
+        func ms(_ d: Duration) -> Double { Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000 }
+        model.board = board(step: 0)
+        for _ in 0..<20 { await Task.yield() }
+        _ = panel.render(scale: 2, viewport: viewport, graphics: g)   // warm: the table is drawn once
+        var spent = Duration.zero
+        for k in 1...200 {
+            model.board = board(step: k)
+            for _ in 0..<20 { await Task.yield() }
+            let t0 = clockNow.now
+            _ = panel.render(scale: 2, viewport: viewport, graphics: g)
+            spent += clockNow.now - t0
+        }
+        let stepMean = ms(spent) / 200
+        spent = .zero
+        var beats = 0
+        var next = 1000
+        while beats < 200 {
+            if !panel.isAnimating {
+                next += 1
+                model.board = board(step: next)
+                for _ in 0..<20 { await Task.yield() }
+            }
+            clock.driveForTesting()
+            let t0 = clockNow.now
+            _ = panel.render(scale: 2, viewport: viewport, graphics: g)
+            spent += clockNow.now - t0
+            beats += 1
+        }
+        print("COST chip table: render after a step \(String(format: "%.3f", stepMean)) ms, render on an animation beat \(String(format: "%.3f", ms(spent) / 200)) ms (mean of 200 each, 7 seats, 960x640 at 2x)")
+    }
+
+    /// Both tables with the chat field open and three bubbles showing at the smallest window on a 2x screen: a beat reuses the placement, a render
+    /// after a change of the corner lays everything out again. The chip table's layout (a shrink search with my block's place search in each build)
+    /// is timed on its own.
+    func testOpenFieldTableCost() async throws {
+        @MainActor final class Pictures: PlazaIconSource {
+            let image = PlazaImage(bitmap: PlazaBitmap(width: 96, height: 96, fill: PlazaRGBA(r: 240, g: 200, b: 60, a: 255)))
+            func cachedIcon(speciesID: Int?) -> PlazaImage? { image }
+            func icon(speciesID: Int?) async -> PlazaImage? { image }
+            func sprite(speciesID: Int?, shiny: Bool, form: PokemonForm?) async -> PlazaImage? { image }
+        }
+        let g = PlatformPlaza.graphics, viewport = CGSize(width: 600, height: 372)
+        let clockNow = ContinuousClock()
+        func ms(_ d: Duration) -> Double { Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000 }
+        let bubbles = [(1, "안녕하세요 모두들"), (3, "한 판 더 해요!"), (5, "아주 긴 한마디가 두 줄을 넘기고도 남아서 줄임표로 끝납니다 정말로요")]
+        func open(_ chat: PlazaTableChatModel, lines: CGFloat) {
+            chat.fieldOpen = true
+            chat.barHeight = PlazaChipTablePanelTests.barHeight(g.text)
+            chat.logHeight = lines
+        }
+
+        let berryModel = PlazaBerryModel(), berryChat = PlazaTableChatModel()
+        let berry = PlazaBerryTablePanel(model: berryModel, chat: berryChat, icons: Pictures(), reduceMotion: { false })
+        berryModel.board = PlazaBerryTablePanelTests.board(seats: 8)
+        for (seat, text) in bubbles { berryChat.show(text, by: "m\(seat)", at: 1e9) }
+        open(berryChat, lines: 52)
+        for _ in 0..<20 { await Task.yield() }
+        _ = berry.render(scale: 2, viewport: viewport, graphics: g)
+        var t0 = clockNow.now
+        for _ in 0..<200 { _ = berry.render(scale: 2, viewport: viewport, graphics: g) }
+        let berryBeat = ms(clockNow.now - t0) / 200
+        t0 = clockNow.now
+        for k in 0..<100 { berryChat.logHeight = 40 + CGFloat(k % 3) * 10; _ = berry.render(scale: 2, viewport: viewport, graphics: g) }
+        let berryChange = ms(clockNow.now - t0) / 100
+
+        let chipModel = PlazaChipModel(), chipChat = PlazaTableChatModel()
+        let chip = PlazaChipTablePanel(model: chipModel, chat: chipChat, icons: Pictures(), reduceMotion: { false })
+        chipModel.board = PlazaChipTablePanelTests.board(seats: 7, hands: PlazaChipTablePanelTests.hands("late", seats: 7))
+        for (seat, text) in bubbles { chipChat.show(text, by: "m\(seat)", at: 1e9) }
+        open(chipChat, lines: 52)
+        for _ in 0..<20 { await Task.yield() }
+        _ = chip.render(scale: 2, viewport: viewport, graphics: g)
+        t0 = clockNow.now
+        for _ in 0..<200 { _ = chip.render(scale: 2, viewport: viewport, graphics: g) }
+        let chipBeat = ms(clockNow.now - t0) / 200
+        t0 = clockNow.now
+        for k in 0..<100 { chipChat.logHeight = 40 + CGFloat(k % 3) * 10; _ = chip.render(scale: 2, viewport: viewport, graphics: g) }
+        let chipChange = ms(clockNow.now - t0) / 100
+        let corner = PlazaTableChat.corner(viewport: viewport, barHeight: PlazaChipTablePanelTests.barHeight(g.text), fieldOpen: true, logHeight: 52)
+        t0 = clockNow.now
+        for _ in 0..<20 { _ = PlazaChipTableLayout.make(viewport: viewport, seats: 7, scale: 2, text: g.text, corner: corner) }
+        let layoutOpen = ms(clockNow.now - t0) / 20
+        t0 = clockNow.now
+        for _ in 0..<20 { _ = PlazaChipTableLayout.make(viewport: viewport, seats: 7, scale: 2, text: g.text, corner: nil) }
+        let layoutClosed = ms(clockNow.now - t0) / 20
+        print("COST open field, 3 bubbles, 600x372 at 2x: berry beat \(String(format: "%.3f", berryBeat)) ms, berry after a log-height change \(String(format: "%.3f", berryChange)) ms; chip beat \(String(format: "%.3f", chipBeat)) ms, chip after a log-height change \(String(format: "%.3f", chipChange)) ms; chip layout make open \(String(format: "%.3f", layoutOpen)) ms, closed \(String(format: "%.3f", layoutClosed)) ms")
+    }
+
     /// The drawing quiz panel while a stroke is under way: one render after each canvas change at the default window on a 2x screen. The
     /// panel caps its change reports at 30 a second; this is what each of them costs.
     func testDrawBoardRenderCost() async throws {

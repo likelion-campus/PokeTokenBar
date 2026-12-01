@@ -17,6 +17,16 @@ private actor NameServer {
     }
 }
 
+private actor URLRecorder {
+    private(set) var urls: [String] = []
+    let response: Data
+    init(_ response: Data) { self.response = response }
+    func fetch(_ url: URL) -> Data {
+        urls.append(url.absoluteString)
+        return response
+    }
+}
+
 private actor DelayedNameProvider: PokemonNameProviding {
     private var continuation: CheckedContinuation<[String: String], Never>?
     private var result: [String: String]?
@@ -56,6 +66,17 @@ final class PokemonNameLocalizationTests: XCTestCase {
         XCTAssertEqual(AppLanguage.pt.apiCodes, ["pt-br", "pt"])
         XCTAssertEqual(AppLanguage.ja.apiCodes, ["ja-hrkt", "ja"])
         XCTAssertEqual(PokeAPIClient.langCodes, AppLanguage.allCases.flatMap(\.apiCodes))
+    }
+
+    func testASpeciesNameComesFromPokemonSpecies() async throws {
+        let directory = try tempDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let server = URLRecorder(try response(["ko": "피카츄", "en": "Pikachu", "ja": "ピカチュウ"]))
+        let client = PokemonNameClient(directory: directory, fetch: { try await server.fetch($0) })
+        let names = try await client.names(for: PokemonNameResource(kind: .pokemonSpecies, name: "25"))
+        let asked = await server.urls
+        XCTAssertEqual(asked, ["https://pokeapi.co/api/v2/pokemon-species/25/"])
+        XCTAssertEqual(PokemonNameLocalization.resolve(names, preferredCodes: AppLanguage.ko.apiCodes), "피카츄")
     }
 
     func testParserPreservesFutureLanguagesAndIgnoresEmptyValues() throws {

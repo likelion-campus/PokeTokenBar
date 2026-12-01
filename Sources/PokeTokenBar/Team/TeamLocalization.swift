@@ -527,6 +527,33 @@ extension L {
     }
     /// Chip pass's name: the one string the game is called by (code and docs say chip).
     var plazaChipGameName: String { "싫어요, 아니 좋아요" }
+    /// A run of consecutive cards held as one tile: "12–14".
+    func plazaChipRun(from: Int, to: Int) -> String { "\(from)–\(to)" }
+    /// The last tile of a hand with no room for the rest: "+5" cards.
+    func plazaChipMore(_ n: Int) -> String { "+\(n)" }
+    // The chip pass table: the deck, the chips on the card, the two buttons, the seats and my block.
+    func plazaChipDeckLeft(_ n: Int) -> String { "남은 \(n)장" }
+    var plazaChipOnCard: String { "카드 위 칩" }
+    func plazaChipCount(_ n: Int) -> String { "×\(n)" }
+    var plazaChipPassButton: String { "N 넘기기 · 칩 −1" }
+    func plazaChipTakeButton(chips: Int) -> String { "Y 가져가기 · 칩 +\(chips)" }
+    var plazaChipChatOpenHint: String { "Esc 뒤 Y·N, 또는 단추 누르기" }
+    var plazaChipTurnMark: String { "◀ 차례" }
+    var plazaChipMyTurn: String { "내 차례" }
+    var plazaChipAway: String { "자리 비움" }
+    /// The shorter form of "자리 비움" for a narrow seat box.
+    var plazaChipAwayShort: String { "비움" }
+    var plazaChipLeft: String { "나감" }
+    func plazaChipPoints(_ n: Int) -> String { "\(n)점" }
+    func plazaChipMyScore(now: Int, ifTaken: Int?) -> String { ifTaken.map { "지금 \(now)점 · 가져가면 \($0)점" } ?? "지금 \(now)점" }
+    /// The second half of my score line when it breaks in two: "가져가면 51점".
+    func plazaChipIfTaken(_ n: Int) -> String { "가져가면 \(n)점" }
+    /// My score line when even the two halves do not fit: "33점 → 51점" (nil: "33점").
+    func plazaChipMyScoreCompact(now: Int, ifTaken: Int?) -> String { ifTaken.map { "\(now)점 → \($0)점" } ?? "\(now)점" }
+    func plazaChipSeatLabel(name: String, chips: Int, score: Int) -> String { "\(name) 칩 \(chips)개 · \(score)점" }
+    func plazaChipCardLabel(card: Int, name: String?, chips: Int) -> String { "가운데 카드 \(card)\(name.map { " \($0)" } ?? "") · 칩 \(chips)개" }
+    var plazaChipCountdownNote: String { "내 차례에 Y 가져가기 · N 넘기기" }
+    func plazaChipNoChipsTook(nickname: String?) -> String { "\(nickname.map { "\($0)님이 " } ?? "")칩이 없어 가져갔어요" }
     var plazaGameUnknownName: String { "새 미니게임" }
     func plazaGameRules(_ kind: PlazaGameKind) -> [String] {
         switch kind {

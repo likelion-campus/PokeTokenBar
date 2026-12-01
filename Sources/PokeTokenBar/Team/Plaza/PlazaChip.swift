@@ -5,6 +5,40 @@ import Foundation
 /// This file holds the pure rules, the shared state and the bounds on what arrives from other Macs. The code name is chip.
 enum PlazaChip {
     static let maxPlayers = 7, lowestCard = 3, highestCard = 35
+    /// A pass flies the chip over `passAnimation`; a take slides the card and its chips to the taker's hand over `takeAnimation`, and the next card
+    /// unfolds over what is left of `restSeconds` (`PlazaChipLocal.swift`).
+    static let passAnimation: TimeInterval = 0.25, takeAnimation: TimeInterval = 0.4
+    /// How the chip is drawn: the copper relic's picture (the owner's pick from the rendered sheet, candidate 4), the drawn disc until it has been
+    /// fetched or when it cannot be. The picture comes from the item picture path at runtime, never from the bundle.
+    static let art: PlazaChipArt = .item(chipItem)
+    static let chipItem = "relic-copper"
+    /// The picture's black outline swapped for a darker tone of its body, as `PlazaThrowItems.balloonOutline` does for the balloon (measured from the
+    /// downloaded picture: its only grey outline colour is (49, 49, 49); its body is (206, 148, 49); the tone is the body x 0.42, whole bytes).
+    static let chipOutline: [(from: PlazaRGBA, to: PlazaRGBA)] = [(PlazaRGBA(r: 49, g: 49, b: 49, a: 255), PlazaRGBA(r: 86, g: 62, b: 20, a: 255))]
+    /// The downloaded item picture as the chip draws it: trimmed to what shows, the outline swapped. nil for an empty picture.
+    static func chipPicture(_ item: PlazaImage) -> PlazaImage? {
+        PlazaThrowItems.trimmed(item.pixels).map { PlazaImage(bitmap: PlazaThrowItems.swapped($0, chipOutline)) }
+    }
+    /// The turn bar: one segment per second of `turnSeconds`, red (with the seconds as a number) from `lowSegments` lit.
+    static let turnSegments = 15, lowSegments = 5
+
+    /// What the screen shows beyond the rules; each is one designer's call, so changing it costs one line (spec §13).
+    enum Shows {
+        static let seatScore = true, scoreIfTaken = true, neighbourRim = true, compressRuns = true, emptyPot = true, removedCards = true
+    }
+
+    /// The colour of a card's bands: hue `140 - (n - 3) / 32 * 140` (3 green, 35 red) at 62 % saturation and 42 % lightness, in whole sRGB bytes
+    /// so every system draws the same one.
+    static func bandColor(_ n: Int) -> PlazaColor {
+        let t = Double(min(max(n, lowestCard), highestCard) - lowestCard) / Double(highestCard - lowestCard)
+        let hue = (140 - t * 140) / 60, saturation = 0.62, lightness = 0.42
+        let chroma = (1 - abs(2 * lightness - 1)) * saturation
+        let x = chroma * (1 - abs(hue.truncatingRemainder(dividingBy: 2) - 1))
+        let (r, g, b): (Double, Double, Double) = hue < 1 ? (chroma, x, 0) : hue < 2 ? (x, chroma, 0) : (0, chroma, x)
+        let m = lightness - chroma / 2
+        func byte(_ v: Double) -> UInt32 { UInt32(((v + m) * 255).rounded()) }
+        return PlazaColor(hex: byte(r) << 16 | byte(g) << 8 | byte(b))
+    }
 
     /// The cards in ascending runs of consecutive numbers: `[27, 12, 14, 13]` is `[[12, 13, 14], [27]]`.
     static func runs(_ cards: [Int]) -> [[Int]] {
@@ -288,4 +322,23 @@ extension PlazaGameKind {
 
     /// Every kind but the bomb keeps its game when a player leaves: only the dealer ends it.
     var leavingKeepsTheGame: Bool { self != .bomb }
+}
+
+
+// MARK: - Turn bar
+
+/// What the turn bar shows; nil: no running turn (the countdown, the rest, a skipped seat, the end, or a holder with no chips, whom the dealer
+/// takes for after `forcedTakeSeconds`).
+struct PlazaChipTurnBar: Equatable {
+    /// Segments lit from the left, 0...`PlazaChip.turnSegments`; the rest are dark.
+    var lit: Int
+    /// `lit <= PlazaChip.lowSegments`: red, with `lit` written as the seconds left.
+    var low: Bool
+
+    /// One segment per second left, rounded up: a turn with 14.01 s left still shows all 15.
+    static func make(left: TimeInterval?) -> PlazaChipTurnBar? {
+        guard let left else { return nil }
+        let lit = min(max(Int(left.rounded(.up)), 0), PlazaChip.turnSegments)
+        return PlazaChipTurnBar(lit: lit, low: lit <= PlazaChip.lowSegments)
+    }
 }
