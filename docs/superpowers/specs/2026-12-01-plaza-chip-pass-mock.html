@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>칩 넘기기 화면 구도 후보</title>
+<!-- Layout candidates for the fourth plaza minigame (take the card or pay a chip to pass). Sample data only.
+     Open from a checkout: the plaza background and font load from this repository by relative path; Pokémon sprites
+     load at view time from PokeAPI's sprite repository (never committed). Chips, cards and the table are placeholders
+     made of plain shapes, not final art. -->
+<style>
+  @font-face { font-family: Galmuri11; src: url('../../../Sources/PokeTokenBar/Resources/Plaza/Galmuri11.ttf'); }
+  body { margin: 0; padding: 22px 30px 30px; width: 940px; font-family: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; background: #f5f5f7; color: #1d1d1f; }
+  h1 { font-size: 21px; margin: 0 0 4px; }
+  .sub { color: #555; font-size: 13px; line-height: 1.5; margin: 0 0 16px; }
+  h2 { font-size: 18px; margin: 20px 0 6px; }
+  .note { font-size: 13px; color: #444; line-height: 1.55; margin: 7px 0 0; }
+  .stage { position: relative; width: 940px; height: 588px; border-radius: 10px; overflow: hidden; background: #1d2a1d; font-family: Galmuri11, sans-serif; color: #f8f8f0; }
+  .stage .bg { position: absolute; inset: -20px; background: url('../../../assets/screenshot-plaza-bomb-game.png') center / cover; filter: blur(5px) brightness(.36) saturate(.8); }
+  .panel { background: rgba(41, 88, 104, .95); border-radius: 12px; box-shadow: 0 6px 16px rgba(0,0,0,.45); }
+  img.mon { image-rendering: pixelated; filter: drop-shadow(0 3px 3px rgba(0,0,0,.5)); }
+
+  /* shared pieces */
+  .card { position: relative; display: inline-flex; align-items: center; justify-content: center; background: #fbf8ef; border: 3px solid #fff; border-radius: 9px; color: #2a2a2a; box-shadow: 0 3px 7px rgba(0,0,0,.45), inset 0 0 0 1px #d9d2bf; }
+  .card.big { width: 96px; height: 132px; font-size: 54px; }
+  .card.back { background: repeating-linear-gradient(45deg, #3d6fb8 0 6px, #315b9c 6px 12px); color: #fff; font-size: 14px; text-shadow: 0 1px 2px #000; }
+  .chip { display: inline-block; width: 18px; height: 18px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #ffe9a0, #f0b429 60%, #b97f0c); box-shadow: 0 1px 2px rgba(0,0,0,.5), inset 0 0 0 2px rgba(255,255,255,.35); vertical-align: middle; }
+  .chips { display: inline-flex; align-items: center; gap: 5px; color: #ffd76a; white-space: nowrap; }
+  .chips .chip + .chip { margin-left: -11px; }
+  .tile { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 30px; background: #fbf8ef; color: #2a2a2a; border-radius: 4px; font-size: 13px; box-shadow: 0 1px 3px rgba(0,0,0,.5); }
+  .tile.free { background: #cfd3cf; color: #6b6f6b; }
+  .run { display: inline-flex; margin-right: 5px; }
+  .run .tile + .tile { margin-left: -4px; }
+  .btn { display: inline-block; padding: 6px 12px; border-radius: 8px; font-size: 14px; border: 2px solid rgba(255,255,255,.75); color: #fff; background: rgba(0,0,0,.25); white-space: nowrap; }
+  .btn.take { background: #c8553d; border-color: #ffd2c4; }
+  .turn { color: #ffd76a; font-size: 15px; }
+  .dim { color: #cfe0e6; }
+
+  /* 1: table */
+  .felt { position: absolute; left: 12%; top: 11%; width: 76%; height: 76%; border-radius: 50%; background: radial-gradient(ellipse at 50% 45%, #2f7a55 0%, #23603f 60%, #1b4a31 100%); box-shadow: 0 0 0 10px #7a5232, 0 0 0 13px #4f331d, 0 14px 28px rgba(0,0,0,.55); }
+  .seat { position: absolute; transform: translate(-50%, -50%); text-align: center; width: 150px; }
+  .seat img.mon { width: 78px; height: 78px; display: block; margin: 0 auto -16px; }
+  .seat .name { font-size: 14px; text-shadow: 0 2px 2px #000; }
+  .seat .name.now { color: #ffd76a; }
+  .seat .chips { font-size: 14px; text-shadow: 0 1px 2px #000; }
+  .hand { position: absolute; transform: translate(-50%, -50%); width: 190px; text-align: center; line-height: 34px; }
+  .hand.me .tile { width: 34px; height: 44px; font-size: 18px; }
+  .t1c { position: absolute; left: 50%; top: 41%; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 18px; }
+  .t1c .onCard { text-align: left; font-size: 15px; line-height: 1.7; }
+  .t1b { position: absolute; left: 50%; top: 61.5%; transform: translate(-50%, -50%); display: flex; gap: 10px; align-items: center; padding: 8px 14px; }
+
+  /* 2: board */
+  .left { position: absolute; left: 22px; top: 22px; bottom: 22px; width: 330px; padding: 16px; box-sizing: border-box; text-align: center; }
+  .left .title { font-size: 19px; }
+  .left .mid { display: flex; justify-content: center; align-items: center; gap: 16px; margin: 20px 0 14px; }
+  .left .pot { font-size: 16px; line-height: 1.8; text-align: left; }
+  .left .mine { margin-top: 18px; padding-top: 14px; border-top: 2px solid rgba(255,255,255,.25); text-align: left; font-size: 14px; line-height: 1.9; }
+  .left .mine .tile { width: 34px; height: 44px; font-size: 18px; }
+  .left .mine .big { font-size: 22px; color: #ffd76a; }
+  .rows { position: absolute; left: 372px; right: 22px; top: 22px; bottom: 22px; padding: 12px 14px; box-sizing: border-box; display: flex; flex-direction: column; gap: 8px; }
+  .rows .head { font-size: 13px; color: #cfe0e6; display: flex; justify-content: space-between; }
+  .row { flex: 1; display: grid; grid-template-columns: 62px 88px 1fr 54px; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 10px; background: rgba(0,0,0,.22); }
+  .row.now { box-shadow: 0 0 0 3px #ffd76a; }
+  .row.me { background: rgba(255,255,255,.14); }
+  .row img.mon { width: 62px; height: 62px; margin: -8px 0; }
+  .row .who { font-size: 14px; line-height: 1.6; }
+  .row .score { font-size: 20px; text-align: right; }
+  .row .score small { display: block; font-size: 11px; color: #cfe0e6; }
+
+  /* 3: number track */
+  .top3 { position: absolute; left: 22px; right: 22px; top: 18px; height: 168px; padding: 12px 18px; box-sizing: border-box; display: flex; align-items: center; gap: 22px; }
+  .top3 .pot { font-size: 16px; line-height: 1.8; }
+  .top3 .act { margin-left: auto; text-align: right; line-height: 2.3; }
+  .grid { position: absolute; left: 22px; right: 22px; top: 200px; bottom: 18px; padding: 10px 12px; box-sizing: border-box; display: flex; flex-direction: column; gap: 5px; }
+  .gr { flex: 1; display: grid; grid-template-columns: 150px repeat(33, 1fr) 50px; align-items: center; gap: 2px; }
+  .gr.headr { flex: 0 0 20px; font-size: 11px; color: #cfe0e6; text-align: center; }
+  .gr .who { display: flex; align-items: center; gap: 4px; font-size: 13px; white-space: nowrap; }
+  .gr .who img.mon { width: 44px; height: 44px; margin: -8px -4px -8px -6px; }
+  .gr .cell { height: 100%; min-height: 30px; border-radius: 4px; background: rgba(0,0,0,.2); display: flex; align-items: center; justify-content: center; font-size: 12px; color: transparent; }
+  .gr .cell.own { background: #fbf8ef; color: #2a2a2a; box-shadow: 0 1px 3px rgba(0,0,0,.5); }
+  .gr .cell.own.free { background: #cfd3cf; color: #6b6f6b; }
+  .gr .cell.cur { box-shadow: inset 0 0 0 2px #ffd76a; }
+  .gr.headr .cur { color: #ffd76a; }
+  .gr .score { text-align: right; font-size: 17px; }
+  .gr.now .who { color: #ffd76a; }
+  .gr.me { background: rgba(255,255,255,.12); border-radius: 6px; }
+</style>
+</head>
+<body>
+<h1>네 번째 미니게임(카드를 가져가거나 칩을 내고 넘기기): 화면 구도 후보 3가지</h1>
+<p class="sub">샘플 팀원 5명, 판 중반, 내 차례인 같은 장면을 세 구도로 그렸습니다. 지금 카드는 21이고 칩 3개가 올라가 있습니다.
+칩·카드·탁자는 자리 표시용 도형이고 최종 그림이 아닙니다. 회색 숫자는 이어진 숫자라 점수에 들어가지 않는 카드입니다.</p>
+
+<h2>① 탁자형 (열매 다섯과 같은 구도)</h2>
+<div class="stage" id="s1"><div class="bg"></div><div class="felt"></div></div>
+<p class="note">장점: 열매 다섯과 같은 느낌이고 코드를 가장 많이 다시 씁니다. 약점: 상대의 카드가 자리마다 흩어져 있어 "누가 20과 22를 들고 있나"를 눈으로 찾아야 하고, 7명에 카드가 많아지면 자리 주변이 좁습니다.</p>
+
+<h2>② 명단형 (왼쪽에 지금 카드, 오른쪽에 참가자 줄)</h2>
+<div class="stage" id="s2"><div class="bg"></div></div>
+<p class="note">장점: 참가자마다 칩, 카드(작은 수부터), 지금 점수가 한 줄에 모여 비교가 쉽고, 내 칩과 카드는 왼쪽 아래에 크게 따로 보입니다. 약점: 탁자에 둘러앉은 느낌은 없습니다.</p>
+
+<h2>③ 숫자판형 (3~35 숫자 줄 위에 누가 무엇을 가졌는지)</h2>
+<div class="stage" id="s3"><div class="bg"></div></div>
+<p class="note">장점: 지금 카드(노란 세로 줄)가 누구의 카드와 이어지는지 한눈에 보입니다. 이 게임의 핵심 판단입니다. 약점: 가장 작은 창(600×372)에서는 칸이 약 13px이라 숫자가 빽빽합니다.</p>
+
+<script>
+const sprite = id => `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${id}.png`;
+const cur = { card: 21, chips: 3, deck: 11, seconds: 8 };
+const players = [
+  { name: '나', mon: 25, chips: 6, cards: [12, 13, 14, 27], me: true, now: true },
+  { name: '하늘', mon: 133, chips: 9, cards: [31] },
+  { name: '민수', mon: 7, chips: 2, cards: [5, 6, 20, 22, 33] },
+  { name: '지원', mon: 39, chips: 11, cards: [17] },
+  { name: '도윤', mon: 1, chips: 4, cards: [8, 9, 24, 25] },
+];
+const runs = cs => { const out = []; [...cs].sort((a, b) => a - b).forEach(c => { const l = out[out.length - 1]; if (l && l[l.length - 1] === c - 1) l.push(c); else out.push([c]); }); return out; };
+const score = p => runs(p.cards).reduce((s, r) => s + r[0], 0) - p.chips;
+const tiles = cs => runs(cs).map(r => `<span class="run">${r.map((c, i) => `<span class="tile${i ? ' free' : ''}">${c}</span>`).join('')}</span>`).join('');
+const chips = (n, show = Math.min(n, 5)) => `<span class="chips">${'<span class="chip"></span>'.repeat(show)} ×${n}</span>`;
+const buttons = `<span class="btn">N 넘기기 · 칩 −1</span> <span class="btn take">Y 가져가기 · 칩 +${cur.chips}</span>`;
+const add = (el, html) => el.insertAdjacentHTML('beforeend', html);
+
+// 1: table
+(() => {
+  const s = document.getElementById('s1'), cx = 470, cy = 290, n = players.length;
+  players.forEach((p, i) => {
+    const a = Math.PI / 2 + i * 2 * Math.PI / n, x = cx + 395 * Math.cos(a), y = cy + 232 * Math.sin(a);
+    add(s, `<div class="seat" style="left:${x}px;top:${y}px"><img class="mon" src="${sprite(p.mon)}"><div class="name${p.now ? ' now' : ''}">${p.name}${p.now ? ' ◀ 차례' : ''}</div>${chips(p.chips, 3)}</div>`);
+    const k = p.me ? .6 : .66, hx = cx + 395 * k * Math.cos(a), hy = cy + 232 * (p.me ? .52 : k) * Math.sin(a);
+    add(s, `<div class="hand${p.me ? ' me' : ''}" style="left:${hx}px;top:${hy}px">${tiles(p.cards)}</div>`);
+  });
+  add(s, `<div class="t1c"><span class="card back" style="width:62px;height:86px">남은<br>${cur.deck}장</span><span class="card big">${cur.card}</span><div class="onCard">카드 위 칩<br>${chips(cur.chips)}</div></div>`);
+  add(s, `<div class="t1b panel"><span class="turn">내 차례 · ${cur.seconds}초</span> ${buttons}</div>`);
+})();
+
+// 2: board
+(() => {
+  const s = document.getElementById('s2'), me = players.find(p => p.me);
+  add(s, `<div class="left panel"><div class="title">칩 넘기기 <span class="dim" style="font-size:13px">· 점수가 낮으면 우승</span></div>
+    <div class="mid"><span class="card back" style="width:58px;height:80px">남은<br>${cur.deck}장</span><span class="card big">${cur.card}</span><div class="pot">카드 위 칩<br>${chips(cur.chips)}</div></div>
+    <div class="turn">내 차례 · ${cur.seconds}초</div><div style="margin-top:10px">${buttons}</div>
+    <div class="mine"><div>내 칩 <span class="big">${chips(me.chips, 6)}</span></div><div style="margin-top:6px">내 카드</div><div style="margin-top:4px">${tiles(me.cards)}</div>
+    <div class="dim" style="margin-top:8px">지금 ${score(me)}점 · 가져가면 ${score({ ...me, cards: [...me.cards, cur.card], chips: me.chips + cur.chips })}점</div></div></div>`);
+  let rows = `<div class="head"><span>참가자 · 칩</span><span>카드(작은 수부터) · 지금 점수</span></div>`;
+  players.forEach(p => { rows += `<div class="row${p.now ? ' now' : ''}${p.me ? ' me' : ''}"><img class="mon" src="${sprite(p.mon)}"><div class="who">${p.name}<br>${chips(p.chips, 3)}</div><div>${tiles(p.cards)}</div><div class="score">${score(p)}<small>점</small></div></div>`; });
+  add(s, `<div class="rows panel">${rows}</div>`);
+})();
+
+// 3: number track
+(() => {
+  const s = document.getElementById('s3'), me = players.find(p => p.me), nums = Array.from({ length: 33 }, (_, i) => i + 3);
+  add(s, `<div class="top3 panel"><span class="card back" style="width:58px;height:80px">남은<br>${cur.deck}장</span><span class="card big">${cur.card}</span>
+    <div class="pot">카드 위 칩<br>${chips(cur.chips)}</div>
+    <div class="pot" style="margin-left:14px">내 칩<br><span style="font-size:20px">${chips(me.chips, 6)}</span></div>
+    <div class="act"><div class="turn">내 차례 · ${cur.seconds}초</div><div>${buttons}</div></div></div>`);
+  let g = `<div class="gr headr"><span></span>${nums.map(n => `<span class="${n === cur.card ? 'cur' : ''}">${n}</span>`).join('')}<span>점수</span></div>`;
+  players.forEach(p => {
+    const free = new Set(runs(p.cards).flatMap(r => r.slice(1)));
+    g += `<div class="gr${p.now ? ' now' : ''}${p.me ? ' me' : ''}"><div class="who"><img class="mon" src="${sprite(p.mon)}">${p.name} ${chips(p.chips, 1)}</div>${nums.map(n => `<span class="cell${p.cards.includes(n) ? ' own' : ''}${free.has(n) ? ' free' : ''}${n === cur.card ? ' cur' : ''}">${n}</span>`).join('')}<div class="score">${score(p)}</div></div>`;
+  });
+  add(s, `<div class="grid panel">${g}</div>`);
+})();
+</script>
+</body>
+</html>
