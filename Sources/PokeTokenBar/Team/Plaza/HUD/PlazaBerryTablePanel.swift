@@ -194,6 +194,8 @@ struct PlazaBerryBoard: Equatable {
     /// and the seats whose score row is drawn above their sprite instead of below.
     var candidateStageBox: CGRect?
     var candidateScoreAbove: Set<Int> = []
+    /// One more shape bubbles keep clear of (candidate 3: the chat corner).
+    var candidateAvoid: [[CGPoint]] = []
     private var laidOut: (key: LayoutKey, layout: PlazaBerryTableLayout)?
     private var lastViewport: CGSize = .zero
 
@@ -564,7 +566,7 @@ struct PlazaBerryBoard: Equatable {
         // The chat bubbles at their seats: the plaza's bubble, one picture per text, above the sprite where there is room.
         placedBubbles = []
         var bubblesUsed: Set<String> = []
-        let avoid = layout.bubbleAvoid(scoreRow: Self.scoreRowHeight(seatWidth: layout.seats[0].box.width, text: text), scoreAbove: candidateScoreAbove)
+        let avoid = layout.bubbleAvoid(scoreRow: Self.scoreRowHeight(seatWidth: layout.seats[0].box.width, text: text), scoreAbove: candidateScoreAbove) + candidateAvoid
         let centre = CGPoint(x: layout.felt.midX, y: layout.felt.midY)
         for (i, seat) in layout.seats.enumerated() {
             guard let bubble = chat.bubbles[board.seats[i].id] else { continue }

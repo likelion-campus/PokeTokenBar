@@ -4,7 +4,7 @@ import CoreText
 @testable import PokeTokenBar
 
 /// The sheet the owner picks the chat corner at a plaza table from (Task 3, step 1): four numbered candidates, none preferred, each at the
-/// smallest window (600x372, 8 seats) and a roomy one (960x640, 5 seats), with the chat field closed and open. Every overlap of the chat log or
+/// smallest window (600x372, 8 seats) and a roomy one (960x640, 8 seats), with the chat field closed and open. Every overlap of the chat log or
 /// the field with a card pile, a deck, a score row, a seat's sprite or a bubble is outlined in red and counted in the cell's caption.
 /// Sample data only (invented names, the berry sheet's fixture Pokemon). The field is a drawn stand-in: the real Mac field is an AppKit view the
 /// offscreen render cannot include, so a plain bar is drawn at the rect `PlazaMacWindow` gives it (bottom left, 16 in, 360 wide). The log is the
@@ -24,20 +24,23 @@ import CoreText
 
     /// Six lines in the log (the plaza shows up to six; the reduced log shows the last three, one of which wraps and one of which is a megaphone line).
     private static let logLines: [(name: String, text: String, loud: Bool)] = [
-        ("하늘", "다들 안녕하세요", false), ("민수", "이번 판 시작해요", false), ("도윤", "저 먼저 갈게요", false),
+        ("하늘", "다들 안녕하세요", false), ("민수", "이번 판 시작해요", false), ("다래", "구경 왔어요", false),
         ("지원", "방금 그 카드 진짜 아슬아슬했어요 다음 판에는 꼭 종을 먼저 칠 거예요 두고 보세요", false),
-        ("유나", "오늘 점심 같이 먹을 사람 모집합니다", true), ("서연", "좋아요", false),
+        ("가온", "오늘 점심 같이 먹을 사람 모집합니다", true), ("서연", "좋아요", false),
     ]
+    /// Speakers with no seat at the table (구경하는 팀원): their lines have no bubble, so candidate 5's badge counts them.
+    private static let spectators: Set<String> = ["다래", "가온"]
     private static let bubbleTexts: [Int: String] = [
         0: "안녕하세요!", 1: "오늘 점심 뭐 먹을지 아직 못 정했는데 다들 추천 좀 해 주세요 정말로요 아주 오래 고민 중이에요", 4: "좋아요",
     ]
 
-    private struct Candidate { var number: Int, lines: Int, fitStage: Bool, scoreAbove: Bool, caption: String }
+    private struct Candidate { var number: Int, lines: Int, fitStage: Bool, scoreAbove: Bool, badge: Bool = false, caption: String }
     private static let candidates = [
         Candidate(number: 1, lines: 6, fitStage: false, scoreAbove: false, caption: "대화 줄이 지금 광장과 같다 (6줄까지)"),
         Candidate(number: 2, lines: 3, fitStage: false, scoreAbove: false, caption: "대화 줄을 3줄로 줄인다 (그림 퀴즈처럼)"),
         Candidate(number: 3, lines: 3, fitStage: true, scoreAbove: false, caption: "3줄 + 탁자 무대를 대화 구석을 뺀 자리에 맞춰 줄인다"),
         Candidate(number: 4, lines: 3, fitStage: false, scoreAbove: true, caption: "3줄 + 입력창이 열리면 0번 자리 점수 줄을 캐릭터 위로"),
+        Candidate(number: 5, lines: 3, fitStage: false, scoreAbove: false, badge: true, caption: "평소에는 대화 줄 없이 말풍선만 · 입력창을 열면 대화 줄 3줄과 입력창"),
     ]
 
     private func board(_ n: Int) -> PlazaBerryBoard {
@@ -78,7 +81,8 @@ import CoreText
         }
         log.isReduced = c.lines == PlazaChatLog.reducedCount
         let logPanel = PlazaChatLogPanel(log: log)
-        let hud = PlazaHUD(panels: [panel, logPanel])
+        let logShown = !(c.badge && !open)   // candidate 5 has no log panel while the field is closed
+        let hud = PlazaHUD(panels: logShown ? [panel, logPanel] : [panel])
         let host = RecordingPanelHost()
         hud.setViewport(viewport, scale: scale)
         hud.host = host
@@ -88,7 +92,10 @@ import CoreText
         let bar = CGRect(x: 16, y: viewport.height - 16 - barH, width: min(PlazaChatLog.width, viewport.width - 32), height: barH)
         logPanel.inputHeight = open ? barH : nil
         // The log's frame does not depend on the stage, so the corner it and the field take is known before the stage is fitted.
-        let logFrame = try XCTUnwrap(hud.layout(viewport: viewport, scale: scale)[.chatLog])
+        // Candidate 5 closed: only a small badge (a pill with a balloon and the count of lines that had no bubble), 16 in from the corner.
+        let badgeCount = Self.logLines.filter { Self.spectators.contains($0.name) }.count
+        let badge = CGRect(x: 16, y: viewport.height - 16 - 22, width: 46, height: 22)
+        let logFrame = logShown ? try XCTUnwrap(hud.layout(viewport: viewport, scale: scale)[.chatLog]) : badge
         let corner = open ? logFrame.union(bar) : logFrame
         var stageNote = "stage = window"
         if c.fitStage {
@@ -113,6 +120,7 @@ import CoreText
             panel.candidateStageBox = a >= b ? above : beside
             stageNote = String(format: "stage fitted %@ the corner, unit %.2f (window %.2f)", a >= b ? "above" : "beside", max(a, b), PlazaTableStage(viewport: viewport).unit)
         }
+        if c.fitStage { panel.candidateAvoid = [PlazaTableGeometry.corners(of: corner)] }
         if c.scoreAbove && open { panel.candidateScoreAbove = [0] }
         model.board = board(n)
         for _ in 0..<40 { await Task.yield() }
@@ -123,7 +131,7 @@ import CoreText
         }
         let frames = hud.layout(viewport: viewport, scale: scale)
         let tableFrame = try XCTUnwrap(frames[.berryTable])
-        XCTAssertEqual(try XCTUnwrap(frames[.chatLog]), logFrame, "the stage does not move the log")
+        if logShown { XCTAssertEqual(try XCTUnwrap(frames[.chatLog]), logFrame, "the stage does not move the log") }
 
         // What the corner can cover, as polygons in window points (origin top left).
         let layout = panel.layout(viewport: viewport, scale: scale)
@@ -144,7 +152,7 @@ import CoreText
             things.append(("sprite \(i)", PlazaTableGeometry.corners(of: CGRect(x: box.midX - side / 2, y: spriteTop, width: side, height: side))))
         }
         for b in panel.placedBubbles { things.append(("bubble \(b.seat)", PlazaTableGeometry.corners(of: b.frame))) }
-        var parts: [(String, CGRect)] = [("log", logFrame)]
+        var parts: [(String, CGRect)] = [(logShown ? "log" : "badge", logFrame)]
         if open { parts.append(("bar", bar)) }
         var overlaps: [(part: String, what: String)] = []
         var hit: [Int] = []
@@ -171,7 +179,16 @@ import CoreText
             }
         }
         try drawPanel(.berryTable, at: tableFrame)
-        try drawPanel(.chatLog, at: logFrame)
+        if logShown { try drawPanel(.chatLog, at: logFrame) } else {
+            let r = rect(badge)
+            ctx.setFillColor(CGColor(srgbRed: 0.114, green: 0.31, blue: 0.36, alpha: 0.9))
+            ctx.addPath(CGPath(roundedRect: r, cornerWidth: 11 * scale, cornerHeight: 11 * scale, transform: nil)); ctx.fillPath()
+            let font = NSFont.systemFont(ofSize: 13 * scale)
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: "💬 \(badgeCount)", attributes: [.font: font, .foregroundColor: NSColor(srgbRed: 0.97, green: 0.97, blue: 0.94, alpha: 1)]))
+            let w = CTLineGetTypographicBounds(line, nil, nil, nil)
+            ctx.textPosition = CGPoint(x: r.midX - w / 2, y: r.midY - font.capHeight / 2)
+            CTLineDraw(line, ctx)
+        }
         if open {
             let r = rect(bar)
             ctx.setFillColor(CGColor(srgbRed: 0.97, green: 0.97, blue: 0.96, alpha: 1))
@@ -206,7 +223,7 @@ import CoreText
         let icons = PlazaStoreIconSource()
         for s in Self.species { _ = await icons.sprite(speciesID: s, shiny: false, form: nil) }
 
-        let cells: [(viewport: CGSize, n: Int, open: Bool)] = [(narrow, 8, false), (narrow, 8, true), (wide, 5, false), (wide, 5, true)]
+        let cells: [(viewport: CGSize, n: Int, open: Bool)] = [(narrow, 8, false), (narrow, 8, true), (wide, 8, false), (wide, 8, true)]
         let gap = 24, headerH = 150, rowHeadH = 90, captionH = 70
         // Every cell is as wide as the roomy window; the smallest window's cells are shown at 1.6x (the render is at 2x).
         let cellW = Int(wide.width)
@@ -223,7 +240,7 @@ import CoreText
             CTLineDraw(CTLineCreateWithAttributedString(NSAttributedString(string: s, attributes: attributes)), ctx)
         }
         let gold = NSColor(srgbRed: 0.95, green: 0.76, blue: 0.31, alpha: 1), grey = NSColor(white: 0.85, alpha: 1)
-        text("열매 다섯 · 대화 구석 후보 4가지 (샘플 데이터)", gap, 12, 40)
+        text("열매 다섯 · 대화 구석 후보 5가지 (샘플 데이터)", gap, 12, 40)
         text("sample data (invented names, fixture Pokemon). The chat log is the real panel; the input bar is a DRAWN STAND-IN (the real Mac field is an AppKit view the offscreen render cannot include), placed where the Mac window puts it: bottom left, 16 in, 360 wide.", gap, 70, 20, grey)
         text("빨간 테두리 = 대화 줄이나 입력창이 가리는 카드 더미 · 덱 · 점수 줄 · 캐릭터 · 말풍선. 각 칸 아래에 겹치는 곳의 수를 적었다.", gap, 100, 22, grey)
         var notes: [String] = [], table: [String] = []
