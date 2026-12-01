@@ -69,6 +69,25 @@ final class PlazaChipTests: XCTestCase {
         XCTAssertEqual(rows.map(\.left), [false, false, true])
     }
 
+    /// Seed 7 deals 20, 11, 31, 27, 26, 22 first: seat 1 takes 20 and 22, seat 2 takes 11, seat 0 takes 31, 27 and 26 (a run of 26, 27).
+    func testStandingsScoreTheHandsAndCountTheCards() {
+        let s = game { $0.takers = [1, 2, 0, 0, 0, 1]; $0.chips = [3, 5, 9] }
+        XCTAssertEqual(C.hands(s), [[26, 27, 31], [20, 22], [11]])
+        let rows = C.standings(s)
+        let expected = (0..<3).map { C.score(cards: C.hands(s)[$0], chips: s.chip!.chips[$0]) }
+        XCTAssertEqual(expected, [54, 37, 2])
+        XCTAssertEqual(rows.map(\.seat), [2, 1, 0])
+        XCTAssertEqual(rows.map(\.score), [expected[2], expected[1], expected[0]])
+        XCTAssertEqual(rows.map(\.cards), [1, 2, 3])
+        XCTAssertEqual(rows.map(\.chips), [9, 5, 3])
+    }
+
+    func testEqualScoresAreOrderedByIDAndStayEqual() {
+        let rows = C.standings(game { $0.chips = [5, 9, 5] })
+        XCTAssertEqual(rows.map(\.id), ["p1", "p0", "p2"])
+        XCTAssertEqual(rows.map(\.score), [-9, -5, -5])
+    }
+
     func testAPayloadOutOfBoundsIsRefused() {
         func ok(_ players: Int = 3, _ edit: (inout State) -> Void) -> Bool {
             var c = State(players: players)
