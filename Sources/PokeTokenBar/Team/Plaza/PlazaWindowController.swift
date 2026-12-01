@@ -190,8 +190,8 @@ import Observation
     fileprivate var chipPictureLoading = false
     /// What the log's line count was chosen for, so a step that changed nothing asks the layout nothing.
     fileprivate var chipLogLinesKey: String?
-    /// The Y and N that passed the chat guards at the chip table (Task 15's selftest reads them).
-    private(set) var chipTableKeys: [PlazaOverlayKey] = []
+    /// How many Y and N passed the chat guards at the chip table (Task 15's selftest reads it).
+    private(set) var chipTableKeyCount = 0
     private lazy var chipPanel = PlazaChipTablePanel(model: chipModel, chat: tableChat, icons: iconSource)
     /// The drawing quiz board's model (the game sets `board`; tests read the panel through `hud`).
     let drawModel = PlazaDrawModel()
@@ -1266,7 +1266,7 @@ import Observation
             switch key {
             case .yes, .no:
                 if let closed = chatClosedAt, uptime() - closed < PlazaChip.chatGraceSeconds { return }   // the letters that were meant for the line
-                chipTableKeys.append(key)
+                chipTableKeyCount += 1
                 chooseChipKey(take: key == .yes)
             case .enter: openChat()
             case .space, .escape: if game.chipPhase(now: clock()) == .over { closeTable(.chipTable) }
@@ -3399,9 +3399,6 @@ extension PlazaWindowController {
         tableChat.barHeight = chatInput.isOpen ? chatLogPanel.inputHeight ?? 0 : 0
         tableChat.fieldOpen = chatInput.isOpen
         refreshTableChatLogHeight()
-        var hidden = PlazaTableChat.suppressed(hud.panels.map(\.id), table: table, fieldOpen: chatInput.isOpen)
-        if table == .chipTable, chatInput.isOpen, tableChat.logHeight == 0 { hidden.insert(.chatLog) }   // no room for any line: only the bar
-        if hud.suppressed != hidden { hud.suppressed = hidden }
         if var board = chipModel.board, board.chatOpen != chatInput.isOpen {   // the board is rebuilt on the step; the field opens between steps
             board.chatOpen = chatInput.isOpen
             chipModel.board = board
@@ -3422,7 +3419,16 @@ extension PlazaWindowController {
         tableCounted.formIntersection(live)
     }
 
+    /// The one place that owns what the typing log shows: its lines, its height and whether its panel is drawn at all (no line: only the bar).
     private func refreshTableChatLogHeight() {
+        chooseTableChatLog()
+        guard let table = overlayModel.content.tablePanel else { return }
+        var hidden = PlazaTableChat.suppressed(hud.panels.map(\.id), table: table, fieldOpen: chatInput.isOpen)
+        if table == .chipTable, chatInput.isOpen, tableChat.logHeight == 0 { hidden.insert(.chatLog) }
+        if hud.suppressed != hidden { hud.suppressed = hidden }
+    }
+
+    private func chooseTableChatLog() {
         guard tableChat.fieldOpen, !tableChat.logHidden else {
             if tableChat.logHeight != 0 { tableChat.logHeight = 0 }
             chipLogLinesKey = nil
@@ -3431,7 +3437,7 @@ extension PlazaWindowController {
         let text = PlatformPlaza.graphics.text
         if overlayModel.content == .chipTable, let seats = chipModel.board?.seats.count, hud.viewport.width > 0, hud.viewport.height > 0 {
             // The chip table keeps its middle clear of the corner: the most lines (3, 2, 1, none) whose real log, over the real bar, does.
-            let key = "\(hud.viewport) \(hud.scale) \(tableChat.barHeight) \(seats) \(chatLog.lines.last?.id ?? -1) \(chatLog.lines.count)"
+            let key = "\(hud.viewport) \(hud.scale) \(text.metrics(PlazaChatLogStyle.rowFont).ascender) \(tableChat.barHeight) \(seats) \(chatLog.lines.last?.id ?? -1) \(chatLog.lines.count)"
             if chipLogLinesKey == key { return }
             chipLogLinesKey = key
             let layout = PlazaChipTableLayout.make(viewport: hud.viewport, seats: seats, scale: hud.scale, text: text, corner: nil)
