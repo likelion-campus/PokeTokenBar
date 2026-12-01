@@ -209,13 +209,13 @@ struct PlazaChipTableLayout: Equatable {
     /// the window that is clear of the corner, the other hands and the middle, and, if there is one, of the seat boxes too (`soft`: a seat
     /// box can shrink, so it is only preferred). Candidates lie on the edges of what is already there, so a block ends up against the corner,
     /// a seat or the window's edge. nil: no such place (the caller's factor shrinks and asks again).
-    private static func placeMyBlock(hand: CGRect, mine: CGRect, corner: CGRect, viewport: CGSize, pad: CGFloat, avoid: [CGRect], soft: [CGRect])
+    static func placeMyBlock(hand: CGRect, mine: CGRect, corner: CGRect, viewport: CGSize, pad: CGFloat, avoid: [CGRect], soft: [CGRect])
         -> (hand: CGRect, mine: CGRect)? {
         let window = CGRect(origin: .zero, size: viewport)
         func clear(_ r: CGRect, _ others: [CGRect]) -> Bool { window.contains(r) && apart(r, corner) && others.allSatisfy { apart(r, $0) } }
         /// The places for a rectangle of `r`'s size, nearest to `r` first, `r` itself first when the corner leaves it alone.
-        func candidates(_ r: CGRect, others: [CGRect]) -> [CGRect] {
-            if window.contains(r), apart(r, corner) { return [r] }
+        func candidates(_ r: CGRect, others: [CGRect], mustClear: [CGRect] = []) -> [CGRect] {
+            if window.contains(r), apart(r, corner), mustClear.allSatisfy({ apart(r, $0) }) { return [r] }
             let edges = others + [corner]
             var xs = [window.minX, window.maxX - r.width, corner.maxX + pad], ys = [window.minY, window.maxY - r.height, corner.minY - pad - r.height]
             for o in edges { xs += [o.maxX + pad, o.minX - pad - r.width]; ys += [o.maxY + pad, o.minY - pad - r.height] }
@@ -228,7 +228,7 @@ struct PlazaChipTableLayout: Equatable {
         }
         for others in [avoid + soft, avoid] {
             for h in candidates(hand, others: others).prefix(24) {
-                if let m = candidates(mine, others: others + [h]).first(where: { apart($0, h) }) { return (h, m) }
+                if let m = candidates(mine, others: others + [h], mustClear: [h]).first(where: { apart($0, h) }) { return (h, m) }
             }
         }
         return nil

@@ -106,6 +106,9 @@ final class PlazaChipTableLayoutTests: XCTestCase {
                                         for q in pieces[(k + 1)...] { XCTAssertFalse(p.frame.intersects(q.frame), "\(tag) \(what): \(p.label) and \(q.label) overlap") }
                                     }
                                     XCTAssertEqual(pieces.isEmpty, hands[i].isEmpty, "\(tag) \(what)")
+                                    // Every card is shown once: the tiles' cards, with the cards a "+n" tile stands for, are the hand, and n counts them.
+                                    XCTAssertEqual(pieces.flatMap(\.cards).sorted(), hands[i].sorted(), "\(tag) \(what) seat \(i): a card is lost or shown twice")
+                                    for p in pieces where p.label == L(.ko).plazaChipMore(p.cards.count) { XCTAssertFalse(p.counts, "\(tag): a +n tile counts nothing") }
                                 }
                             }
                         }
@@ -114,6 +117,21 @@ final class PlazaChipTableLayoutTests: XCTestCase {
             }
         }
             }
+
+    func testMyBlockMovesSidewaysWhenItsFirstPlaceMeetsTheMovedHand() async {
+        let viewport = CGSize(width: 600, height: 372)
+        let corner = CGRect(x: 16, y: 300, width: 360, height: 56)
+        let hand = CGRect(x: 100, y: 310, width: 100, height: 40), mine = CGRect(x: 80, y: 262, width: 50, height: 30)
+        XCTAssertFalse(mine.intersects(corner), "mine alone clears the corner")
+        let placed = Layout.placeMyBlock(hand: hand, mine: mine, corner: corner, viewport: viewport, pad: 1, avoid: [], soft: [])
+        let r = try? XCTUnwrap(placed)
+        XCTAssertEqual(r?.hand, CGRect(x: 0, y: 259, width: 100, height: 40), "the hand takes its nearest place, above the corner")
+        if let r {
+            XCTAssertFalse(r.mine.intersects(r.hand), "mine moved aside the hand")
+            XCTAssertFalse(r.mine.intersects(corner))
+            XCTAssertEqual(r.mine.size, mine.size)
+        }
+    }
 
     // MARK: hands
 
