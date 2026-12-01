@@ -1060,8 +1060,9 @@ extension PlazaGameEngine {
         if let mine = c.choice { all[me] = mine }
         all = all.filter { $0.value.game == s.id }
         var cur = s
-        // An away seat's key returns it, whichever step it saw.
-        for id in all.keys.sorted() {
+        // An away seat's key returns it, when it was pressed looking at the present state: an older key (dropped, and still in the
+        // presence) must not cancel the away it did not see coming.
+        for id in all.keys.sorted() where all[id]!.step == s.chip?.step {
             if let seat = seats[id], playing.contains(id), let next = PlazaChip.returned(cur, seat: seat, serial: all[id]!.serial, playing: seatSet) { cur = next }
         }
         if let next = PlazaChip.skipped(cur, playing: seatSet) {

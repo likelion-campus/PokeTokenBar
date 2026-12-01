@@ -312,6 +312,7 @@ final class PlazaChipEngineTests: XCTestCase {
         for _ in 0..<60 where took2 == nil { room.tick(); if room.chip()?.takers.count == 2 { took2 = room.base - t1 } }
         XCTAssertEqual(try XCTUnwrap(took2), PlazaChip.restSeconds + PlazaChip.forcedTakeSeconds, accuracy: 0.2)
         XCTAssertEqual(room.chip()?.timeouts, [0, 0, 0])
+        XCTAssertEqual(Set(room.live.map { room[$0].state }).count, 1, "every Mac holds the same state")
 
         var quick = staged()
         let q0 = quick.base
@@ -321,6 +322,7 @@ final class PlazaChipEngineTests: XCTestCase {
         XCTAssertEqual(quick.chip()?.takers, [0])
         XCTAssertEqual(quick.chip()?.last?.cause, .chose)
         XCTAssertLessThan(quick.base - q0, 1.2)
+        XCTAssertEqual(Set(quick.live.map { quick[$0].state }).count, 1, "every Mac holds the same state")
 
         var away = staged()
         away.inject { $0.timeouts[0] = PlazaChip.awayAfter }
@@ -355,6 +357,36 @@ final class PlazaChipEngineTests: XCTestCase {
         XCTAssertEqual(room.chip()?.timeouts, [0, 0, 0])
         XCTAssertEqual(room.chip()?.takers, [], "the key only brought it back")
         XCTAssertEqual(room.choose("a", take: true), .ignored, "not its turn")
+    }
+
+    func testAStaleChoiceDoesNotBringAnAwaySeatBack() throws {
+        var room = Room(["a", "b", "c"])
+        let lock = room.start()
+        room.run(to: lock + 3.1)
+        XCTAssertEqual(room.choose("a", take: false), .sent)
+        room.inject { _ in }   // a write lands first: a's choice names a step that is gone, and stays in its presence
+        room.run(for: 0.5)
+        XCTAssertEqual(room.chip()?.handled, [0, 0, 0], "the choice was dropped")
+        XCTAssertEqual(room["a"].chipChoice?.serial, 1)
+        room.run(for: PlazaChip.turnSeconds + 0.3)
+        XCTAssertEqual(room.chip()?.timeouts, [1, 0, 0])
+        room.choose("b", take: false)
+        room.run(for: 0.3)
+        room.choose("c", take: false)
+        room.run(for: 0.3)
+        XCTAssertEqual(room.chip()?.turn, 0)
+        room.run(for: PlazaChip.turnSeconds + 0.3)
+        XCTAssertEqual(room.chip()?.timeouts, [2, 0, 0], "away")
+        room.run(for: 3.0)
+        XCTAssertEqual(room.chip()?.timeouts, [2, 0, 0], "the old key does not bring it back")
+        room.choose("b", take: false)
+        room.run(for: 0.3)
+        room.choose("c", take: false)
+        room.run(for: 0.3)
+        XCTAssertEqual(room.chip()?.turn, 1, "an away seat is skipped")
+        XCTAssertEqual(room.choose("a", take: true), .back, "a fresh key at the present step")
+        room.run(for: 0.3)
+        XCTAssertEqual(room.chip()?.timeouts, [0, 0, 0])
     }
 
     func testFewerThanTwoActiveSeatsEndTheGame() throws {
@@ -402,8 +434,6 @@ final class PlazaChipEngineTests: XCTestCase {
     }
 
     func testTheCapEndsInsideTheGameLife() throws {
-        XCTAssertLessThan(PlazaGame.recruitSeconds + PlazaGame.hostGrace + PlazaGame.countdownSeconds + PlazaChip.maxPlaySeconds
-                          + PlazaChip.resultSeconds + 2 * 45, PlazaGame.maxLife)
         // `PlazaGame.clockSlack` (60 s) is the widest spread two Macs can have and still read each other's stamps: the dealer 45 s
         // ahead and the other 14 s behind, as berry five's test does (a 90 s spread would make b drop every state it hears).
         var room = Room(["a", "b"], skew: ["a": 45, "b": -14])
@@ -413,7 +443,9 @@ final class PlazaChipEngineTests: XCTestCase {
             if !r.live.allSatisfy({ r[$0].phase(now: r.now($0)) != nil }) { alwaysAlive = false }
             return r.dealt?.endedAt != nil
         }, policy: alwaysPass)
-        XCTAssertNotNil(room.dealt?.endedAt)
+        let ended = try XCTUnwrap(room.dealt?.endedAt)
+        let opened = try XCTUnwrap(room.dealt?.opensAt)
+        XCTAssertLessThan(ended - opened + PlazaChip.resultSeconds + 2 * 45, PlazaGame.maxLife, "the simulated game, its result and the clock spread")
         XCTAssertTrue(alwaysAlive)
         for id in room.live { XCTAssertNotNil(room[id].phase(now: room.now(id)), id) }
     }
@@ -510,6 +542,7 @@ final class PlazaChipEngineTests: XCTestCase {
         XCTAssertEqual(room.chip()?.handled, [1, 0, 0])
         XCTAssertEqual(room.wrote["a"], 1)
         XCTAssertEqual(room.chip("b")?.step, 1)
+        XCTAssertEqual(Set(room.live.map { room[$0].state }).count, 1, "every Mac left holds the same state")
 
         var second = Room(["a", "b", "c"])
         let lock2 = second.start(host: "c")
@@ -526,6 +559,7 @@ final class PlazaChipEngineTests: XCTestCase {
         second.run(to: turnSeen + PlazaChip.turnSeconds + 0.4)
         XCTAssertEqual(second.chip()?.timeouts, [0, 1, 0], "15 s from when a first saw the turn, not from the takeover")
         XCTAssertEqual(second.wrote["a"], 1)
+        XCTAssertEqual(Set(second.live.map { second[$0].state }).count, 1, "every Mac left holds the same state")
     }
 
     func testTheHostComingBackDealsAgainAndTheTablesAgree() {
