@@ -373,10 +373,6 @@ final class PlazaChipTests: XCTestCase {
         XCTAssertNil(C.nextSeat(after: 0, active: [0], seats: 3))
         XCTAssertEqual(C.passed(game(), seat: 0, serial: 1, playing: [0], at: 1_800_000_110)!.chip!.turn, 0)
     }
-}
-
-private extension PlazaGameState {
-    func withEnd() -> PlazaGameState { var s = self; s.endedAt = 1; return s }
 
     // MARK: A build without the table
 
@@ -415,4 +411,8 @@ private extension PlazaGameState {
             XCTAssertNotEqual(view.card?.lines, [L(.ko).plazaGameUpdateNote], "\(kind)")
         }
     }
+}
+
+private extension PlazaGameState {
+    func withEnd() -> PlazaGameState { var s = self; s.endedAt = 1; return s }
 }
