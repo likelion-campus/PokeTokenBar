@@ -113,6 +113,10 @@ import XCTest
                     let text = items.filter { $0.role == .staticText }.map(\.label).joined(separator: " ")
                     for rule in l.plazaGameRules(kind) { XCTAssertTrue(text.contains(rule), "\(tag): the rule is cut or broken mid-word: \(rule) in \(text)") }
                     XCTAssertFalse(text.contains("…"), tag)
+                    if real, kind == .chip {
+                        let labels = items.filter { $0.role == .staticText }.map(\.label)
+                        for rule in l.plazaGameRules(.chip) { XCTAssertTrue(labels.contains(rule), "\(tag): the rule is not one row: \(rule) in \(labels)") }
+                    }
                     for (i, a) in items.enumerated() {
                         if real { XCTAssertTrue(PlazaTestGeometry.inside(a.frame, frame), "\(tag): \(a.label) \(a.frame) leaves the menu \(frame)") }
                         for b in items[(i + 1)...] {
@@ -150,6 +154,10 @@ import XCTest
                     let text = items.filter { $0.role == .staticText }.map(\.label).joined(separator: " ")
                     for rule in l.plazaGameRules(kind) { XCTAssertTrue(text.contains(rule), "\(tag): the rule is cut or broken mid-word: \(rule) in \(text)") }
                     XCTAssertFalse(text.contains("…"), tag)
+                    if real, kind == .chip {
+                        let labels = items.filter { $0.role == .staticText }.map(\.label)
+                        for rule in l.plazaGameRules(.chip) { XCTAssertTrue(labels.contains(rule), "\(tag): the rule is not one row: \(rule) in \(labels)") }
+                    }
                     for (i, a) in items.enumerated() {
                         if real { XCTAssertTrue(PlazaTestGeometry.inside(a.frame, CGRect(origin: .zero, size: local.size)), "\(tag): \(a.label) leaves the card") }
                         for b in items[(i + 1)...] { XCTAssertFalse(PlazaTestGeometry.overlaps(a.frame, b.frame), "\(tag): \(a.label) overlaps \(b.label)") }

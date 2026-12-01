@@ -675,7 +675,7 @@ final class PlazaChipControllerTests: XCTestCase {
         let l = L(.ko)
         XCTAssertEqual(l.plazaChipResultLine(name: "철수", cards: 12, chips: 3, score: 9), "철수 카드 12 - 칩 3 = 9점")
         for s in [l.plazaChipResultLine(name: "철수", cards: 12, chips: 3, score: 9), l.plazaChipMyScore(now: 33, ifTaken: 51), l.plazaChipTie(names: ["가", "나"]),
-                  l.plazaChipRemoved([3, 4]), l.plazaChipNoChipsNote, l.plazaChipAwayNote, l.plazaChipCountdownNote, l.plazaChipCloseHint] {
+                  l.plazaChipRemoved([3, 4])] + l.plazaGameRules(.chip) + [l.plazaChipNoChipsNote, l.plazaChipAwayNote, l.plazaChipCountdownNote, l.plazaChipCloseHint] as [String] {
             XCTAssertFalse(s.contains("\u{2212}"), s)
         }
     }
