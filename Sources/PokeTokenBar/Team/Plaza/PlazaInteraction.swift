@@ -146,7 +146,7 @@ extension PlazaOverlayContent {
         switch self {
         case .berryTable: .berryTable
         case .chipTable: .chipTable
-        default: nil
+        case .none, .card, .board, .memberMenu, .campfireMenu, .gameMenu: nil
         }
     }
 }
