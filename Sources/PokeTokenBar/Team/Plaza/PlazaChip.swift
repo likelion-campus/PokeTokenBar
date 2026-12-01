@@ -181,7 +181,7 @@ extension PlazaChip {
         return stepped(s, playing: playing) {
             $0.chips[seat] -= 1
             $0.pot += 1
-            if let serial { $0.timeouts[seat] = 0; $0.handled[seat] = serial } else { $0.timeouts[seat] += 1 }
+            if let serial { $0.timeouts[seat] = 0; $0.handled[seat] = serial } else { $0.timeouts[seat] = min($0.timeouts[seat] + 1, awayAfter) }
             $0.turn = nextSeat(after: seat, active: active($0, playing: playing), seats: $0.chips.count) ?? seat
             $0.last = .init(seat: seat, take: false, cause: serial == nil ? .timeout : .chose, card: card, chips: 0, step: $0.step + 1)
         }
@@ -223,9 +223,9 @@ extension PlazaChip {
     }
 
     /// An away seat pressed a key: it plays again. One return per serial.
-    static func returned(_ s: PlazaGameState, seat: Int, serial: Int) -> PlazaGameState? {
+    static func returned(_ s: PlazaGameState, seat: Int, serial: Int, playing: Set<Int>) -> PlazaGameState? {
         guard let c = s.chip, s.endedAt == nil, c.timeouts.indices.contains(seat), c.timeouts[seat] >= awayAfter, serial > c.handled[seat] else { return nil }
-        return stepped(s, playing: Set(c.timeouts.indices)) { $0.timeouts[seat] = 0; $0.handled[seat] = serial }
+        return stepped(s, playing: playing) { $0.timeouts[seat] = 0; $0.handled[seat] = serial }
     }
 
     /// Ends at `t`. `left` is every seat not in `playing`, written here only; the pot stays ownerless. The winner is the single

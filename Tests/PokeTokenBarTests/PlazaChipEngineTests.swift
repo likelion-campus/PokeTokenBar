@@ -383,6 +383,9 @@ final class PlazaChipEngineTests: XCTestCase {
         for _ in 0..<80 where end2 == nil { two.tick(); if two.dealt?.endedAt != nil { end2 = two.base - t1 } }
         XCTAssertEqual(try XCTUnwrap(end2), PlazaBomb.absenceGrace, accuracy: 0.3)
         XCTAssertEqual(two.chip()?.left, [], "b is away, not gone")
+        two.run(for: PlazaChip.turnSeconds * 2)
+        XCTAssertEqual(two.chip()?.timeouts[1], PlazaChip.awayAfter, "no timer fires once the game is over")
+        XCTAssertNotNil(PlazaChip.accepted(two.chip()!, players: 2))
     }
 
     func testTheTenMinuteCapLeavesTheCardOwnedByNobody() throws {

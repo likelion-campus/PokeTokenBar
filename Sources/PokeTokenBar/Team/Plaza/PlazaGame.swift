@@ -1062,7 +1062,7 @@ extension PlazaGameEngine {
         var cur = s
         // An away seat's key returns it, whichever step it saw.
         for id in all.keys.sorted() {
-            if let seat = seats[id], playing.contains(id), let next = PlazaChip.returned(cur, seat: seat, serial: all[id]!.serial) { cur = next }
+            if let seat = seats[id], playing.contains(id), let next = PlazaChip.returned(cur, seat: seat, serial: all[id]!.serial, playing: seatSet) { cur = next }
         }
         if let next = PlazaChip.skipped(cur, playing: seatSet) {
             commit(next)

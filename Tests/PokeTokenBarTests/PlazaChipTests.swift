@@ -259,14 +259,14 @@ final class PlazaChipTests: XCTestCase {
 
     func testAnAwaySeatComesBackOncePerSerial() {
         let s = game { $0.timeouts[1] = 2; $0.handled[1] = 2 }
-        XCTAssertNil(C.returned(s, seat: 1, serial: 2))
-        let back = C.returned(s, seat: 1, serial: 3)!
+        XCTAssertNil(C.returned(s, seat: 1, serial: 2, playing: all))
+        let back = C.returned(s, seat: 1, serial: 3, playing: all)!
         XCTAssertEqual(back.chip!.timeouts[1], 0)
         XCTAssertEqual(back.chip!.handled[1], 3)
         XCTAssertEqual(back.chip!.step, 1)
         XCTAssertEqual(back.chip!.turn, 0)
-        XCTAssertNil(C.returned(back, seat: 1, serial: 3))
-        XCTAssertNil(C.returned(game(), seat: 1, serial: 1), "an active seat has nowhere to return from")
+        XCTAssertNil(C.returned(back, seat: 1, serial: 3, playing: all))
+        XCTAssertNil(C.returned(game(), seat: 1, serial: 1, playing: all), "an active seat has nowhere to return from")
     }
 
     func testTheEndRanksWithoutLeaversAndLeavesThePotOwnerless() {
@@ -291,11 +291,55 @@ final class PlazaChipTests: XCTestCase {
         let s = game { $0.chips = [10, 11, 11]; $0.pot = 1; $0.step = C.maxStep }
         for next in [C.passed(s, seat: 0, serial: 1, playing: all), C.took(s, seat: 0, serial: 1, playing: all, at: 9),
                      C.timedOut(s, playing: all), C.skipped(game { $0.timeouts[0] = 2; $0.step = C.maxStep }, playing: all),
-                     C.returned(game { $0.timeouts[1] = 2; $0.step = C.maxStep }, seat: 1, serial: 1)] {
+                     C.returned(game { $0.timeouts[1] = 2; $0.step = C.maxStep }, seat: 1, serial: 1, playing: all)] {
             XCTAssertNotNil(next?.endedAt)
             XCTAssertNil(next?.winner)
             XCTAssertEqual(next?.chip?.step, C.maxStep)
         }
+    }
+
+    func testTheStepCapRanksNoLeaverThroughAReturn() {
+        let s = game { $0.timeouts[1] = 2; $0.step = C.maxStep }
+        let end = C.returned(s, seat: 1, serial: 1, playing: [0, 1])
+        XCTAssertEqual(end?.chip?.left, [2], "seat 2 left")
+        XCTAssertNil(end?.winner)
+    }
+
+    func testATimeoutOnAnAwaySeatStaysInBounds() {
+        let s = game { $0.timeouts[0] = 2; $0.chips = [5, 14, 14] }
+        let next = C.timedOut(s, playing: [0])!
+        XCTAssertEqual(next.chip!.timeouts[0], 2)
+        XCTAssertNotNil(C.accepted(next.chip!, players: 3))
+    }
+
+    func testAChainOfMovesKeepsTheChipsAndTheBounds() {
+        var s = game()
+        func check(_ label: String) {
+            let c = s.chip!
+            XCTAssertEqual(c.chips.reduce(0, +) + c.pot, C.startingChips(players: 3) * 3, label)
+            XCTAssertNotNil(C.accepted(c, players: 3), label)
+        }
+        s = C.passed(s, seat: 0, serial: 1, playing: all)!; check("pass")
+        s = C.took(s, seat: 1, serial: 1, playing: all, at: 1)!; check("take")
+        s.chip!.chips = [0, 22, 11]
+        s.chip!.turn = 0
+        s.chip!.pot = 0
+        s = C.took(s, seat: 0, serial: nil, playing: all, at: 2)!; check("no-chips take")
+        s.chip!.turn = 2
+        s = C.skipped(s, playing: [0, 1])!; check("skip a leaver")
+        XCTAssertEqual(s.chip!.turn, 0)
+    }
+
+    func testATakeBySeatThatIsAwayOrGoneByTheNextCardMovesTheTurnOn() {
+        // the dealer's no-chips take does not clear the timeouts, so a seat that is still away has to hand the turn on
+        let away = game { $0.timeouts[0] = 2; $0.turn = 0; $0.chips = [0, 16, 17] }
+        XCTAssertEqual(C.took(away, seat: 0, serial: nil, playing: all, at: 1)!.chip!.turn, 1)
+        XCTAssertEqual(C.took(game { $0.turn = 0 }, seat: 0, serial: 1, playing: [1, 2], at: 1)!.chip!.turn, 1)
+    }
+
+    func testNextSeatWithOneActiveSeatIsNilAndThePassKeepsTheTurn() {
+        XCTAssertNil(C.nextSeat(after: 0, active: [0], seats: 3))
+        XCTAssertEqual(C.passed(game(), seat: 0, serial: 1, playing: [0])!.chip!.turn, 0)
     }
 }
 
