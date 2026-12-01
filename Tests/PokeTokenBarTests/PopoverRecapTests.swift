@@ -302,17 +302,17 @@ final class PopoverRecapTests: XCTestCase {
             for scope in RecapScope.allCases {
                 let model = RecapCardModel(content(s, scope))
                 let (_, drawing, l) = render(model)
-                let frame = CGRect(origin: .zero, size: l.size).insetBy(dx: -0.01, dy: -0.01)
+                let frame = CGRect(origin: .zero, size: l.size)
                 for r in [l.screen, l.strip, l.companion] + l.columns + l.readouts {
-                    XCTAssertTrue(frame.contains(r), "\(language) \(scope): \(r) leaves the card")
+                    XCTAssertTrue(PlazaTestGeometry.inside(r, frame), "\(language) \(scope): \(r) leaves the card")
                 }
                 XCTAssertEqual(l.columns.count, model.meters.count)
                 XCTAssertEqual(drawing.drawing.tooltips.count, model.meters.count, "one tooltip per meter")
                 for (i, tip) in drawing.drawing.tooltips.enumerated() { XCTAssertEqual(tip.text, model.meters[i].description) }
                 // The meters sit in the screen, in order, and do not overlap.
                 for (a, b) in zip(l.columns, l.columns.dropFirst()) { XCTAssertLessThanOrEqual(a.maxX, b.minX + 0.001) }
-                XCTAssertTrue(l.screen.insetBy(dx: -0.01, dy: -0.01).contains(l.columns.first!))
-                XCTAssertTrue(l.screen.insetBy(dx: -0.01, dy: -0.01).contains(l.columns.last!))
+                XCTAssertTrue(PlazaTestGeometry.inside(l.columns.first!, l.screen))
+                XCTAssertTrue(PlazaTestGeometry.inside(l.columns.last!, l.screen))
                 // The static texts of the card do not overlap each other (a Windows host makes a child control of each) and none
                 // covers a sprite slot (the host paints the sprites over the picture, under such controls).
                 let items = drawing.drawing.accessibility

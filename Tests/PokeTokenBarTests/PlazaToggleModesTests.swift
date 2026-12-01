@@ -60,6 +60,37 @@ import XCTest
         }
     }
 
+    /// The chip game's long name in the roster line and in its banners at the smallest window, on the real text engine: the roster line is one
+    /// uncut line (also with the text 1.5 times as wide), every banner line fits its 360-wide pill, so the banner stays the width the pill test above
+    /// reckons with.
+    func testTheChipNameFitsTheRosterLineAndTheBannersAt600() async throws {
+        let l = L(.ko)
+        let viewport = PlazaWindowController.minContentSize
+        let text = PlatformPlaza.graphics.text
+        let names = ["하늘", "지아", "서윤", "도윤", "하준", "이안", "마루"]
+        let banners = [l.plazaGameWinBanner(nickname: "아주긴닉네임여덟자", game: l.plazaChipGameName), l.plazaGameOverBanner(game: l.plazaChipGameName),
+                       l.plazaChipTieBanner(names: Array(names.prefix(2))), l.plazaChipTieBanner(names: names)]
+        let statuses = [l.plazaChipStatus(cardsLeft: 23), l.plazaChipStatus(cardsLeft: nil)]
+        for status in statuses {
+            let model = PlazaOverlayModel()
+            model.gameStatus = status
+            let pill = try XCTUnwrap(PlazaPillsPanel(model: model).stack(in: viewport, scale: 2, text: text).pills.first)
+            let full = text.line(pill.text, font: pill.style.font).width
+            let room = viewport.width - 2 * pill.style.padding.width
+            XCTAssertEqual(pill.lines.count, 1)
+            XCTAssertGreaterThanOrEqual((pill.lines.first?.line.width ?? 0) + 0.5, full, "\(status): cut")
+            XCTAssertLessThanOrEqual(full * 1.5, room, "\(status): \(full) of \(room), at text 1.5 times as wide")
+        }
+        for banner in banners {
+            let model = PlazaOverlayModel()
+            model.banner = banner
+            let pill = try XCTUnwrap(PlazaPillsPanel(model: model).stack(in: viewport, scale: 2, text: text).pills.first)
+            let widest = pill.lines.map(\.line.width).max() ?? 0
+            XCTAssertEqual(pill.frame.width, PlazaPanelStyle.bannerWidth, accuracy: 1, "\(banner)")
+            XCTAssertLessThanOrEqual(widest, PlazaPanelStyle.bannerWidth - 2 * pill.style.padding.width + 0.5, "\(banner): a line is wider than its pill")
+        }
+    }
+
     func testFourClicksStepThroughTheModesInOrderAndTheFifthIsTheFirst() async throws {
         let shell = RecordingPlazaShell()
         let c = controller(shell, defaults: defaults())

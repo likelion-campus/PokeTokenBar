@@ -331,9 +331,6 @@ struct PlazaGameEngine {
     fileprivate var abandonedSince: Double?
     /// Since when fewer than two players of the drawing quiz are playing in my view (my clock), while I hear a player.
     fileprivate var lackSince: Double?
-    /// The kinds this build can be joined in: those the M menu offers. A kind outside it is treated like one this version does not know
-    /// (the invitation says to update), so a game whose table is not in this build is never joined. Tests of an unreleased kind set it.
-    var joinableKinds: [PlazaGameKind] = PlazaGameKind.offered
     /// Draws the seed when I lock a game as its host.
     var makeSeed: () -> UInt64 = { UInt64.random(in: .min ... .max) }
 
@@ -341,8 +338,8 @@ struct PlazaGameEngine {
 
     func phase(now: Date) -> PlazaGame.Phase? { PlazaGame.phase(state, now: now) }
 
-    /// The invitation's kind, when this build can be joined in it; nil otherwise (unknown, or not offered yet).
-    func joinableKind(_ raw: String) -> PlazaGameKind? { PlazaGameKind(rawValue: raw).flatMap { joinableKinds.contains($0) ? $0 : nil } }
+    /// The invitation's kind, when this build can be joined in it; nil for a kind it does not know (the invitation says to update).
+    func joinableKind(_ raw: String) -> PlazaGameKind? { PlazaGameKind(rawValue: raw) }
 
     var isHost: Bool { state?.host == me }
 
@@ -1020,6 +1017,13 @@ extension PlazaGameEngine {
     func chipTurnLeft(now: Date) -> TimeInterval? {
         guard chipPhase(now: now) == .playing, let start = chipLocal?.turnStart else { return nil }
         return max(0, PlazaChip.turnSeconds - max(0, now.timeIntervalSince1970 - start))
+    }
+
+    /// Whether the turn on screen has started on this machine's own clock: the countdown is over and the rest after a take is spent. The screen
+    /// shows my buttons, and the bar, only then (`chooseChip` ignores a key before it).
+    func chipTurnStarted(now: Date) -> Bool {
+        guard chipPhase(now: now) == .playing, let start = chipLocal?.turnStart else { return false }
+        return now.timeIntervalSince1970 >= start - 1e-5
     }
 
     /// Remembers when this machine first saw the lock, each step and each take; forgets everything of another game.

@@ -317,9 +317,6 @@ extension PlazaChip {
 }
 
 extension PlazaGameKind {
-    /// The kinds the M menu offers. Chip pass stays out until it is playable end to end.
-    static var offered: [PlazaGameKind] { allCases.filter { $0 != .chip } }
-
     /// Every kind but the bomb keeps its game when a player leaves: only the dealer ends it.
     var leavingKeepsTheGame: Bool { self != .bomb }
 }

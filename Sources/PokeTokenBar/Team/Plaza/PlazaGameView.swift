@@ -6,7 +6,7 @@ enum PlazaGameKey: Equatable, Sendable { case menu, yes, no }
 
 /// M으로 여는 미니게임 메뉴. 고를 수 있는 줄은 게임마다 하나이고, 열 수 없을 때는 줄 대신 까닭 한 줄이 보인다.
 struct PlazaGameMenu: Equatable {
-    var kinds: [PlazaGameKind] = PlazaGameKind.offered
+    var kinds: [PlazaGameKind] = PlazaGameKind.allCases
     var selection = 0
     /// 지금 판을 열 수 없는 까닭. nil이면 열 수 있다.
     var blocked: String?
@@ -90,6 +90,15 @@ struct PlazaGameView: Equatable {
         }
         if kind == .berry, phase != .recruiting {
             return berryView(engine: engine, state: s, playing: playing, name: nick)
+        }
+        if kind == .chip, phase != .recruiting {
+            // The table shows a player everything; the plaza view holds the rings and the roster line a teammate who is not at the table reads. The
+            // bomb's countdown title and "who holds it" text are never this game's, whether or not the copy has its payload.
+            var view = PlazaGameView()
+            guard s.endedAt == nil else { return view }
+            view.alive = playing.map { p in s.players.filter(p.contains) } ?? s.players
+            view.status = l.plazaChipStatus(cardsLeft: s.chip.map { max(0, PlazaChip.cardsInPlay - $0.takers.count - 1) })
+            return view
         }
         switch phase {
         case .recruiting:

@@ -207,9 +207,8 @@ extension WindowsSelftest {
                                   mine: PlazaChipBoard.Mine(canPass: true, pot: pot, scoreIfTaken: PlazaChip.score(cards: hands[0] + [21], chips: 7 + pot)), chatOpen: false, note: nil,
                                   step: step, last: step > 0 ? PlazaChipBoard.Last(seat: taker, take: true, chips: pot, step: step) : nil)
         }
-        // The chip table opens no overlay, so nothing is suppressed on its own: suppress what the berry table's open suppresses for the capture (the chat
-        // log, the minimap, the clock, the guide, the toggle), and restore afterwards.
-        hud.suppressed = PlazaTableChat.suppressed(hud.panels.map(\.id), table: .chipTable, fieldOpen: false)
+        // The fixture opens the table as a game does, so the controller suppresses what the berry table's open suppresses (the chat log, the minimap, the
+        // clock, the guide, the toggle) and the close restores it.
         c.setChipBoardForTesting(chipBoard(step: 0))
         await expect("chip pass table with 7 seats", present: [.chipTable], png: "plaza-chip-pass.png")
         if let table = hud.panels.first(where: { $0.id == .chipTable }) {
@@ -241,7 +240,7 @@ extension WindowsSelftest {
             c.setGameCardForTesting(PlazaGameView.Card(title: l.plazaGameCardTitle(host: "Fixture 1", game: name),
                                                        lines: l.plazaGameRules(.chip) + [l.plazaRecruitingOf(players: 3, of: PlazaGameKind.chip.maxPlayers, seconds: 24)],
                                                        buttons: [PlazaGameView.Button(label: l.plazaGameButtonJoin, action: "join"), PlazaGameView.Button(label: l.plazaGameButtonDecline, action: "decline")]))
-            model.gameStatus = "\(name) · \(l.plazaChipDeckLeft(11))"
+            model.gameStatus = l.plazaChipStatus(cardsLeft: 11)
             model.banner = "\u{1F3C6} \(name) · Fixture 1 · Fixture 2"
             await pumpPanels(0.6)
             let viewport = hud.viewport
@@ -266,7 +265,6 @@ extension WindowsSelftest {
             model.gameStatus = savedStatus
             model.banner = savedBanner
             c.setGameCardForTesting(nil)
-            hud.suppressed = PlazaTableChat.suppressed(hud.panels.map(\.id), table: .chipTable, fieldOpen: false)
             c.setChipBoardForTesting(chipBoard(step: 0, center: .countdown(3)))
             await pumpPanels(0.6)
             var head = "no head drawn"

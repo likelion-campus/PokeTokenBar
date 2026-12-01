@@ -82,6 +82,27 @@ enum SharedSources {
         return out
     }
 
+    /// One message per Apple-only import in test `files` that is not inside a `#if os(macOS)` / `#if canImport(…)` branch (a shared test file may
+    /// import AppKit for the Mac and nothing there for Windows). An `#else` branch is not guarded by its `#if`.
+    static func testImportViolations(in files: [URL], root: URL) throws -> [String] {
+        var out: [String] = []
+        for url in files {
+            var guarded: [Bool] = []
+            for (i, raw) in try lines(of: url).enumerated() {
+                let l = raw.trimmingCharacters(in: .whitespaces)
+                if l.hasPrefix("#if") { guarded.append(l.hasPrefix("#if os(macOS)") || l.hasPrefix("#if canImport(")) }
+                else if l.hasPrefix("#else") || l.hasPrefix("#elseif"), !guarded.isEmpty { guarded[guarded.count - 1] = false }
+                else if l.hasPrefix("#endif"), !guarded.isEmpty { guarded.removeLast() }
+                else if !guarded.contains(true) {
+                    for module in importedModules(in: raw) where appleOnly.contains(module) {
+                        out.append("\(relativePath(url, root: root)):\(i + 1) imports \(module) in a test file Windows builds. Add the file to Tests/PokeTokenBarTests/mac-only.txt, or put the import in `#if os(macOS)`.")
+                    }
+                }
+            }
+        }
+        return out
+    }
+
     /// The only conditionals a shared file may contain: each guard is the opening line followed by these lines.
     static let guardShapes: [[String]] = [
         ["#if canImport(FoundationNetworking)", "import FoundationNetworking", "#endif"],
@@ -152,6 +173,75 @@ enum SharedSources {
         return out
     }
 
+    /// A `func test…()` that XCTest never runs: one declared outside a class that inherits `XCTestCase` (after the class's closing brace, in a
+    /// `private extension` of another type, or free). It compiles, so nothing says it guards nothing. `texts` is every test file (rel path, source):
+    /// a class is a test case when its inheritance list names `XCTestCase` or another test case (settled across files), and an `extension` of one
+    /// is too. The owner of a member is the last declaration at column 0 above it (`}`, `@attributes`, comments and `#if` lines do not change it),
+    /// so a nested helper type inside a test case is still owned by that case. Only zero-argument `test…` functions count: XCTest discovers no others.
+    static func testsOutsideATestCase(texts: [(rel: String, text: String)]) -> [String] {
+        let classRegex = try! NSRegularExpression(pattern: #"^(?:(?:@\w+|private|fileprivate|internal|public|open|final)\s+)*class\s+(\w+)\s*(?:<[^>]*>)?\s*:\s*([^{]*)"#)
+        let extRegex = try! NSRegularExpression(pattern: #"^(?:(?:@\w+|private|fileprivate|internal|public)\s+)*extension\s+(\w+)"#)
+        let funcRegex = try! NSRegularExpression(pattern: #"\bfunc\s+test\w*\s*\(\s*\)"#)
+        func groups(_ r: NSRegularExpression, _ l: String) -> [String]? {
+            guard let m = r.firstMatch(in: l, range: NSRange(l.startIndex..., in: l)) else { return nil }
+            return (1..<m.numberOfRanges).map { Range(m.range(at: $0), in: l).map { String(l[$0]) } ?? "" }
+        }
+        let attributes = try! NSRegularExpression(pattern: #"^(?:@\w+(?:\([^)]*\))?\s*)+"#)
+        /// A line that starts a declaration at column 0 (not a closing brace, a comment, an `#if`, or attributes alone on their own line).
+        func topLevel(_ l: String) -> Bool {
+            guard let c = l.first, c != " ", c != "\t", !"}#/*)]".contains(c) else { return false }
+            let bare = attributes.stringByReplacingMatches(in: l, range: NSRange(l.startIndex..., in: l), withTemplate: "")
+            return !bare.trimmingCharacters(in: .whitespaces).isEmpty
+        }
+        let split = texts.map { ($0.rel, $0.text.components(separatedBy: .newlines)) }
+        var supers: [String: [String]] = [:]
+        for (_, ls) in split {
+            for l in ls where topLevel(l) {
+                if let g = groups(classRegex, l) { supers[g[0]] = g[1].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) } }
+            }
+        }
+        var cases: Set<String> = []
+        var grew = true
+        while grew {
+            grew = false
+            for (name, list) in supers where !cases.contains(name) && list.contains(where: { $0 == "XCTestCase" || cases.contains($0) }) {
+                cases.insert(name)
+                grew = true
+            }
+        }
+        var out: [String] = []
+        for (rel, ls) in split {
+            var owner: String?
+            for (i, l) in ls.enumerated() {
+                if topLevel(l) {
+                    owner = (groups(classRegex, l)?.first) ?? (groups(extRegex, l)?.first)
+                }
+                guard groups(funcRegex, l) != nil, !l.trimmingCharacters(in: .whitespaces).hasPrefix("//") else { continue }
+                if owner.map({ cases.contains($0) }) != true {
+                    out.append("\(rel):\(i + 1) `\(l.trimmingCharacters(in: .whitespaces))` is declared outside a class that inherits XCTestCase (owner: \(owner ?? "none")): it compiles and never runs. Move it into the test case.")
+                }
+            }
+        }
+        return out
+    }
+
+    /// An assertion that compares rectangles with `CGRect.contains(CGRect)` or `intersects`, which swift-corelibs answers differently from CoreGraphics for
+    /// frames that touch or have fractional sizes (see the defect log, #390). Shared tests use `PlazaTestGeometry.inside` and `overlaps`. Only the one-line
+    /// `XCTAssert…(…)` form is read; a point argument (`CGPoint(…)`) and a range's `contains` are not rectangles. It flags a rectangle argument
+    /// (`CGRect(`, a name ending in frame, box, bounds or rect) and a constructed receiver (`CGRect(…).contains(`, `….insetBy(…).contains(`). A
+    /// receiver that is a plain variable with an unnamed argument (`frame.contains(r)`) is not seen: use `PlazaTestGeometry` for every rectangle.
+    static func rectangleComparisonViolations(texts: [(rel: String, text: String)]) -> [String] {
+        let rx = try! NSRegularExpression(pattern: #"XCTAssert\w*\(.*(?:\.intersects\(|(?:CGRect\(|\.insetBy\().*?\)\s*\.contains\((?!\s*CGPoint)|\.contains\(\s*(?:CGRect\(|[\w.\[\]!?]*(?:[fF]rame|[bB]ox|[bB]ounds|[rR]ect)\b\s*[,)]))"#)
+        var out: [String] = []
+        for (rel, text) in texts {
+            for (i, l) in text.components(separatedBy: .newlines).enumerated()
+            where rx.firstMatch(in: l, range: NSRange(l.startIndex..., in: l)) != nil {
+                out.append("\(rel):\(i + 1) `\(l.trimmingCharacters(in: .whitespaces))` compares rectangles with CGRect.contains/intersects, which differ on Windows. Use PlazaTestGeometry.inside / overlaps.")
+            }
+        }
+        return out
+    }
+
     /// The shared node storage marked `@exclusivity(unchecked)` (Team/Plaza/Draw/PlazaNode.swift) must stay plain: no
     /// observers or accessors on the declaration, never passed `inout`, no `_modify` in the file (comments aside).
     /// Returns the unchecked names found and one message per violation.
@@ -210,6 +300,88 @@ final class SharedSourcesScanTests: XCTestCase {
         XCTAssertFalse(files.isEmpty)
         let bad = try SharedSources.importViolations(in: files, root: SharedSources.sourcesRoot)
         XCTAssertEqual(bad, [])
+    }
+
+    /// The same mistake in a test file the Windows test target builds broke that whole target while the Mac built (`import CoreGraphics` in a helper).
+    func testSharedTestFilesImportNothingAppleOnly() throws {
+        let files = try SharedSources.sharedFiles(root: SharedSources.testsRoot, listURL: SharedSources.testsList)
+        XCTAssertFalse(files.isEmpty)
+        XCTAssertEqual(try SharedSources.testImportViolations(in: files, root: SharedSources.testsRoot), [])
+    }
+
+    func testTheTestImportScanCatchesAnInjectedImport() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("ptb-testscan-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("Helper.swift")
+        try "import XCTest\nimport CoreGraphics\n".write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertEqual(try SharedSources.testImportViolations(in: [file], root: dir).count, 1)
+        try "import XCTest\n#if os(macOS)\nimport AppKit\n#endif\n".write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertEqual(try SharedSources.testImportViolations(in: [file], root: dir), [], "a Mac-only branch is allowed")
+        try "import XCTest\n#if os(macOS)\n#else\nimport AppKit\n#endif\n".write(to: file, atomically: true, encoding: .utf8)
+        XCTAssertEqual(try SharedSources.testImportViolations(in: [file], root: dir).count, 1, "the else branch is not guarded")
+    }
+
+    private func outside(_ files: [(String, String)]) -> [String] {
+        SharedSources.testsOutsideATestCase(texts: files.map { (rel: $0.0, text: $0.1) })
+    }
+
+    func testEveryTestFunctionIsInsideATestCase() throws {
+        let all = SharedSources.allSwiftFiles(root: SharedSources.testsRoot)
+        let texts = try all.map { (rel: SharedSources.relativePath($0, root: SharedSources.testsRoot), text: try String(contentsOf: $0, encoding: .utf8)) }
+        XCTAssertGreaterThan(texts.count, 100)
+        XCTAssertEqual(SharedSources.testsOutsideATestCase(texts: texts), [])
+    }
+
+    func testTheScanCatchesATestAfterTheClassAndInAnotherTypesExtension() {
+        let after = "final class A: XCTestCase {\n    func testIn() {\n    }\n}\n\nprivate extension Other {\n    func testOut() {\n    }\n}\n"
+        XCTAssertEqual(outside([("A.swift", after)]).count, 1)
+        XCTAssertTrue(outside([("A.swift", after)])[0].hasPrefix("A.swift:7 "))
+        XCTAssertEqual(outside([("A.swift", "final class A: XCTestCase {\n}\nfunc testFree() {\n}\n")]).count, 1)
+        // a test case's closing brace, then a struct with a test-looking member: the struct is the owner
+        XCTAssertEqual(outside([("A.swift", "@MainActor final class A: XCTestCase {\n}\nstruct S {\n    func testNot() async {\n    }\n}\n")]).count, 1)
+    }
+
+    func testTheScanAcceptsWhatXCTestRuns() {
+        // a class, its extension (here and in another file), a subclass of a test case, a nested helper, a function with arguments, and a comment
+        XCTAssertEqual(outside([("A.swift", "@MainActor\nfinal class A: XCTestCase {\n    func testX() async {\n    }\n    struct H {\n        func testY() {\n        }\n    }\n}\nextension A {\n    func testZ() {\n    }\n}\n"),
+                                ("B.swift", "private extension A {\n    func testW() {\n    }\n}\nclass Base: XCTestCase {\n}\nfinal class C: Base {\n    func testV() {\n    }\n}\n"),
+                                ("C.swift", "final class D: XCTestCase {\n    func testWithArgument(_ x: Int) {\n    }\n    // func testCommented() {\n}\n#if os(Windows)\n#endif\n")]), [])
+    }
+
+    private func rects(_ line: String) -> [String] {
+        SharedSources.rectangleComparisonViolations(texts: [(rel: "A.swift", text: line)])
+    }
+
+    func testSharedTestsCompareRectanglesWithPlazaTestGeometry() throws {
+        let tests = try SharedSources.macOnly(listURL: SharedSources.testsList)
+        let texts = try SharedSources.allSwiftFiles(root: SharedSources.testsRoot)
+            .map { (rel: SharedSources.relativePath($0, root: SharedSources.testsRoot), url: $0) }
+            .filter { !SharedSources.isListed($0.rel, in: tests) }
+            .map { (rel: $0.rel, text: try String(contentsOf: $0.url, encoding: .utf8)) }
+        XCTAssertGreaterThan(texts.count, 100)
+        XCTAssertEqual(SharedSources.rectangleComparisonViolations(texts: texts), [])
+    }
+
+    func testTheRectangleScanCatchesContainsAndIntersects() {
+        XCTAssertEqual(rects("XCTAssertTrue(window.contains(item.frame), \"x\")").count, 1)
+        XCTAssertEqual(rects("XCTAssertTrue(CGRect(origin: .zero, size: s).contains(CGRect(x: 0, y: 0, width: 1, height: 1)))").count, 1)
+        XCTAssertEqual(rects("XCTAssertFalse(a.intersects(b))").count, 1)
+        XCTAssertEqual(rects("for r in rs { XCTAssertFalse(r.intersects(hole.insetBy(dx: 1, dy: 1)), \"x\") }").count, 1)
+        XCTAssertEqual(rects("XCTAssertTrue(plate.contains(seat.box), \"x\")").count, 1)
+        XCTAssertEqual(rects("XCTAssertTrue(CGRect(origin: .zero, size: viewport).contains(mine), \"x\")").count, 1, "a constructed receiver")
+        XCTAssertEqual(rects("XCTAssertTrue(plate.frame.insetBy(dx: -0.01, dy: -0.01).contains(a.frame), \"x\")").count, 1, "an inset receiver")
+        XCTAssertEqual(rects("XCTAssertTrue(CGRect(origin: .zero, size: s).insetBy(dx: -1, dy: -1).contains(r), \"x\")").count, 1)
+    }
+
+    func testTheRectangleScanLeavesPointsRangesAndStringsAlone() {
+        XCTAssertEqual(rects("XCTAssertTrue(lower.contains(CGPoint(x: t.frame.midX, y: t.frame.midY)))"), [])
+        XCTAssertEqual(rects("XCTAssertTrue((7...8).contains(frames))"), [])
+        XCTAssertEqual(rects("XCTAssertTrue(CGRect(x: 0, y: 0, width: 4, height: 4).contains(CGPoint(x: 1, y: 1)))"), [], "a point in a constructed rect")
+        XCTAssertEqual(rects("XCTAssertTrue(r.insetBy(dx: 1, dy: 1).contains(CGPoint(x: 1, y: 1)))"), [])
+        XCTAssertEqual(rects("XCTAssertTrue(calls.contains(\"fill (0.0, 0.0)\"))"), [])
+        XCTAssertEqual(rects("XCTAssertTrue(PlazaTestGeometry.inside(item.frame, window))"), [])
+        XCTAssertEqual(rects("if window.contains(item.frame) { }"), [])
     }
 
     func testOnlyTheThreeImportGuardsAppearOutsidePlatform() throws {

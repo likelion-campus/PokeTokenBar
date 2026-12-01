@@ -42,18 +42,24 @@ import Observation
         let size: CGSize
         /// Title first, then the lines: the text and where its line box sits (content points, origin top-left).
         let lines: [(text: String, frame: CGRect)]
+        /// How many of the first `lines` are the title (a title wider than the window takes more than one row).
+        var titleRows = 1
         let buttons: [(button: PlazaGameView.Button, frame: CGRect)]
     }
 
     private(set) var placed: Placed?
 
-    func layout(scale: CGFloat, text: any PlazaTextEngine) -> Placed {
+    func layout(scale: CGFloat, text: any PlazaTextEngine, viewport: CGSize? = nil) -> Placed {
         guard let card = game.card else { return Placed(size: .zero, lines: [], buttons: []) }
         let font = PlazaFont.plaza(.body)
         let m = text.metrics(font)
         let lineH = (m.ascender - m.descender).rounded()
         let pad = PlazaMenuPanel.padding
-        let strings = [card.title] + card.lines
+        // A line wider than the window breaks at spaces into more rows, so the card never leaves the window.
+        let fits = viewport.map { $0.width - 2 * (PlazaRosterMetrics.margin + pad) } ?? .infinity
+        func rows(_ s: String) -> [String] { PlazaTableArt.wordLines(s, width: fits) { text.line($0, font: font).width } }
+        let titleRows = rows(card.title)
+        let strings = titleRows + card.lines.flatMap(rows)
         let widths = strings.map { PlazaPanelStyle.pixelUp(text.line($0, font: font).width, scale: scale) }
         let buttonWidths = card.buttons.map { PlazaPanelStyle.pixelUp(text.line($0.label, font: font).width, scale: scale) + 2 * Self.buttonPadding.width }
         let buttonsWidth = buttonWidths.reduce(0, +) + CGFloat(max(0, card.buttons.count - 1)) * Self.buttonGap
@@ -76,14 +82,14 @@ import Observation
             }
             y += height
         }
-        return Placed(size: CGSize(width: width, height: y + pad), lines: lines, buttons: buttons)
+        return Placed(size: CGSize(width: width, height: y + pad), lines: lines, titleRows: titleRows.count, buttons: buttons)
     }
 
-    func size(in viewport: CGSize, scale: CGFloat, text: any PlazaTextEngine) -> CGSize { layout(scale: scale, text: text).size }
+    func size(in viewport: CGSize, scale: CGFloat, text: any PlazaTextEngine) -> CGSize { layout(scale: scale, text: text, viewport: viewport).size }
 
     func render(scale: CGFloat, viewport: CGSize, graphics: any PlazaGraphics) -> PlazaPanelDrawing {
         let text = graphics.text
-        let p = layout(scale: scale, text: text)
+        let p = layout(scale: scale, text: text, viewport: viewport)
         placed = p
         guard p.size != .zero else { return PlazaPanelDrawing() }
         let font = PlazaFont.plaza(.body)
@@ -95,11 +101,11 @@ import Observation
             for (i, l) in p.lines.enumerated() {
                 let base = space.canvas(CGPoint(x: l.frame.minX, y: l.frame.minY + m.ascender))
                 let line = text.line(l.text, font: font)
-                if i == 0 {
+                if i < p.titleRows {
                     canvas.setFillColor(PlazaColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.45))
                     canvas.draw(line, at: CGPoint(x: base.x + 1, y: base.y - 1))
                 }
-                canvas.setFillColor(i == 0 ? Self.gold : .white)
+                canvas.setFillColor(i < p.titleRows ? Self.gold : .white)
                 canvas.draw(line, at: base)
             }
             for b in p.buttons {
