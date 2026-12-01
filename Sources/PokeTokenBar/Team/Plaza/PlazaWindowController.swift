@@ -1207,6 +1207,8 @@ import Observation
                 chooseMenu(menu.selection, memberID: menu.memberID)
             case .escape:
                 closeOverlay()
+            case .yes, .no:
+                break   // Y and N are a table's keys (and an invitation's, outside any overlay); a menu does nothing with them
             }
         case .campfireMenu(var menu):
             switch key {
@@ -1217,6 +1219,8 @@ import Observation
                 chooseCampfire(index: menu.selection)
             case .escape:
                 closeOverlay()
+            case .yes, .no:
+                break   // Y and N are a table's keys (and an invitation's, outside any overlay); a menu does nothing with them
             }
         case .gameMenu(var menu):
             switch key {
@@ -1227,11 +1231,14 @@ import Observation
                 chooseGame(index: menu.selection)
             case .escape:
                 closeOverlay()
+            case .yes, .no:
+                break   // Y and N are a table's keys (and an invitation's, outside any overlay); a menu does nothing with them
             }
         case .berryTable:
             // Enter opens the chat. Space rings, or closes the result; Esc closes only the result. While my field is open
             // the keys are its own (Space types), so the table takes none.
             if chatInput.isOpen { return }
+            if key == .yes || key == .no { return }   // a table's keys; berry five has no use for them
             if key == .enter { return openChat() }
             let over = game.berryPhase(now: clock()) == .over
             if key == .space { berryTableSpaces += 1 }

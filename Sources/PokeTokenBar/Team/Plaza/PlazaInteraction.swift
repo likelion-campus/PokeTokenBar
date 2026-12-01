@@ -143,8 +143,8 @@ extension PlazaOverlayContent {
     var isGameTable: Bool { self == .berryTable }
 }
 
-/// 판이 열린 동안 장면이 넘기는 키. 판마다 쓰는 키가 다르다.
-enum PlazaOverlayKey: Equatable { case up, down, space, enter, escape }
+/// 판이 열린 동안 장면이 넘기는 키. 판마다 쓰는 키가 다르다. Y와 N(`.yes`, `.no`)은 Cmd·Ctrl·Opt 없이 반복이 아닐 때만 간다.
+enum PlazaOverlayKey: Equatable { case up, down, space, enter, escape, yes, no }
 
 /// 광장 위에 뜨는 판의 내용. 그리는 쪽(소식판·카드·메뉴 판)은 이 값만 본다.
 @MainActor @Observable
