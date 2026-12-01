@@ -168,7 +168,12 @@ extension WindowsSelftest {
             return PlazaBerryBoard(seats: seats, center: .playing(event: nil), flip: flip, flippedSeat: flip % 8, ring: nil, wrong: false)
         }
         c.setBerryBoardForTesting(berryBoard(flip: 3))
-        await expect("berry table", present: [.berryTable], png: "plaza-berry-five.png")
+        // The capture shows the table chat: one bubble at a seat and the badge (two lines that had no bubble). FIXTURE text.
+        c.tableChat.show("Fixture line", by: "berry1", at: PlazaBerry.uptime())
+        c.tableChat.miss()
+        c.tableChat.miss()
+        await expect("berry table with a bubble and the chat badge", present: [.berryTable], png: "plaza-berry-five.png")
+        c.tableChat.clear()   // the cost report below is the table alone, as before
         if let table = hud.panels.first(where: { $0.id == .berryTable }) {
             var spent = 0.0
             for k in 0..<100 {

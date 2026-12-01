@@ -304,6 +304,36 @@ final class PlazaTableChatTests: XCTestCase {
         XCTAssertNil(PlazaTableChat.corner(viewport: viewport, text: text, fieldOpen: false, logHeight: chat.logHeight), "closed: no corner")
     }
 
+    /// A seated line whose bubble gets no room counts once for the badge, whatever the number of draws (the controller counts only speakers
+    /// without a seat, so no line is counted twice).
+    func testASeatedLineWithNoRoomForItsBubbleCountsOnceForTheBadge() async throws {
+        let viewport = CGSize(width: 200, height: 120)   // too small for any bubble
+        let model = PlazaBerryModel(), chat = PlazaTableChatModel()
+        let panel = PlazaBerryTablePanel(model: model, chat: chat, icons: PlazaStubIconSource(), reduceMotion: { true })
+        let hud = PlazaHUD(panels: [panel])
+        let host = RecordingPanelHost()
+        hud.setViewport(viewport, scale: 2)
+        hud.host = host
+        model.board = Table.board(seats: 8)
+        await Table.settle()
+        chat.show("안녕하세요", by: "m0", at: 10)
+        await Table.settle()
+        XCTAssertTrue(panel.placedBubbles.isEmpty, "test precondition: no bubble has room")
+        XCTAssertEqual(chat.missed, 1, "a bubble with no room counts")
+        chat.show("반가워요", by: "m1", at: 11)   // another draw of the table: the first bubble is not counted again
+        await Table.settle()
+        XCTAssertEqual(chat.missed, 2)
+        chat.fieldOpen = true
+        XCTAssertEqual(chat.missed, 0)
+        chat.show("또 말해요", by: "m2", at: 12)
+        await Table.settle()
+        XCTAssertEqual(chat.missed, 0, "a line while the field is open is in the log and counts nothing")
+        chat.fieldOpen = false
+        await Table.settle()
+        XCTAssertEqual(chat.missed, 0, "the bubbles already counted are not counted again when the field closes")
+        withExtendedLifetime(host) {}
+    }
+
     func testTheTableSuppressesEverythingButItselfAndTheLog() async throws {
         let all = allPanels
         XCTAssertEqual(PlazaTableChat.suppressed(all, table: .berryTable, fieldOpen: false), Set(all).subtracting([.berryTable]))

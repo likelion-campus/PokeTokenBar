@@ -159,6 +159,10 @@ import Observation
     /// The game whose table I closed (it never reopens for it), when I first saw its end, and the picture loads.
     fileprivate var berryTableClosedGame: String?
     fileprivate var berryTableOpenFor: String?
+    /// The log's reduced flag as it was when the table opened.
+    fileprivate var berryTableLogWasReduced: Bool?
+    /// When my chat field last closed (uptime), for the later Y/N grace of the chip game.
+    private(set) var chatClosedAt: TimeInterval?
     /// A selftest's fixture board is on the table: the game tick leaves the table as the test set it.
     fileprivate var berryFixtureShown = false
     fileprivate var berryResultSeen: (game: String, at: Date)?
@@ -404,6 +408,8 @@ import Observation
             self.quiz.note = nil
             self.quiz.keptLine = false
             self.shell.setChatLogAboveInput(false)
+            self.chatClosedAt = self.uptime()
+            self.tableChatFieldChanged()
             refreshHint()
             self.shell.focusScene()
         }
@@ -589,6 +595,7 @@ import Observation
         refreshHint()
         shell.setChatLogAboveInput(true)
         shell.focusChatInput()
+        tableChatFieldChanged()
     }
 
     /// A click (or VoiceOver's press) on a panel: what the SwiftUI buttons of the HUD controls did.
@@ -611,6 +618,7 @@ import Observation
             if let r = boardPanel?.reaction(forHit: hit) { session?.react(to: r.eventID, kind: r.kind) }
         case (.drawBoard, _): drawPanel.clicked(hit)
         case (.berryTable, "bell"): ringBerryBell()   // VoiceOver's press; the mouse press rings at `onBell`
+        case (.berryTable, "chat"): openChat()   // the badge of the lines that had no bubble
         case (.gameCard, _): gameAction(hit.action)   // the plate's own clicks ("card") are taken and do nothing
         case (.chatLog, "toggle"): toggleChatLog()   // the log's own clicks ("log") are taken and do nothing
         case (.shortcuts, "toggle"): toggleShortcuts()
@@ -702,6 +710,7 @@ import Observation
     var showsShortcutsFolded: Bool { shortcutModel.showsFolded }
     /// How many lines the chat log shows now.
     var chatLogVisibleCount: Int { chatLog.visible.count }
+    var isChatLogReduced: Bool { chatLog.isReduced }
 
     private func applyBackground() {
         let hidden = preferences.isBackgroundHidden
@@ -739,6 +748,7 @@ import Observation
         if loud { lastLoudAt = now }
         scene.showChat(memberID: nil, text: text)   // 춤은 멈추지 않는다. 말풍선이 떠 있는 동안 ♪만 가려진다
         chatLog.append(time: now, name: nickname(), text: text, color: scene.nameColor, isLoud: loud)
+        tableChatSpoke(text, by: memberID())
         session?.sendChat(text, loud: loud)
         if loud { showMegaphoneBanner(L(.ko).teamMegaphoneNotice(nickname: nickname(), text: text)) }
         guard guessing else { return true }
@@ -1211,7 +1221,10 @@ import Observation
                 closeOverlay()
             }
         case .berryTable:
-            // The bell is the only key of the game: Space rings, or closes the result; Esc closes only the result.
+            // Enter opens the chat. Space rings, or closes the result; Esc closes only the result. While my field is open
+            // the keys are its own (Space types), so the table takes none.
+            if chatInput.isOpen { return }
+            if key == .enter { return openChat() }
             let over = game.berryPhase(now: clock()) == .over
             if key == .space { berryTableSpaces += 1 }
             if key == .space, !over { ringBerryBell() } else if over, key == .space || key == .escape { closeBerryTable() }
@@ -1284,6 +1297,7 @@ import Observation
         if game.state != before { gameChanged(from: before, now: now) }
         refreshGame(now: now)
         syncBerryTable(now: now)
+        if overlayModel.content.isGameTable { tableChat.expire(at: uptime()) }   // the only clock a bubble has
         // After the table has closed, which hides every banner. The quiz and berry five keep their state when I step out, so `gameChanged` does not see it.
         if let lost = game.lostConnection, lost != lostBefore, lost == game.state?.id,
            game.state?.kind == PlazaGameKind.draw.rawValue || game.state?.kind == PlazaGameKind.berry.rawValue {
@@ -1994,6 +2008,7 @@ import Observation
         // The log keeps the real name and colour, even while the member is drawn as someone else.
         chatLog.append(time: clock(), name: member.nickname, text: text,
                        color: PlazaNameColor.color(forMemberID: memberID, chosen: member.nameColor), isLoud: isLoud)
+        tableChatSpoke(text, by: memberID)
         guessedByChat(memberID: memberID, text: text)
     }
 
@@ -2391,7 +2406,7 @@ import Observation
 
     /// A megaphone line's banner. The berry table shows no banner (§5.1): the line stays in the chat log and is read after the game.
     func showMegaphoneBanner(_ text: String) {
-        guard overlayModel.content != .berryTable else { return }
+        guard !overlayModel.content.isGameTable else { return }
         showBanner(text)
     }
 
@@ -3291,11 +3306,38 @@ extension PlazaWindowController {
     /// panel is hidden.
     fileprivate func openBerryTable() {
         if isPhotoMode { scene?.exitPhotoMode() }
-        chatInput.close()
         menuLook = nil
         openOverlay(.berryTable)
         berryTableOpenFor = game.state?.id
-        hud.suppressed = PlazaTableChat.suppressed(hud.panels.map(\.id), table: .berryTable, fieldOpen: false)
+        berryTableLogWasReduced = chatLog.isReduced
+        chatLog.isReduced = true   // the log shows three lines while it shows at all
+        tableChatFieldChanged()
+    }
+
+    /// What the table has of the chat follows my field: the log (and the room bubbles leave for it) shows only while the field is open.
+    private func tableChatFieldChanged() {
+        guard overlayModel.content.isGameTable else { return }
+        tableChat.fieldOpen = chatInput.isOpen
+        hud.suppressed = PlazaTableChat.suppressed(hud.panels.map(\.id), table: .berryTable, fieldOpen: chatInput.isOpen)
+        refreshTableChatLogHeight()
+    }
+
+    private func refreshTableChatLogHeight() {
+        guard tableChat.fieldOpen else { return }
+        let height = chatLogPanel.size(in: hud.viewport, scale: hud.scale, text: PlatformPlaza.graphics.text).height
+        if tableChat.logHeight != height { tableChat.logHeight = height }
+    }
+
+    /// A line spoken at a table (mine included). A seated speaker's is a bubble; a line from anyone else is a miss for the badge. A seated line
+    /// whose bubble gets no room is counted by the panel, which is what places bubbles.
+    private func tableChatSpoke(_ text: String, by id: String) {
+        guard overlayModel.content.isGameTable else { return }
+        if berryModel.board?.seats.contains(where: { $0.id == id }) == true {
+            tableChat.show(text, by: id, at: uptime())
+        } else {
+            tableChat.miss()
+        }
+        refreshTableChatLogHeight()
     }
 
     /// Closes the table and remembers this game, so the table never reopens for it.
@@ -3304,12 +3346,15 @@ extension PlazaWindowController {
         berryTableClosedGame = berryTableOpenFor
         berryModel.board = nil
         hud.suppressed = []
+        tableChat.clear()
+        if let reduced = berryTableLogWasReduced { chatLog.isReduced = reduced }
+        berryTableLogWasReduced = nil
         defer {   // the result a player read on the table, now as the banner a watcher got when it ended
             if let s = game.state, s.id == berryTableOpenFor, s.endedAt != nil, s.startsAt != nil, game.lostConnection != s.id {
                 showBanner(berryResultBanner(s))
             }
         }
-        if restoreFocus {
+        if restoreFocus, !chatInput.isOpen {   // an open field keeps its focus
             closeOverlay()
         } else {
             overlayGeneration += 1

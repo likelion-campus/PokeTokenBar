@@ -36,8 +36,12 @@ import Observation
         if alive.count != bubbles.count { bubbles = alive }
     }
 
+    /// The table closed: no bubbles and no count.
     func clear() {
         if !bubbles.isEmpty { bubbles = [:] }
+        if missed != 0 { missed = 0 }
+        fieldOpen = false
+        if logHeight != 0 { logHeight = 0 }
     }
 }
 

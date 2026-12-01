@@ -94,7 +94,7 @@ final class PlazaBerryControllerTests: XCTestCase {
         var scene: PlazaScene { c.scene! }
     }
 
-    private func controller(_ me: Node, input: PlazaTypingChatInput) -> PlazaWindowController {
+    private func controller(_ me: Node, input: PlazaTypingChatInput, shell: any PlazaWindowShell = PlazaHeadlessShell()) -> PlazaWindowController {
         let prefs = PlazaPreferences(defaults: TestDefaults.make(suite: "plaza.berry.prefs.\(UUID())"))
         prefs.saveLastTile(TilePoint(x: 10, y: 6))
         return PlazaWindowController(preferences: prefs, loader: PlazaCharacterLoader(fetcher: EmptyBerryFetcher()),
@@ -105,7 +105,7 @@ final class PlazaBerryControllerTests: XCTestCase {
                                      clock: { [unowned self] in now }, uptime: { [unowned self] in up },
                                      renderCheckSleep: Self.park, focusTickSleep: Self.park,
                                      dittoLoopSleep: ParkedDitto.loopSleep, dittoSeed: { ParkedDitto.seed },
-                                     shell: PlazaHeadlessShell(), chatInput: input)
+                                     shell: shell, chatInput: input)
     }
 
     private func settle() async { for _ in 0..<30 { await Task.yield() } }
@@ -115,10 +115,10 @@ final class PlazaBerryControllerTests: XCTestCase {
     }
 
     /// Me (id between the teammates', so I sit second) with the host and one more teammate, all standing in the plaza and hearing each other.
-    private func world() async -> World {
+    private func world(shell: any PlazaWindowShell = PlazaHeadlessShell()) async -> World {
         let me = node("나", id: "m-me"), b = node("가", id: "a-host"), d = node("다", id: "z-last")
         let input = PlazaTypingChatInput()
-        let c = controller(me, input: input)
+        let c = controller(me, input: input, shell: shell)
         c.prepareScene()
         let links = [hub.connect(me.transport, to: b.transport), hub.connect(me.transport, to: d.transport)]
         hub.connect(b.transport, to: d.transport)
@@ -202,7 +202,7 @@ final class PlazaBerryControllerTests: XCTestCase {
 
     // MARK: the table
 
-    private func lock(_ w: World, seed: UInt64? = nil, meJoins: Bool = true, beforeLock: () async -> Void = {}) async {
+    private func lock(_ w: World, seed: UInt64? = nil, meJoins: Bool = true, dJoins: Bool = true, beforeLock: () async -> Void = {}) async {
         let s = seed ?? earlyFive
         w.b.engine.makeSeed = { s }
         XCTAssertTrue(w.b.engine.open(.berry, now: now))
@@ -210,7 +210,7 @@ final class PlazaBerryControllerTests: XCTestCase {
         if meJoins { press(w, yKey) }
         await settle()
         w.d.step(now, up: up + 9000)
-        w.d.engine.answer(join: true, now: now)
+        if dJoins { w.d.engine.answer(join: true, now: now) }
         w.d.tell()
         await sync(w)
         await beforeLock()
@@ -278,8 +278,10 @@ final class PlazaBerryControllerTests: XCTestCase {
             w.input.type("안녕")
         }
         XCTAssertTrue(w.c.isBerryTableOpen)
-        XCTAssertFalse(w.input.isOpen, "the chat field is closed")
+        XCTAssertTrue(w.input.isOpen, "the chat field stays open (§5.7)")
+        XCTAssertEqual(w.input.text, "안녕")
         XCTAssertEqual(sentChats(w), [], "unsent: no teammate received a line")
+        w.input.close()
         await expectRightBell(w)
 
         // Another overlay: the game menu (opened by M while the game recruits) is replaced through the same `openOverlay` the news board uses.
@@ -350,7 +352,7 @@ final class PlazaBerryControllerTests: XCTestCase {
         await run(w, seconds: 3.2)
         let tile = w.scene.walker.tile
         let state = w.c.gameState, joined = w.c.gameJoined
-        for key in [mKey, yKey, nKey, returnKey, escKey, 126, 125, 123, 124] { press(w, key) }
+        for key in [mKey, yKey, nKey, escKey, 126, 125, 123, 124] { press(w, key) }
         XCTAssertTrue(w.c.isBerryTableOpen, "the table stays")
         XCTAssertEqual(w.c.overlayContent, .berryTable, "no menu")
         XCTAssertEqual(w.c.gameJoined, joined, "no answer")
@@ -440,6 +442,162 @@ final class PlazaBerryControllerTests: XCTestCase {
         XCTAssertNil(w.c.berryBoard)
         XCTAssertFalse(w.b.engine.berryPlaying.contains(w.me.id), "the teammates' boards draw my seat faded")
         XCTAssertTrue(w.b.engine.berryPlaying.contains(w.d.id))
+    }
+
+    // MARK: - Chat at the table
+
+    private func seatedBoardIDs(_ w: World) -> [String] { w.c.berryBoard?.seats.map(\.id) ?? [] }
+
+    func testAnOpenLineSurvivesTheTableAndKeepsItsFocus() async {
+        let shell = RecordingPlazaShell()
+        let w = await world(shell: shell)
+        await lock(w, seed: richDeal) {
+            press(w, returnKey)
+            XCTAssertTrue(w.input.isOpen, "test precondition")
+            w.input.type("안녕")
+            _ = shell.take()
+        }
+        XCTAssertTrue(w.c.isBerryTableOpen)
+        XCTAssertTrue(w.input.isOpen)
+        XCTAssertEqual(w.input.text, "안녕")
+        XCTAssertFalse(shell.calls.contains(.focusScene), "opening the table does not take focus from the field")
+        XCTAssertTrue(w.c.hud.suppressed.isDisjoint(with: [.chatLog]), "the log shows while the field is open")
+        await playToResult(w)
+        await run(w, seconds: 5.8)
+        XCTAssertFalse(w.c.isBerryTableOpen, "the result's end closed the table")
+        XCTAssertTrue(w.input.isOpen, "the field is still open")
+        XCTAssertEqual(w.input.text, "안녕")
+        XCTAssertFalse(shell.calls.contains(.focusScene), "closing the table never takes focus from an open field")
+        w.input.close()   // Esc in the field closes only the field
+        XCTAssertFalse(w.input.isOpen)
+        XCTAssertEqual(w.c.overlayContent, .none)
+    }
+
+    func testEnterOpensTheChatAtTheTableAndSendingClosesIt() async {
+        let shell = RecordingPlazaShell()
+        let w = await world(shell: shell)
+        await lock(w)
+        for text in ["하나", "둘", "셋", "넷"] { w.c.showChat(memberID: w.b.id, text: text) }
+        XCTAssertEqual(w.c.hud.suppressed, suppressedAll(w.c), "closed: only the table")
+        XCTAssertTrue(w.c.isChatLogReduced)
+        _ = shell.take()
+        press(w, returnKey)
+        XCTAssertTrue(w.input.isOpen)
+        XCTAssertTrue(shell.calls.contains(.setChatLogAboveInput(true)))
+        XCTAssertTrue(shell.calls.contains(.focusChatInput))
+        XCTAssertEqual(w.c.hud.suppressed, suppressedAll(w.c).subtracting([.chatLog]), "open: the table and the chat log")
+        XCTAssertTrue(w.c.tableChat.fieldOpen)
+        XCTAssertEqual(w.c.chatLogVisibleCount, 3, "the log shows three lines")
+        XCTAssertGreaterThan(w.c.tableChat.logHeight, 0)
+        w.input.type("좋아요")
+        XCTAssertTrue(w.input.submit())
+        XCTAssertFalse(w.input.isOpen)
+        XCTAssertTrue(sentChats(w).contains("좋아요"), "the line reached the teammates")
+        XCTAssertEqual(w.c.tableChat.bubbles[w.me.id]?.text, "좋아요", "my line is my bubble")
+        XCTAssertFalse(w.c.tableChat.fieldOpen)
+        XCTAssertEqual(w.c.hud.suppressed, suppressedAll(w.c), "closed again: the log is hidden")
+        XCTAssertTrue(w.c.isBerryTableOpen)
+    }
+
+    func testSpaceInTheOpenFieldNeverRings() async throws {
+        let w = await world()
+        let host = RecordingPanelHost()
+        w.c.hud.host = host
+        w.c.hud.setViewport(viewport, scale: 2)
+        await lock(w)
+        await until(w) { hasFive(w) }
+        await settle()
+        press(w, returnKey)
+        XCTAssertTrue(w.input.isOpen, "test precondition")
+        let spaces = w.c.berryTableSpaces
+        press(w, spaceKey)
+        XCTAssertNil(lastBell(w), "Space types in the field and rings nothing")
+        XCTAssertEqual(w.c.berryTableSpaces, spaces)
+        let panel = try XCTUnwrap(w.c.hud.panels.first { $0.id == .berryTable } as? PlazaBerryTablePanel)
+        let bell = panel.layout(viewport: viewport, scale: 2).bell
+        let frame = try XCTUnwrap(w.c.hud.layout(viewport: viewport, scale: 2)[.berryTable])
+        let centre = CGPoint(x: frame.minX + bell.midX, y: frame.minY + bell.midY)
+        XCTAssertTrue(w.c.hud.handleMouse(PlazaMouseEvent(kind: .down, location: centre), in: .berryTable))
+        XCTAssertEqual(lastBell(w)?.right, true, "a press on the bell still rings")
+        _ = w.c.hud.handleMouse(PlazaMouseEvent(kind: .up, location: centre), in: .berryTable)
+
+        let v = await world()
+        await lock(v)
+        await until(v) { hasFive(v) }
+        press(v, returnKey)
+        v.input.close()
+        press(v, spaceKey)
+        XCTAssertEqual(lastBell(v)?.right, true, "Space rings at once after the field closed, no grace")
+    }
+
+    func testASeatedLineIsABubbleAndOtherLinesRaiseTheBadge() async {
+        let w = await world()
+        await lock(w, dJoins: false)
+        XCTAssertFalse(seatedBoardIDs(w).contains(w.d.id), "test precondition: d only watches")
+        XCTAssertTrue(seatedBoardIDs(w).contains(w.b.id))
+        let before = w.c.banner
+        w.c.showChat(memberID: w.b.id, text: "안녕")
+        XCTAssertEqual(w.c.tableChat.bubbles[w.b.id]?.text, "안녕", "a player's line is a bubble at their seat")
+        XCTAssertEqual(w.c.tableChat.missed, 0, "and does not count")
+        w.c.showChat(memberID: w.d.id, text: "구경 중")
+        XCTAssertNil(w.c.tableChat.bubbles[w.d.id])
+        XCTAssertEqual(w.c.tableChat.missed, 1, "a watcher's line has no bubble")
+        w.c.showChat(memberID: w.d.id, text: "모두 회의실로", isLoud: true)
+        XCTAssertEqual(w.c.banner, before, "a megaphone line shows no banner at a table")
+        XCTAssertEqual(w.c.tableChat.missed, 2, "a megaphone line of a watcher follows the same rule")
+        press(w, returnKey)
+        XCTAssertEqual(w.c.tableChat.missed, 0, "opening the field resets the count")
+        XCTAssertEqual(w.c.chatLogLines.map(\.text).suffix(3), ["안녕", "구경 중", "모두 회의실로"], "all are in the log, which shows now")
+        XCTAssertEqual(w.c.chatLogVisibleCount, 3)
+    }
+
+    func testTheBadgeClickOpensTheChat() async throws {
+        let w = await world()
+        let host = RecordingPanelHost()
+        w.c.hud.host = host
+        w.c.hud.setViewport(viewport, scale: 2)
+        await lock(w, dJoins: false)
+        w.c.showChat(memberID: w.d.id, text: "구경 중")
+        await settle()
+        let panel = try XCTUnwrap(w.c.hud.panels.first { $0.id == .berryTable } as? PlazaBerryTablePanel)
+        let badge = try XCTUnwrap(panel.placedBadge, "the badge is drawn")
+        let frame = try XCTUnwrap(w.c.hud.layout(viewport: viewport, scale: 2)[.berryTable])
+        let centre = CGPoint(x: frame.minX + badge.midX, y: frame.minY + badge.midY)
+        XCTAssertFalse(w.input.isOpen)
+        XCTAssertTrue(w.c.hud.handleMouse(PlazaMouseEvent(kind: .down, location: centre), in: .berryTable))
+        _ = w.c.hud.handleMouse(PlazaMouseEvent(kind: .up, location: centre), in: .berryTable)
+        XCTAssertTrue(w.input.isOpen, "a press on the badge opens the field")
+        XCTAssertEqual(w.c.tableChat.missed, 0)
+    }
+
+    func testNothingOfTheTableChatRunsWhileHiddenOrClosed() async {
+        let w = await world()
+        let host = RecordingPanelHost()
+        w.c.hud.host = host
+        w.c.hud.setViewport(viewport, scale: 2)
+        await lock(w, dJoins: false)
+        for l in ["하나", "둘", "셋", "넷"] { w.c.showChat(memberID: w.b.id, text: l) }
+        await settle()
+        w.c.setRendering(visible: false)
+        _ = host.take()
+        w.c.showChat(memberID: w.b.id, text: "안녕")
+        XCTAssertEqual(w.c.tableChat.bubbles[w.b.id]?.text, "안녕", "test precondition: the line is a bubble while the window is hidden")
+        XCTAssertTrue(w.c.isChatLogReduced, "test precondition: a table reduces the log")
+        await run(w, seconds: 7)
+        let drawn = host.take().filter { if case .show(.berryTable, _, _) = $0 { true } else { false } }
+        XCTAssertTrue(drawn.isEmpty, "a covered table draws nothing for a line and its expiry: \(drawn)")
+        XCTAssertTrue(w.c.tableChat.bubbles.isEmpty, "the bubble ran out on the game step")
+        w.c.showChat(memberID: w.d.id, text: "구경")
+        w.c.handleClose()
+        XCTAssertFalse(w.c.isBerryTableOpen)
+        XCTAssertTrue(w.c.tableChat.bubbles.isEmpty)
+        XCTAssertEqual(w.c.tableChat.missed, 0)
+        XCTAssertFalse(w.c.isChatLogReduced, "the log is back")
+        XCTAssertFalse(w.c.tableChat.fieldOpen)
+        w.c.showChat(memberID: w.b.id, text: "닫힌 뒤")   // the window is closed: no scene, so nothing is taken
+        await run(w, seconds: 2)
+        XCTAssertTrue(w.c.tableChat.bubbles.isEmpty)
+        XCTAssertEqual(w.c.tableChat.missed, 0)
     }
 
     func testTheBoardSeatsMeAtTheBottomThenClockwise() async {
@@ -695,6 +853,7 @@ final class PlazaBerryControllerTests: XCTestCase {
         XCTAssertEqual(w.c.banner, before)
         XCTAssertEqual(w.c.chatLogLines.last?.text, "모두 회의실로")
         XCTAssertEqual(w.c.chatLogLines.last?.isLoud, true)
+        XCTAssertEqual(w.c.tableChat.bubbles[w.b.id]?.text, "모두 회의실로", "the loud line of a seated player is a bubble")
     }
 
     func testAMegaphoneBannerStillShowsWithoutTheTableAndOtherBannersShowWithIt() async throws {

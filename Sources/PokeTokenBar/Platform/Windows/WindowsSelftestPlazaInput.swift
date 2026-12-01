@@ -52,7 +52,7 @@ extension WindowsSelftest {
     private static func tileText(_ t: TilePoint) -> String { "(\(t.x),\(t.y))" }
 
     /// plaza.berrySpace: real Space presses (CI only) reach the open berry five table once each; a held key adds one, not one per repeat; and the
-    /// table is the only panel drawn over the plaza (the others are suppressed).
+    /// table is the only panel drawn over the plaza while my chat field is closed (the others are suppressed; `plaza.berryChat` has the open field).
     @MainActor static func plazaBerrySpaceCheck(_ r: Recorder, _ c: PlazaWindowController, _ shell: WinPlazaWindow, _ hwnd: HWND) async {
         guard onCI else {
             r.add("plaza.berrySpace", true, "skipped: real keys are injected on CI only; the PC checklist has Space at the table")
@@ -85,7 +85,55 @@ extension WindowsSelftest {
         c.setBerryBoardForTesting(nil)
         await pumpFor(0.3)
         r.add("plaza.berrySpace", open && afterTap == before + 1 && afterHold == before + 2 && onlyTable,
-              "table open \(open); Space presses that reached it: \(before) -> \(afterTap) after one tap, \(afterHold) after a 0.9 s hold (expected +1 each); drawn panels \(drawn), the table among them: \(hasTable) (expected it alone), both read before the table closed")
+              "table open \(open); Space presses that reached it: \(before) -> \(afterTap) after one tap, \(afterHold) after a 0.9 s hold (expected +1 each); drawn panels \(drawn), the table among them: \(hasTable) (expected it alone while the field is closed), both read before the table closed")
+    }
+
+    /// plaza.berryChat: real keys (CI only) at a FIXTURE table. Enter opens my chat field and it has the keyboard; the table then draws itself
+    /// and the chat log (when the log has lines); a typed Space lands in the field and the table's Space count stays; Esc closes the field and
+    /// the table stays; Space then counts at once.
+    @MainActor static func plazaBerryChatCheck(_ r: Recorder, _ c: PlazaWindowController, _ shell: WinPlazaWindow, _ hwnd: HWND) async {
+        guard onCI else {
+            r.add("plaza.berryChat", true, "skipped: real keys are injected on CI only; the PC checklist has Enter, Space and Esc at the table")
+            return
+        }
+        guard let panels = shell.panelsForTesting, let router = shell.input, let chat = shell.chatForTesting, let edit = chat.editHWND else {
+            r.add("plaza.berryChat", false, "the window has no panel host, input router or chat field")
+            return
+        }
+        router.forwardToStage = true
+        forceForeground(hwnd)
+        _ = SetFocus(hwnd)
+        let seats: [PlazaBerryBoard.Seat] = (0..<3).map { i in
+            PlazaBerryBoard.Seat(id: "berry\(i)", name: "Fixture \(i)", nameColor: PlazaColor(hex: 0xFF8A80),
+                                 mon: TeamMonSummary(speciesID: 25 + i, isShiny: false, form: nil, speciesName: nil, gender: nil), score: i,
+                                 deckLeft: 10, top: PlazaBerry.Card(berry: PlazaBerry.Berry.allCases[i], count: 1 + i), under: 1, isPlaying: true)
+        }
+        c.setBerryBoardForTesting(PlazaBerryBoard(seats: seats, center: .playing(event: nil), flip: 1, flippedSeat: 0, ring: nil, wrong: false))
+        await pumpFor(0.5)
+        let closedDrawn = panels.drawList.count
+        await tap(PlazaKeyCode.returnKey)
+        await pumpFor(0.4)
+        let opened = chat.isOpen, focused = GetFocus() == edit
+        let openDrawn = panels.drawList.count, hasLog = panels.entries[.chatLog] != nil, hasTable = panels.entries[.berryTable] != nil
+        let expectedOpen = c.chatLogLines.isEmpty ? 1 : 2
+        let spaces = c.berryTableSpaces
+        await tap(PlazaKeyCode.space)
+        await pumpFor(0.2)
+        let typed = chat.text, spacesWhileOpen = c.berryTableSpaces
+        await tap(PlazaKeyCode.escape)
+        await pumpFor(0.4)
+        let closed = !chat.isOpen, stillOpen = c.isBerryTableOpen
+        await tap(PlazaKeyCode.space)
+        await pumpFor(0.2)
+        let spacesAfter = c.berryTableSpaces
+        c.setBerryBoardForTesting(nil)
+        await pumpFor(0.3)
+        r.add("plaza.berryChat", opened && focused && hasTable && hasLog == !c.chatLogLines.isEmpty && openDrawn == expectedOpen && closedDrawn == 1
+              && typed == " " && spacesWhileOpen == spaces && closed && stillOpen && spacesAfter == spaces + 1,
+              "Enter opened the field \(opened) and it has the keyboard \(focused); drawn panels closed \(closedDrawn) (expected the table alone), open \(openDrawn) "
+              + "(expected \(expectedOpen): the table, plus the chat log when it has lines; log \(hasLog), table \(hasTable)); a typed Space is in the field "
+              + "(\"\(typed)\") and the table's count stayed \(spaces) -> \(spacesWhileOpen); Esc closed the field \(closed), the table stayed \(stillOpen); "
+              + "Space then counted at once \(spacesWhileOpen) -> \(spacesAfter)")
     }
 
     /// plaza.keys, plaza.repeat, plaza.walk, plaza.altAlone, plaza.altGr, plaza.resignReleasesKeys, plaza.imeOff, plaza.click.
