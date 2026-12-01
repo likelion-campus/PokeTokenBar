@@ -824,9 +824,83 @@ extension PlazaGameTests {
         XCTAssertEqual(PlazaGameKind.bomb.maxPlayers, 20)
     }
 
-    func testTheMenuOffersEveryGame() {
-        XCTAssertEqual(PlazaGameMenu().kinds, PlazaGameKind.allCases)
+    func testTheMenuDoesNotOfferChipPassYet() {
+        XCTAssertEqual(PlazaGameMenu().kinds, PlazaGameKind.offered)
         XCTAssertEqual(PlazaGameMenu().kinds, [.bomb, .draw, .berry])
+        XCTAssertTrue(PlazaGameKind.allCases.contains(.chip))
+    }
+
+    func testLeavingKeepsTheGameForEveryKindButTheBomb() {
+        XCTAssertEqual(PlazaGameKind.allCases.filter { !$0.leavingKeepsTheGame }, [.bomb])
+    }
+
+    // MARK: - Chip pass payload
+
+    private func chipState(players: Int = 3, _ edit: (inout PlazaChipState) -> Void = { _ in }) -> PlazaGameState {
+        var s = PlazaGameState(id: "a@1", kind: "chip", host: "p0", opensAt: 1_800_000_000)
+        s.startsAt = 1_800_000_030
+        s.players = (0..<players).map { "p\($0)" }
+        var c = PlazaChipState(players: players)
+        edit(&c)
+        s.chip = c
+        return s
+    }
+
+    func testAChipStateWithMoreStepsWins() {
+        let slow = chipState { $0.step = 1 }
+        let fast = chipState { $0.step = 2 }
+        XCTAssertEqual(PlazaGame.merged(slow, fast), fast)
+        XCTAssertEqual(PlazaGame.merged(fast, slow), fast)
+    }
+
+    func testTwoChipDealersWithTheSameStepAgreeEverywhere() {
+        let a = chipState { $0.step = 4; $0.turn = 1 }
+        let b = chipState { $0.step = 4; $0.turn = 2 }
+        XCTAssertNotEqual(a, b)
+        XCTAssertEqual(PlazaGame.merged(a, b), PlazaGame.merged(b, a))
+        XCTAssertNotEqual(PlazaGame.precedes(a, b), PlazaGame.precedes(b, a), "a strict order, never a tie both ways")
+    }
+
+    func testACopyWithoutTheChipPayloadLoses() {
+        let full = chipState()
+        var stripped = full
+        stripped.chip = nil
+        XCTAssertEqual(PlazaGame.merged(stripped, full), full)
+        XCTAssertEqual(PlazaGame.merged(full, stripped), full)
+    }
+
+    func testARecruitingGameCarriesNoChipPayload() {
+        let now = Date(timeIntervalSince1970: 1_800_000_010)
+        var s = PlazaGameState(id: "a@1", kind: "chip", host: "p0", opensAt: 1_800_000_000)
+        XCTAssertNotNil(PlazaGame.accepted(s, now: now))
+        s.chip = PlazaChipState(players: 2)
+        XCTAssertNil(PlazaGame.accepted(s, now: now))
+    }
+
+    func testAChipPayloadOnAnotherKindIsRefused() {
+        let now = Date(timeIntervalSince1970: 1_800_000_031)
+        var s = chipState(players: 2)
+        XCTAssertNotNil(PlazaGame.accepted(s, now: now))
+        for kind in [PlazaGameKind.bomb, .draw, .berry] {
+            s.kind = kind.rawValue
+            XCTAssertNil(PlazaGame.accepted(s, now: now), "\(kind)")
+        }
+        var onChip = chipState(players: 2)
+        onChip.chip = nil
+        onChip.berry = PlazaBerryState(seats: 2)
+        XCTAssertNil(PlazaGame.accepted(onChip, now: now), "a berry payload on a chip game")
+        onChip.berry = nil
+        onChip.draw = PlazaDrawState(order: ["p0", "p1"])
+        XCTAssertNil(PlazaGame.accepted(onChip, now: now), "a draw payload on a chip game")
+    }
+
+    func testChipPassIsCappedAtSevenPlayers() {
+        let now = Date(timeIntervalSince1970: 1_800_000_031)
+        XCTAssertNotNil(PlazaGame.accepted(chipState(players: 7), now: now))
+        var eight = chipState(players: 8)
+        eight.chip = nil
+        XCTAssertNil(PlazaGame.accepted(eight, now: now))
+        XCTAssertEqual(PlazaGameKind.chip.maxPlayers, 7)
     }
 
     /// A joiner the lock left out (9th of a quiz, 21st of a bomb game) is not in the game and keeps no flag for it.
