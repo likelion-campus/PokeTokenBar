@@ -38,7 +38,6 @@ private struct NoSpriteFetcher: PlazaSpriteFetching {
         init(settings: TeamSettings, session: TeamSession, transport: FakeTeamTransport) {
             self.settings = settings; self.session = session; self.transport = transport
             engine = PlazaGameEngine(me: settings.memberID)
-            engine.joinableKinds = PlazaGameKind.allCases
         }
         func step(_ now: Date) {
             let members = session.members.values
@@ -104,7 +103,6 @@ private struct NoSpriteFetcher: PlazaSpriteFetching {
                                       shell: PlazaHeadlessShell(), chatInput: input, icons: icons,
                                       pokemonName: { dex in await PlazaChipGameRenderTests.koName(dex) },
                                       chipClock: PlazaAnimationClock(interval: 1.0 / 30) { _, _ in {} })
-        c.openChipGateForTesting()
         c.prepareScene()
         c.hud.setViewport(viewport, scale: 2)
         let panelHost = RecordingPanelHost()

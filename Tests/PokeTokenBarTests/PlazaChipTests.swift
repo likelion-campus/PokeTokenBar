@@ -376,26 +376,26 @@ final class PlazaChipTests: XCTestCase {
 
     // MARK: A build without the table
 
-    private func invitation(_ kind: PlazaGameKind, joinable: [PlazaGameKind]? = nil) -> (host: PlazaGameEngine, guest: PlazaGameEngine, now: Date) {
+    private func invitation(_ kind: PlazaGameKind, rawKind: String? = nil) -> (host: PlazaGameEngine, guest: PlazaGameEngine, now: Date) {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         var host = PlazaGameEngine(me: "a"), guest = PlazaGameEngine(me: "b")
-        host.joinableKinds = PlazaGameKind.allCases   // the host side may open anything
         XCTAssertTrue(host.open(kind, now: now))
-        if let joinable { guest.joinableKinds = joinable }
-        guest.learn(host.state, from: "a", now: now)
+        var sent = host.state
+        if let rawKind { sent?.kind = rawKind }   // a game a newer app opened
+        guest.learn(sent, from: "a", now: now)
         return (host, guest, now)
     }
 
-    func testAChipInvitationOnABuildWithoutTheTableCannotBeJoined() {
-        var (_, guest, now) = invitation(.chip)
+    func testAnInvitationOfAKindThisBuildDoesNotKnowCannotBeJoined() {
+        var (_, guest, now) = invitation(.chip, rawKind: "future")
         XCTAssertNotNil(guest.state, "test precondition: the invitation arrived")
         guest.answer(join: true, now: now)
         XCTAssertNil(guest.joined)
         let view = PlazaGameView.make(engine: guest, now: now, joinedCount: 1, canPlay: true, flash: nil, name: { $0 })
         XCTAssertEqual(view.card?.lines, [L(.ko).plazaGameUpdateNote])
         XCTAssertEqual(view.card?.buttons.map(\.action), ["decline"])
-        // the same invitation on a build that offers chip is a normal one
-        var (_, ready, now2) = invitation(.chip, joinable: PlazaGameKind.allCases)
+        // a chip invitation is a normal one
+        var (_, ready, now2) = invitation(.chip)
         ready.answer(join: true, now: now2)
         XCTAssertEqual(ready.joined, ready.state?.id)
         let ok = PlazaGameView.make(engine: ready, now: now2, joinedCount: 1, canPlay: true, flash: nil, name: { $0 })

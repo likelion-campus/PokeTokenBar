@@ -339,14 +339,14 @@ final class PlazaDrawPanelTests: XCTestCase {
                 let placed = r.panel.layout(in: viewport, scale: scale, text: PlatformPlaza.graphics.text)
                 XCTAssertGreaterThanOrEqual(placed.cell, 2, tag)
                 XCTAssertTrue(placed.fits, "\(tag): the smallest cell fits")
-                XCTAssertTrue(CGRect(origin: .zero, size: viewport).contains(mine), "\(tag): inside the window \(mine)")
+                XCTAssertTrue(PlazaTestGeometry.inside(mine, CGRect(origin: .zero, size: viewport)), "\(tag): inside the window \(mine)")
                 for id in [PlazaPanelID.chatLog, .minimap, .clock, .shortcuts, .backgroundToggle, .nameColorPicker, .pills] {
-                    XCTAssertFalse(mine.intersects(try XCTUnwrap(frames[id], "\(tag) \(id)")), "\(tag): \(id) is clear \(mine) \(frames[id]!)")
+                    XCTAssertFalse(PlazaTestGeometry.overlaps(mine, try XCTUnwrap(frames[id], "\(tag) \(id)")), "\(tag): \(id) is clear \(mine) \(frames[id]!)")
                 }
                 // every tool and the canvas are inside the panel, and no tool is under 14 points tall
                 let items = try XCTUnwrap(r.host.drawings[.drawBoard], tag).accessibility
                 for item in items where item.role == .button { XCTAssertGreaterThanOrEqual(item.frame.height, 14, tag) }
-                for item in items { XCTAssertTrue(CGRect(origin: .zero, size: mine.size).insetBy(dx: -0.001, dy: -0.001).contains(item.frame), "\(tag): \(item.label) inside the panel") }
+                for item in items { XCTAssertTrue(PlazaTestGeometry.inside(item.frame, CGRect(origin: .zero, size: mine.size)), "\(tag): \(item.label) inside the panel") }
             }
         }
     }

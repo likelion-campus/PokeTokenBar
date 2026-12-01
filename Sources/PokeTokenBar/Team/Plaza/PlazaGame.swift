@@ -328,9 +328,6 @@ struct PlazaGameEngine {
     fileprivate var abandonedSince: Double?
     /// Since when fewer than two players of the drawing quiz are playing in my view (my clock), while I hear a player.
     fileprivate var lackSince: Double?
-    /// The kinds this build can be joined in: those the M menu offers. A kind outside it is treated like one this version does not know
-    /// (the invitation says to update), so a game whose table is not in this build is never joined. Tests of an unreleased kind set it.
-    var joinableKinds: [PlazaGameKind] = PlazaGameKind.offered
     /// Draws the seed when I lock a game as its host.
     var makeSeed: () -> UInt64 = { UInt64.random(in: .min ... .max) }
 
@@ -338,8 +335,8 @@ struct PlazaGameEngine {
 
     func phase(now: Date) -> PlazaGame.Phase? { PlazaGame.phase(state, now: now) }
 
-    /// The invitation's kind, when this build can be joined in it; nil otherwise (unknown, or not offered yet).
-    func joinableKind(_ raw: String) -> PlazaGameKind? { PlazaGameKind(rawValue: raw).flatMap { joinableKinds.contains($0) ? $0 : nil } }
+    /// The invitation's kind, when this build can be joined in it; nil for a kind it does not know (the invitation says to update).
+    func joinableKind(_ raw: String) -> PlazaGameKind? { PlazaGameKind(rawValue: raw) }
 
     var isHost: Bool { state?.host == me }
 

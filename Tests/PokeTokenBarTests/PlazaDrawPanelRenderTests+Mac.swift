@@ -87,7 +87,8 @@ import CoreText
     }
 
     /// The M menu (the real overlay content and panel) with `kinds` and the game at `selection` chosen.
-    private func menuImage(kinds: [PlazaGameKind], selection: Int, map: PlazaImage) throws -> CGImage {
+    private func menuImage(kinds: [PlazaGameKind], selection: Int, map: PlazaImage, viewport: CGSize? = nil) throws -> CGImage {
+        let size = viewport ?? wide
         let overlay = PlazaOverlayModel()
         let pills = PlazaPillsPanel(model: overlay)
         let hud = PlazaHUD(panels: [PlazaMenuPanel(model: overlay, pills: pills), pills])
@@ -96,13 +97,14 @@ import CoreText
         menu.kinds = kinds
         menu.selection = selection
         overlay.content = .gameMenu(menu)   // set before the host is attached, as the draw rig does
-        hud.setViewport(wide, scale: 2)
+        hud.setViewport(size, scale: 2)
         hud.host = host
-        return try compose(hud, host, viewport: wide, scale: 2, map: map)
+        return try compose(hud, host, viewport: size, scale: 2, map: map)
     }
 
     /// A game card as `PlazaGameView.make` builds it from an engine that heard `state`, in the real card panel.
-    private func cardImage(_ state: PlazaGameState, joined: Int, now: Date, map: PlazaImage) throws -> CGImage {
+    private func cardImage(_ state: PlazaGameState, joined: Int, now: Date, map: PlazaImage, viewport: CGSize? = nil) throws -> CGImage {
+        let size = viewport ?? wide
         let names = ["a": "지은", "b": "도윤", "c": "민수"]
         var engine = PlazaGameEngine(me: "a")
         engine.learn(state, from: state.host, now: now)
@@ -112,9 +114,9 @@ import CoreText
         let hud = PlazaHUD(panels: [PlazaGameCardPanel(game: game, overlay: overlay, pills: pills), pills])
         let host = RecordingPanelHost()
         game.card = try XCTUnwrap(view.card)
-        hud.setViewport(wide, scale: 2)
+        hud.setViewport(size, scale: 2)
         hud.host = host
-        return try compose(hud, host, viewport: wide, scale: 2, map: map)
+        return try compose(hud, host, viewport: size, scale: 2, map: map)
     }
 
     /// The minigame menu before and after the drawing quiz, and the quiz's invitation and ranking cards. Sample nicknames only.
@@ -139,6 +141,22 @@ import CoreText
         ended.draw = PlazaDrawState(order: ["a", "b", "c"], turn: 3, step: 9, scores: ["a": 25, "b": 25, "c": 10],
                                     last: .init(turn: 2, drawer: "c", word: "사과", solver: "a"))
         try K.write(try cardImage(ended, joined: 3, now: now, map: map), out.appendingPathComponent("draw-quiz-ranking.png"))
+    }
+
+    /// The M menu and an invitation of each game in the smallest window, for the pull request that wraps long rule lines. `PTB_PLAZA_HUD_PREFIX`
+    /// ("before" or "after", default "after") names the files. Sample nicknames only.
+    func testWriteSmallWindowMenuAndInvitationImages() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["PTB_PLAZA_HUD_OUT"] else { throw XCTSkip("PTB_PLAZA_HUD_OUT not set") }
+        let prefix = ProcessInfo.processInfo.environment["PTB_PLAZA_HUD_PREFIX"] ?? "after"
+        let out = URL(fileURLWithPath: dir)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let map = try XCTUnwrap(PlatformPlaza.tileSheet().map { PlazaTileArt.mapImage(PlazaMapData.map, sheet: $0, tallGrass: nil) })
+        let now = Date(timeIntervalSince1970: 1_800_000_100)
+        for (i, kind) in PlazaGameKind.allCases.enumerated() {
+            try K.write(try menuImage(kinds: PlazaGameKind.allCases, selection: i, map: map, viewport: narrow), out.appendingPathComponent("\(prefix)-menu-\(kind.rawValue)-600.png"))
+            let open = PlazaGameState(id: "b@1", kind: kind.rawValue, host: "b", opensAt: now.timeIntervalSince1970 - 12)
+            try K.write(try cardImage(open, joined: 3, now: now, map: map, viewport: narrow), out.appendingPathComponent("\(prefix)-invitation-\(kind.rawValue)-600.png"))
+        }
     }
 
     /// The pictures for the pull request: the board as the drawer and a guesser see it, at the default window and the smallest, over the plaza.

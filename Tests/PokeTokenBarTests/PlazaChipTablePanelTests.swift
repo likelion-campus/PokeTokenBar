@@ -489,7 +489,7 @@ final class PlazaChipTablePanelTests: XCTestCase {
             for (engine, graphics) in engines() {
                 for n in [2, 7] {
                     let tag = "\(Int(viewport.width)) \(engine) n=\(n)"
-                    let r = Rig(viewport: viewport, scale: 2, board: Self.board(seats: n, hands: Self.hands("early", seats: n), note: "칩이 없어 가져가야 해요"))
+                    let r = Rig(viewport: viewport, scale: 2, board: Self.board(seats: n, hands: Self.hands("early", seats: n), note: "칩이 없어요 · 곧 자동으로 가져가요"))
                     _ = r.panel.render(scale: 2, viewport: viewport, graphics: graphics)
                     let numbers = r.panel.placed.items.filter { [.chips, .score, .state, .pot, .bar, .seconds, .tile, .mineChip, .mineScore, .take, .pass].contains($0.kind) }
                     for item in numbers { XCTAssertFalse(item.text.contains("…"), "\(tag): \(item.kind) \(item.text) is cut") }
@@ -680,7 +680,7 @@ final class PlazaChipTablePanelTests: XCTestCase {
         var ranks: [String] = []
         for place in 1...n {
             let who: String = long ? "가나다라마바사아자차카타파하" : Self.names[place % 8]
-            ranks.append("\(place)등 \(who) 31 − 9 = 22점")
+            ranks.append("\(place)등 \(who) 카드 31 - 칩 9 = 22점")
         }
         let lines: [String] = ["하늘님이 이겼어요!"] + ranks + ["빠진 카드 4 · 9 · 16", "스페이스나 Esc로 닫기"]
         return Self.board(seats: n, turn: nil, mine: nil, bar: nil, center: .result(lines: lines))
@@ -721,7 +721,7 @@ final class PlazaChipTablePanelTests: XCTestCase {
 
     /// The plate is as big as its content, not as big as the middle: a short result at 960x640 takes less than the room it may have.
     func testThePlateIsAsBigAsItsContent() async throws {
-        let lines = ["하늘님이 이겼어요!", "1등 하늘 31 − 9 = 22점", "스페이스나 Esc로 닫기"]
+        let lines = ["하늘님이 이겼어요!", "1등 하늘 카드 31 - 칩 9 = 22점", "스페이스나 Esc로 닫기"]
         let r = Rig(viewport: wide, scale: 2, board: Self.board(seats: 3, turn: nil, mine: nil, bar: nil, center: .result(lines: lines)))
         _ = r.panel.render(scale: 2, viewport: wide, graphics: PlatformPlaza.graphics)
         let plate = try XCTUnwrap(r.panel.placed.plate), room = try XCTUnwrap(r.panel.placed.layout).result
@@ -731,7 +731,7 @@ final class PlazaChipTablePanelTests: XCTestCase {
     }
 
     func testGuideTextBreaksAtSpacesOnly() async throws {
-        let event = "가나다라마바사님이 21을 가져갔어요 · 칩 +3"
+        let event = "가나다라마바사님이 21 가져갔어요 · 칩 +3"
         let r = Rig(viewport: narrow, scale: 2, board: Self.board(seats: 7, mine: nil, event: event))
         await Self.settle()
         let pieces = r.panel.placed.items.filter { $0.kind == .event }.map(\.text)

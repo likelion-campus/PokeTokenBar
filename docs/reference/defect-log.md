@@ -3748,6 +3748,7 @@ Found before release by three independent read-only reviews (correctness, policy
 - **부류 스윕(읽기만):** 광장 패널의 배치 중 글 크기를 `text.metrics`/`text.line` 으로 재는 곳은 그림 퀴즈(`PlazaDrawPanel`)·알약(`PlazaPillsPanel`)·게시판·카드 패널이다. 이들은 줄을 잰 폭·높이로 틀을 잡아 글 크기가 커지면 같이 커지고(고정된 맥 수치를 박은 곳을 찾지 못했다), 이 판처럼 크기가 고정된 그림(종) 옆에 글을 끼워 넣는 곳은 없었다. 고칠 곳은 없었다. 같은 `.contains(` 포함 검사를 쓰는 다른 테스트는 후속으로 남긴다.
 - **영구 캡처:** `PlazaBerryTablePanelTests.testPlateRowsFitUnderEnlargedTextMetrics`(글자 폭·높이 1.5배인 엔진으로 같은 상태 전부: 안 겹치고 판 안, 닫기 안내·숫자·안내 글 유지). 고치기 전 코드에서 20번 실패하는 것을 확인했다(머리가 종과 겹침, 닫기 안내가 사라짐). 절차: PR 은 머지 전에 끝난 체크(`gh pr checks`)를 읽는다.
 - **규칙:** 글 크기에 기대는 배치 테스트는 크기를 키운 엔진으로도 돌린다. 머지 전에 끝난 체크를 읽는다.
+- **후속 (2026-12-01, feat/chip-menu): 같은 `CGRect.contains`·`intersects` 단언이 다른 테스트에 남아 있었다.** 위 "부류 스윕"이 후속으로 남긴 것이다. 윈도우를 도는 테스트 파일의 `XCTAssert…` 안에서 사각형끼리 `contains`/`intersects` 를 쓴 곳 열한 줄을 `PlazaTestGeometry.inside`/`overlaps` 로 바꿨다(처음 스캔이 찾은 여섯: `PlazaDrawPanelTests` 둘, `PlazaDrawRoomTests`, `PlazaHUDControlsTests`, `PlazaTableChatTests` 둘. 스캔이 못 본 셋을 최종 검토가 찾았다: `PlazaDrawPanelTests`·`PlazaDrawRoomTests` 의 `CGRect(origin: .zero, size:…).contains(mine)` 와 `PopoverRecapTests` 의 `insetBy(-0.01)` 틀에 `contains(r)` 와, 같은 파일의 `l.screen.insetBy(…).contains(l.columns.first!/last!)` 둘 — #390 결함과 같은 모양. 마지막 둘은 새로 넓힌 스캔이 찾았다). 이제 `SharedSourcesScanTests.testSharedTestsCompareRectanglesWithPlazaTestGeometry` 가 `mac-only.txt` 에 없는 모든 테스트 파일에서 한 줄짜리 `XCTAssert…` 의 `.intersects(`, 사각형 인자(`CGRect(`, `…frame`, `…box`, `…bounds`, `…rect`)의 `.contains(`, 그리고 받는 쪽이 만들어진 사각형인 `CGRect(…).contains(`·`….insetBy(…).contains(` 를 찾아 실패시킨다. 점 인자(`CGPoint(`)와 범위(`(7...8).contains(frames)`)는 걸리지 않는다. 한계: 여러 줄에 걸친 단언, `XCTAssert` 밖의 `if`, 그리고 받는 쪽이 그냥 변수이고 인자 이름이 사각형처럼 보이지 않는 `frame.contains(r)` 는 읽지 못한다(그래서 마지막 것은 사람의 검토로 찾았다). 단위 테스트가 위 모양들을 먹이고, 실제 파일에 옛 줄을 되돌려 놓았을 때 그 줄로 실패하는 것을 한 번 확인했다.
 
 ## 윈도 유휴 게이트가 릴리스를 막았다: 픽스처의 날짜가 시간마다 한 번 창 안에서 글자를 바꾼 것으로 보이고(양성 표본 하나, 음성 17), 이미 끝난 스레드의 사이클이 앱 몫으로 셈해졌다 (windows-app 45744414650·44873075438, 2026-11-26, fix/windows-idle-gate-still-windows)
 
@@ -3885,3 +3886,23 @@ Found before release by three independent read-only reviews (correctness, policy
   봐 두고 그대로 둔 것: `.quiet` 표본은 1일에 같은 날짜("…-01")를 두 번 담는다(0 토큰과 12,345). `bars-quiet` 캡처는 그날도 통과했고 기대가 날짜를 묻지 않는다.
 - **영구 캡처:** 검사 자체(이제 날짜와 무관). 실패 조건의 재현은 2026-12-01 의 세 run 이고, 고친 검사가 같은 날 통과한 run 을 PR 에 적었다. 새 가드 테스트는 만들지 않았다: 고친 뒤에는 "1일에 실제 날짜로 묻는" 입력이 이 검사에 없다.
 - **규칙:** 셀프테스트·테스트의 표본이 `Date()` 로 만들어지면 기대값이 1일·월말·주 첫날에도 성립하는지 적거나, 표본의 날짜를 고정한다. 이웃 날("전날", "지난주")을 묻는 검사는 날짜를 고정한다.
+
+## `func test…` 가 `XCTestCase` 클래스 밖에 있어 컴파일은 되는데 한 번도 돌지 않았다: 합류 게이트 테스트 둘이 클래스가 닫힌 뒤 다른 타입의 `private extension` 안에 있었다 (싫어요, 아니 좋아요 작업 중 발견, 2026-12-01, feat/chip-menu)
+- **증상:** 합류 게이트를 지키는 테스트 둘이 테스트 클래스의 닫는 괄호 뒤, 다른 타입의 `private extension` 안에 있었다(`PlazaChipTests` 쪽). 빌드는 초록이었고 테스트 목록에도 나오지 않았다. 합류를 막는 가드를 지워도 아무것도 실패하지 않았다.
+- **직접 원인:** XCTest 는 `XCTestCase` 하위 클래스의 멤버만 모은다. 클래스 뒤에 다른 타입의 확장을 붙이면 그 안의 `func testX()` 는 평범한 메서드일 뿐이다. 컴파일러는 이름이 `test` 로 시작하는 것을 묻지 않는다.
+- **왜 못 걸렀나:** 테스트를 추가한 PR 의 증거는 "빌드가 통과한다"와 전체 통과 줄 수뿐이었고, 새 테스트가 실제로 도는지(필터로 이름을 불러 `Executed 1 test`)를 보지 않았다. 가드를 일부러 깨 보는 단계도 없었다(깼다면 초록이 그대로라 바로 드러난다).
+- **부류:** 돌지 않는 테스트가 통과처럼 보이는 것. 위치 한 칸(닫는 괄호 뒤)이 "있다"와 "돈다"를 가른다.
+- **고침:** 두 테스트를 클래스 안으로 옮겼다(그 뒤 게이트 자체가 사라져 지금은 모르는 종류의 초대 테스트로 바뀌었다).
+- **부류 스윕:** `Tests/PokeTokenBarTests/*.swift` 전체에서 `func test…()` 의 소유자(열 0 의 마지막 선언)를 읽는 스캔을 만들어 돌렸다. 이 브랜치에는 고친 뒤 남은 것이 없었다.
+- **영구 캡처:** `SharedSourcesScanTests.testEveryTestFunctionIsInsideATestCase`. 모든 테스트 파일(맥 전용 포함: 이 실수는 맥에서도 안 돈다)에서 인자 없는 `func test…` 가 `XCTestCase` 를 직접 또는 다른 테스트 케이스를 거쳐 상속하는 클래스(또는 그 클래스의 `extension`, 다른 파일의 확장 포함) 안에 있어야 한다. 소유자는 열 0 의 마지막 선언이라 테스트 케이스 안의 중첩 도우미 타입은 통과하고, 닫는 괄호·주석·`#if`·속성만 있는 줄은 소유자를 바꾸지 않는다. `testTheScanCatchesATestAfterTheClassAndInAnotherTypesExtension` 이 위 모양을 직접 먹이고, 실제 파일 끝에 `private extension Other { func testOut() {} }` 를 붙였을 때 그 줄로 실패하는 것을 한 번 확인했다. 한계: 인자가 있는 `test…(_:)` 는 XCTest 도 모으지 않으므로 보지 않고, 상속 목록이 다음 줄로 넘어간 클래스는 읽지 못한다.
+- **규칙:** 새 테스트는 이름으로 불러 실제로 돌았는지(`Executed N tests`, N ≥ 1) 본다. 가드를 지우면 실패하는지 한 번 확인한다.
+
+## 윈도우 테스트 대상이 통째로 빌드 실패했다: 공유 테스트 도우미에 `import CoreGraphics` 가 있었다 (싫어요, 아니 좋아요 작업 중 발견, 2026-12-01, feat/chip-menu)
+- **증상:** `mac-only.txt` 에 없는 테스트 도우미 하나에 `import CoreGraphics` 가 있어 윈도우 테스트 대상 전체가 빌드되지 않았다. 맥은 초록이었다. 윈도우에서는 그 모듈이 없어 어느 테스트도 돌지 못했다.
+- **직접 원인:** 맥은 Foundation 과 CoreGraphics 를 둘 다 열어 둔다. 윈도우에서는 CoreGraphics 가 없고 `CGRect` 는 Foundation 에서 온다.
+- **왜 못 걸렀나:** 기존 스캔 `testSharedFilesImportNothingAppleOnly` 는 `Sources` 만 읽었다. 같은 규칙이 `Tests` 에도 적용된다는 것은 `Tests/PokeTokenBarTests/mac-only.txt` 의 머리말에만 적혀 있었다. 윈도우 단위 테스트는 PR 에서 맥보다 늦게 돌고, 이 실패는 그 실행에서야 드러났다.
+- **부류:** 한쪽 플랫폼에서만 빌드하는 규칙을 한 디렉터리에만 검사한 것.
+- **고침:** 도우미에서 import 를 뺐다.
+- **부류 스윕:** `rg "^import (AppKit|SwiftUI|SpriteKit|CoreGraphics|CoreText|QuartzCore|ImageIO|Combine|os)\b" Tests/PokeTokenBarTests` 에서 나온 파일은 모두 `mac-only.txt` 에 있거나(하나, `PlazaDrawControllerTests`) `#if os(macOS)` 안의 import 다.
+- **영구 캡처:** `SharedSourcesScanTests.testSharedTestFilesImportNothingAppleOnly`: `mac-only.txt` 에 없는 모든 테스트 파일에 검사를 건다(`SharedSources.testImportViolations`, `Sources` 검사와 같은 `appleOnly` 목록을 쓰지만 `importViolations` 를 다시 쓰지는 않는다). `#if os(macOS)` 와 `#if canImport(…)` 가지 안의 import 는 맥 전용이라 허용하고(`PlazaDrawControllerTests` 에 하나 있다), `#else`/`#elseif` 가지는 보호받지 않아 걸린다. `testTheTestImportScanCatchesAnInjectedImport` 가 세 경우(맨 import, 맥 가지, else 가지)를 지키고, 실제 공유 테스트 파일에 `import CoreGraphics` 를 한 줄 넣었을 때 그 파일 이름과 줄로 실패하는 것을 한 번 확인했다. 한계: `#if` 가 `os(macOS)`/`canImport(` 로 시작하지 않는 조건(`#if DEBUG` 등)은 보호로 세지 않아 그 안의 Apple import 도 걸린다.
+- **규칙:** 윈도우가 빌드하는 파일에는 Apple 전용 모듈을 쓰지 않는다. 테스트 파일도 같다.

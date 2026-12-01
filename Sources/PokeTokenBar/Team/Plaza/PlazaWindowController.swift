@@ -171,6 +171,8 @@ import Observation
     private(set) var chatClosedAt: TimeInterval?
     /// A selftest's fixture board is on the table: the game tick leaves the table as the test set it.
     fileprivate var berryFixtureShown = false
+    /// A selftest's fixture board is on the chip table (`setChipBoardForTesting`): the engine has no game, so the sync leaves the table alone.
+    fileprivate var chipFixtureShown = false
     /// A selftest's fixture invitation is under the pills: the game loop leaves it as the test set it until the test clears it.
     fileprivate var gameCardFixtureShown = false
     fileprivate var tableResultSeen: (game: String, at: Date)?
@@ -198,7 +200,8 @@ import Observation
     fileprivate var chipPictureLoading = false
     /// What the log's line count was chosen for, so a step that changed nothing asks the layout nothing.
     fileprivate var chipLogLinesKey: String?
-    /// How many Y and N passed the chat guards at the chip table (Task 15's selftest reads it).
+    /// How many Y and N reached the open chip table past the chat guards (my field is closed and its 1 s grace is over). Counted before the engine is
+    /// asked, so it does not say a choice was made: the Windows selftest proves key routing, focus and the grace on a fixture table with it.
     private(set) var chipTableKeyCount = 0
     /// The chip table's motion clock (a test hands in one whose beats it fires by hand).
     private let chipClock: PlazaAnimationClock
@@ -2058,10 +2061,14 @@ import Observation
         openTable(.berryTable)
         berryModel.board = board
     }
-    /// The chip pass table has no way to open yet (it is not joinable); a test or a selftest puts a board on it directly.
-    func setChipBoardForTesting(_ board: PlazaChipBoard?) { chipModel.board = board }
-    /// This build does not offer the chip pass yet (`PlazaGameKind.joinableKinds`); a test opens the gate through the engine's own seam.
-    func openChipGateForTesting() { game.joinableKinds = PlazaGameKind.allCases }
+    /// A selftest puts a chip board on the table directly, without a game; the table opens as a game's does (so its keys, its chat field and its
+    /// suppressed panels are the real ones), as `setBerryBoardForTesting` does for berry five.
+    func setChipBoardForTesting(_ board: PlazaChipBoard?) {
+        chipFixtureShown = board != nil
+        guard let board else { return closeTable(.chipTable) }
+        openTable(.chipTable)
+        chipModel.board = board
+    }
     var chipBoard: PlazaChipBoard? { chipModel.board }
     var isChipTableOpen: Bool { overlayModel.content == .chipTable }
     /// The chip names the controller has loaded, and the picture of the chip.
@@ -3362,12 +3369,12 @@ extension PlazaWindowController {
     fileprivate func syncBerryTable(now: Date) {
         if berryFixtureShown { return }
         guard let s = game.state, s.kind == PlazaGameKind.berry.rawValue else {
-            closeTable(.berryTable)
+            closeTable(.berryTable, automatic: tableEnded != nil)   // a result that was showing is closed for the player, not by the player
             return
         }
         loadBerryPictures(for: s.id)
         let phase = game.berryPhase(now: now)
-        if !game.isPlayer || phase == nil { closeTable(.berryTable); return }
+        if !game.isPlayer || phase == nil { closeTable(.berryTable, automatic: tableEnded != nil); return }
         if phase == .over, overlayModel.content == .berryTable, tableOpenFor == s.id { tableEnded = s }
         if overlayModel.content != .berryTable {
             guard tableClosedGame != s.id else { return }
@@ -3572,13 +3579,14 @@ extension PlazaWindowController {
 
     /// Opens the table for a player of a game that has begun, closes it when I stop being one or at the end, and draws it from the engine.
     fileprivate func syncChipTable(now: Date) {
+        if chipFixtureShown { return }
         guard let s = game.state, s.kind == PlazaGameKind.chip.rawValue else {
-            closeTable(.chipTable)
+            closeTable(.chipTable, automatic: tableEnded != nil)   // a result that was showing is closed for the player, not by the player
             return
         }
         if game.joined == s.id { loadChipAssets(for: s.id) }
         let phase = game.chipPhase(now: now)
-        if !game.isPlayer || phase == nil { closeTable(.chipTable); return }
+        if !game.isPlayer || phase == nil { closeTable(.chipTable, automatic: tableEnded != nil); return }
         if phase == .over, overlayModel.content == .chipTable, tableOpenFor == s.id { tableEnded = s }
         if overlayModel.content == .chipTable, tableOpenFor != s.id { closeTable(.chipTable) }   // another game: the old table goes first
         if overlayModel.content != .chipTable {
