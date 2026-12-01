@@ -178,6 +178,10 @@ final class PlazaChipTablePanelTests: XCTestCase {
                                 for item in placed.items {
                                     XCTAssertTrue(window.insetBy(dx: -0.01, dy: -0.01).contains(item.frame), "\(tag): \(item.kind) \(item.text) \(item.frame) leaves the window")
                                     XCTAssertGreaterThanOrEqual(item.frame.width + 0.01, item.textWidth, "\(tag): \(item.kind) \(item.text) is wider than its frame")
+                                    if item.kind == .tile {   // the drawn number lies inside its tile
+                                        let m = graphics.text.metrics(item.seat == 0 ? .plaza(.body) : .plaza(.small))
+                                        XCTAssertGreaterThanOrEqual(item.frame.height + 0.01, (m.ascender - m.descender).rounded() + (item.seat == 0 ? 4 : 0), "\(tag): tile \(item.text) is shorter than its number")
+                                    }
                                 }
                                 for bubble in placed.items where bubble.kind == .bubble {
                                     for (what, rect) in [("card", layout.card), ("bar", layout.bar), ("guide", layout.guide)] {

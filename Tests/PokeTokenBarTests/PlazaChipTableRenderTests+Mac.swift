@@ -85,7 +85,7 @@ import CoreText
     private static let longName = "가나다라마바사아자차카타파하"
     private static let removedLine = "빠진 카드 3 · 6 · 9 · 11 · 16 · 18 · 24 · 29 · 33"
 
-    private enum Phase { case early, late, stress, noChips, awayLeft, countdown, result }
+    private enum Phase { case early, late, stress, noChips, awayLeft, countdown, result, bigHand }
 
     private static func shuffled(_ a: [Int], seed: UInt64) -> [Int] {
         var out = a, g = PlazaSplitMix64(seed: seed)
@@ -127,6 +127,10 @@ import CoreText
             hands = Self.hands(Array(sizes.prefix(n)) + Array(repeating: 1, count: max(0, n - sizes.count)), separate: 1)
             chips = [4, 2, 5, 3, 6, 1, 2].prefix(n).map { min($0, start) }
             card = 20; pot = 4; deckLeft = 3
+        case .bigHand:   // two players late in the game: my 13 cards hold two runs
+            hands = [[3, 4, 5, 6, 9, 12, 13, 14, 17, 22, 25, 28, 31], [7, 8, 10, 15, 16, 18, 19, 21, 23, 24, 26]].prefix(n).map { $0 }
+            chips = [3, 5].prefix(n).map { min($0, start) }
+            card = 20; pot = 4; deckLeft = 0
         case .stress:
             let sizes: [Int] = n == 6 ? [3, 9, 5, 3, 2, 1] : [3, 9, 5, 3, 1, 1, 1]
             hands = Self.hands(Array(sizes.prefix(n)), run: 1)
@@ -408,6 +412,8 @@ import CoreText
             h = max(h, put(page, b, x: gap * 2 + Int(600 * zoom), y: page.y, zoom: zoom, label: "960×640 · \(n)명 · 같은 판", extra: hb))
             page.y += h + 14
         }
+        try await pair("내 손 13장(이어진 숫자 두 줄) · 2명 · 후반 600×372", left: Spec(viewport: narrow, board: board(2, .bigHand)),
+                       right: Spec(viewport: wide, board: board(2, .bigHand)), rightLabel: "내 손 13장 · 2명 · 후반 960×640")
         try await pair("600×372 · 5명 · 초반 · 보통 글자", left: Spec(viewport: narrow, board: board(5, .early)),
                        right: Spec(viewport: narrow, board: board(5, .early), enlarged: true), rightLabel: "글자 1.5배 · 윈도우 대비 (600×372 · 5명 · 초반)")
         try await pair("칩 없는 내 차례 (칩 ×0, 넘기기 꺼짐, 안내) 600×372", left: Spec(viewport: narrow, board: board(5, .noChips)),

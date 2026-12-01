@@ -408,7 +408,7 @@ struct PlazaChipBoard: Equatable {
         let currentCard = playing?.card
         let pieces: [[PlazaChipPiece]] = board.seats.indices.map { i in
             let font = i == 0 ? s.body : s.small
-            return PlazaChipHand.arrange(board.seats[i].cards, current: currentCard, in: layout.seats[i].hand, tile: i == 0 ? layout.myTile : layout.tile, mine: i == 0,
+            return PlazaChipHand.arrange(board.seats[i].cards, current: currentCard, in: layout.seats[i].hand, tile: i == 0 ? layout.myTile : layout.tile, mine: i == 0, minHeight: i == 0 ? layout.myTileMinHeight : layout.tileMinHeight,
                                          measure: { s.text.line($0, font: font).width })
         }
         let hidden: (seat: Int, card: Int)? = flyingTake.flatMap { m in m.card.map { (m.seat, $0) } }

@@ -36,6 +36,8 @@ struct PlazaChipTableLayout: Equatable {
     var mine: CGRect
     /// A tile in another seat's hand, and in mine.
     var tile: CGSize, myTile: CGSize
+    /// The least height a tile of the hands (and one of mine) is ever drawn at, whatever the tiles' scale: its number's line plus the band.
+    var tileMinHeight: CGFloat, myTileMinHeight: CGFloat
     /// By seat: 0 is me at the bottom, then clockwise.
     var seats: [Seat]
     /// The hands' factor and the seat boxes' factor: 1 when nothing needed to shrink.
@@ -58,9 +60,9 @@ struct PlazaChipTableLayout: Equatable {
     static let tileSize = CGSize(width: 3.0, height: 3.8), myTileSize = CGSize(width: 3.6, height: 4.7)
     /// The turn bar's segments, gaps and the gap before the seconds; the card, deck and pot keep `centreGap` between them.
     static let segmentSize = CGSize(width: 1.5, height: 1.3), segmentGap: CGFloat = 0.3, secondsGap: CGFloat = 0.6, centreGap: CGFloat = 1.9
-    /// The guide's least width; it grows until my two buttons and a short turn text share the turn row.
     /// On a card with a picture: the air above the number, between it and the picture and below the picture, as a fraction of the number's height.
     static let cardNumberAir: CGFloat = 0.35
+    /// The guide's least width; it grows until my two buttons and a short turn text share the turn row.
     static let guideWidth: CGFloat = 36, guideWidest: CGFloat = 50
     /// The guide's inner margin, the gap between its rows and between its buttons, a button's side padding and its height over a text line.
     static let guidePad: CGFloat = 3, guideRowGap: CGFloat = 1, buttonPad: CGFloat = 5, buttonExtra: CGFloat = 4
@@ -213,6 +215,7 @@ struct PlazaChipTableLayout: Equatable {
             stage: stage, felt: rect(CGRect(x: stage.x(12), y: stage.y(11), width: 76 * u, height: 0.76 * stageH)),
             card: card, deck: deck, pot: pot, bar: bar, guide: guide, guideEvent: guideEvent, guideTurn: guideTurn,
             take: takeRect, pass: passRect, result: result, mine: mine, tile: tile, myTile: myTile,
+            tileMinHeight: snap(m.lineSmall + 6), myTileMinHeight: snap(m.lineBody + 4),
             seats: zip(boxes, hands).map { Seat(box: $0, hand: $1) }, handShrink: f, seatShrink: fs, badge: badge, corner: corner,
             rowsHeight: 2 * m.lineSmall + 2)
         return layout
@@ -270,8 +273,8 @@ struct PlazaChipTableLayout: Equatable {
     var centre: [[CGPoint]] { [card, bar, guide].map { PlazaTableGeometry.corners(of: $0) } }
 
     /// Whether the given limits hold. Seat boxes: inside the window and clear of each other and of every hand and `mine`. Hands (and `mine`,
-    /// my hand's neighbour): clear of each other and of the card, deck, pot, bar and guide, and every hand inside the felt and its rim (mine
-    /// only while the field is closed: the corner may push it out). `chatCorner`: while closed the badge is clear of every hand, `mine`, the
+    /// my hand's neighbour): clear of each other and of the card, deck, pot, bar and guide, and every other seat's hand inside the felt and its rim (mine
+    /// lies in the bottom strip beside my seat, outside the felt, and is not checked there). `chatCorner`: while closed the badge is clear of every hand, `mine`, the
     /// middle and every seat's chips and score rows; while open the corner is clear of my hand and `mine` (it may cover other seats; the middle is `cornerCentre`). `barKeepsMine`: while
     /// open the corner is clear of `mine` and my hand. `cornerCentre`: while open the corner is clear of the card, the bar and the guide.
     func isClear(in viewport: CGSize, limits: Set<Limit>) -> Bool { check(limits, in: viewport, rows: true) }
@@ -345,7 +348,7 @@ enum PlazaChipHand {
     /// each run becomes one tile "12–14" (`PlazaChip.Shows.compressRuns`), then the tiles shrink by `shrinkStep` down to `minTileScale`
     /// (a tile is never narrower than its label plus 4), and last the tiles that still do not fit give way to one "+n" tile for the cards left
     /// out. `mine` (my own hand) tries every card as its own tile first, shrinking the tiles, and folds runs only after that. Rows are centred in the area; `measure` is the width of a label in the tile's font.
-    static func arrange(_ cards: [Int], current: Int?, in area: CGRect, tile: CGSize, mine: Bool = false, measure: (String) -> CGFloat) -> [PlazaChipPiece] {
+    static func arrange(_ cards: [Int], current: Int?, in area: CGRect, tile: CGSize, mine: Bool = false, minHeight: CGFloat = 0, measure: (String) -> CGFloat) -> [PlazaChipPiece] {
         let runs = PlazaChip.runs(cards)
         guard !runs.isEmpty else { return [] }
         let l = L(.ko)
@@ -356,17 +359,28 @@ enum PlazaChipHand {
         let separate = runs.flatMap { run in
             run.enumerated().map { Item(label: "\($1)", cards: [$1], counts: $0 == 0, rim: rimmed([$1]), startsRun: $0 == 0) }
         }
-        if let pieces = flow(separate, in: area, tile: tile, scale: 1, measure: measure) { return pieces }
+        if let pieces = flow(separate, in: area, tile: tile, scale: 1, minHeight: minHeight, measure: measure) { return pieces }
         if mine {
-            // My cards: every one its own tile; the tiles shrink first and runs fold into "12–14" only when that is not enough.
-            for items in [separate, runs.map { run in Item(label: run.count == 1 ? "\(run[0])" : L(.ko).plazaChipRun(from: run[0], to: run[run.count - 1]), cards: run, counts: true, rim: rimmed(run), startsRun: true) }] {
-                var scale: CGFloat = 1
-                while true {
-                    if let pieces = flow(items, in: area, tile: tile, scale: scale, measure: measure) { return pieces }
-                    if scale - shrinkStep < minTileScale - 0.0001 { break }
-                    scale -= shrinkStep
+            // My cards, in this order: every card its own tile with the gaps tightening and the tiles narrowing (never shorter: the number
+            // must fit), then runs folded into "a–b" tiles the same way, then a third row where the area's height allows, and last "+n" for the
+            // highest cards (it still carries them).
+            let foldedMine = runs.map { run in Item(label: run.count == 1 ? "\(run[0])" : l.plazaChipRun(from: run[0], to: run[run.count - 1]), cards: run, counts: true, rim: rimmed(run), startsRun: true) }
+            for rows in [maxRows, maxRows + 1] {
+                for items in [separate, foldedMine] {
+                    var scale: CGFloat = 1
+                    while true {
+                        if let pieces = flow(items, in: area, tile: tile, scale: scale, heightScale: 1, maxRows: rows, minHeight: minHeight, measure: measure) { return pieces }
+                        if scale - shrinkStep < minTileScale - 0.0001 { break }
+                        scale -= shrinkStep
+                    }
                 }
             }
+            for kept in stride(from: foldedMine.count - 1, through: 0, by: -1) {
+                let left = foldedMine[kept...].flatMap(\.cards)
+                let more = Item(label: l.plazaChipMore(left.count), cards: left, counts: false, rim: foldedMine[kept...].contains(where: \.rim), startsRun: true)
+                if let pieces = flow(Array(foldedMine[..<kept]) + [more], in: area, tile: tile, scale: minTileScale, heightScale: 1, maxRows: maxRows, minHeight: minHeight, measure: measure) { return pieces }
+            }
+            return [PlazaChipPiece(label: l.plazaChipMore(cards.count), cards: runs.flatMap { $0 }, frame: area, counts: false, rim: false)]
         }
         let folded = runs.map { run in
             Item(label: run.count == 1 ? "\(run[0])" : l.plazaChipRun(from: run[0], to: run[run.count - 1]), cards: run, counts: true, rim: rimmed(run), startsRun: true)
@@ -374,22 +388,22 @@ enum PlazaChipHand {
         let items = PlazaChip.Shows.compressRuns ? folded : separate
         var scale: CGFloat = 1
         while true {
-            if PlazaChip.Shows.compressRuns || scale < 1, let pieces = flow(items, in: area, tile: tile, scale: scale, measure: measure) { return pieces }
+            if PlazaChip.Shows.compressRuns || scale < 1, let pieces = flow(items, in: area, tile: tile, scale: scale, minHeight: minHeight, measure: measure) { return pieces }
             if scale - shrinkStep < minTileScale - 0.0001 { break }
             scale -= shrinkStep
         }
         for kept in stride(from: items.count - 1, through: 0, by: -1) {
             let left = items[kept...].flatMap(\.cards)
             let more = Item(label: l.plazaChipMore(left.count), cards: left, counts: false, rim: items[kept...].contains(where: \.rim), startsRun: true)
-            if let pieces = flow(Array(items[..<kept]) + [more], in: area, tile: tile, scale: scale, measure: measure) { return pieces }
+            if let pieces = flow(Array(items[..<kept]) + [more], in: area, tile: tile, scale: scale, minHeight: minHeight, measure: measure) { return pieces }
         }
         // No room even for "+n": it takes the whole area.
         return [PlazaChipPiece(label: l.plazaChipMore(cards.count), cards: runs.flatMap { $0 }, frame: area, counts: false, rim: false)]
     }
 
     /// The items in at most `maxRows` rows of tiles `scale` times `tile`, each row centred, the rows centred in `area`; nil when they do not fit.
-    private static func flow(_ items: [Item], in area: CGRect, tile: CGSize, scale: CGFloat, measure: (String) -> CGFloat) -> [PlazaChipPiece]? {
-        let h = tile.height * scale
+    private static func flow(_ items: [Item], in area: CGRect, tile: CGSize, scale: CGFloat, heightScale: CGFloat? = nil, maxRows: Int = PlazaChipHand.maxRows, minHeight: CGFloat = 0, measure: (String) -> CGFloat) -> [PlazaChipPiece]? {
+        let h = min(max(tile.height * (heightScale ?? scale), minHeight), area.height)   // never taller than the room there is
         let inner = max(1, tile.width * scale * 0.08), between = max(2, tile.width * scale * 0.3), rowGap = max(1, h * 0.1)
         var rows: [[(item: Item, width: CGFloat)]] = [[]]
         var used: CGFloat = 0

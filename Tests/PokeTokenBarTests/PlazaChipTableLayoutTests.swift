@@ -118,8 +118,8 @@ final class PlazaChipTableLayoutTests: XCTestCase {
         }
             }
 
-    /// My cards each show as a tile of the legible size (number plus 4 wide, line plus 4 tall), never as a "+n" or a folded run, inside the
-    /// window and apart from everything else, for 1, 4, 9 and 12 separate cards at every size.
+    /// My cards each show as a tile of the legible size (number plus 4 wide, number's line plus 4 tall), inside the window and apart from
+    /// everything else, for 1, 4, 9 and 12 cards: odd ones (each its own tile) and ones with runs (a run may fold to "a–b"), at every size.
     func testEveryCardOfMineShowsAsItsOwnLegibleTile() async {
         for viewport in viewports {
             for scale: CGFloat in [1, 2] {
@@ -129,21 +129,31 @@ final class PlazaChipTableLayoutTests: XCTestCase {
                         for n in 2...7 {
                             let layout = Layout.make(viewport: viewport, seats: n, scale: scale, text: text, corner: corner)
                             let window = CGRect(origin: .zero, size: viewport)
-                            for count in [1, 4, 9, 12] {
-                                let tag = "\(Int(viewport.width))x\(Int(viewport.height)) @\(scale) \(name) \(open ? "open" : "closed") n=\(n) \(count) cards"
-                                let hand = Array(stride(from: 3, through: 3 + 2 * (count - 1), by: 2))
-                                let pieces = PlazaChipHand.arrange(hand, current: 20, in: layout.seats[0].hand, tile: layout.myTile, mine: true, measure: measure(text, mine: true))
+                            let bodyMetrics = text.metrics(.plaza(.body))
+                            let line = (bodyMetrics.ascender - bodyMetrics.descender).rounded()
+                            for (kind, count) in [("odd", 1), ("odd", 4), ("odd", 9), ("odd", 12), ("runs", 4), ("runs", 9), ("runs", 12), ("mixed", 12)] {
+                                let tag = "\(Int(viewport.width))x\(Int(viewport.height)) @\(scale) \(name) \(open ? "open" : "closed") n=\(n) \(count) \(kind) cards"
+                                let hand: [Int] = kind == "odd" ? Array(stride(from: 3, through: 3 + 2 * (count - 1), by: 2))
+                                    : kind == "runs" ? Array(3..<(3 + count)) : [3, 4, 5, 9, 10, 14, 17, 18, 19, 22, 25, 26]
+                                let pieces = PlazaChipHand.arrange(hand, current: 20, in: layout.seats[0].hand, tile: layout.myTile, mine: true, minHeight: layout.myTileMinHeight,
+                                                                   measure: measure(text, mine: true))
                                 XCTAssertEqual(pieces.flatMap(\.cards).sorted(), hand, tag)
-                                // The one cell that cannot: 600x372 under 1.5x text has room for 10 separate cards (5 a row, two rows); 9 fit.
-                                if !(viewport.width == 600 && name == "1.5x" && count == 12) { XCTAssertEqual(pieces.count, count, "\(tag): every card is its own tile") }
+                                // What shows: every odd card its own tile; the one cell with less room (600x372, 7 seats, 1.5x text) keeps nine and counts
+                                // the rest in a "+n" tile; runs fold to "a–b" tiles, which still carry their numbers.
+                                if kind == "odd" {
+                                    let short = viewport.width == 600 && name == "1.5x" && n == 7 && count >= 10
+                                    if short { XCTAssertTrue(pieces.last?.label.hasPrefix("+") == true && pieces.count == 9, "\(tag): \(pieces.map(\.label))") }
+                                    else { XCTAssertEqual(pieces.count, count, "\(tag): every card is its own tile") }
+                                } else if !(viewport.width == 600 && name == "1.5x" && n == 7) {
+                                    XCTAssertFalse(pieces.contains { $0.label.hasPrefix("+") }, "\(tag): no +n \(pieces.map(\.label))")
+                                }
                                 var others = layout.seats.dropFirst().flatMap { [$0.box, $0.hand] } + [layout.mine, layout.card, layout.deck, layout.pot, layout.bar, layout.guide]
-                                others += layout.seats.dropFirst().map(\.box)
                                 if corner == nil { others.append(layout.badge) } else if let corner { others.append(corner) }
                                 others.append(layout.seats[0].box)
                                 for (k, p) in pieces.enumerated() {
                                     XCTAssertTrue(window.insetBy(dx: -0.01, dy: -0.01).contains(p.frame), "\(tag): \(p.label) leaves the window")
                                     XCTAssertGreaterThanOrEqual(p.frame.width + 0.01, measure(text, mine: true)(p.label) + 4, "\(tag): \(p.label) is narrower than its number plus 4")
-                                    XCTAssertGreaterThanOrEqual(p.frame.height + 0.01, layout.myTile.height * 0.6, "\(tag): \(p.label) is too short")
+                                    XCTAssertGreaterThanOrEqual(p.frame.height + 0.01, line + 4, "\(tag): \(p.label) is shorter than its number plus 4")
                                     for o in others { XCTAssertFalse(p.frame.insetBy(dx: 0.01, dy: 0.01).intersects(o), "\(tag): \(p.label) meets \(o)") }
                                     for q in pieces[(k + 1)...] { XCTAssertFalse(p.frame.intersects(q.frame), "\(tag): tiles overlap") }
                                 }
@@ -155,14 +165,18 @@ final class PlazaChipTableLayoutTests: XCTestCase {
         }
     }
 
-    /// My hand shrinks its tiles before it folds or counts; another seat's folds first.
+    /// My hand narrows its tiles and tightens their gaps before it folds or counts, and never makes a tile shorter; another seat's folds first.
     func testMyHandShrinksItsTilesBeforeItFolds() async {
-        let cards = Array(3...10), room = CGRect(x: 0, y: 0, width: 60, height: 36)
+        let cards = Array(3...10), room = CGRect(x: 0, y: 0, width: 60, height: 58)
         let mine = PlazaChipHand.arrange(cards, current: nil, in: room, tile: tile, mine: true, measure: chars)
         XCTAssertEqual(mine.map(\.label), cards.map(String.init), "all eight, each its own tile")
-        XCTAssertTrue(mine.allSatisfy { $0.frame.width >= 10 && $0.frame.height < tile.height }, "the tiles shrank, never below the number")
+        XCTAssertTrue(mine.allSatisfy { $0.frame.width >= 10 && $0.frame.width < tile.width && $0.frame.height == tile.height }, "narrower, never shorter, never below the number")
         let other = PlazaChipHand.arrange(cards, current: nil, in: room, tile: tile, measure: chars)
         XCTAssertNotEqual(other.map(\.label), mine.map(\.label), "another seat's hand folds the run instead")
+        // A long hand folds its runs before it hides a card, and a hidden card is carried by the "+n" tile.
+        let long = PlazaChipHand.arrange(Array(3...26), current: nil, in: CGRect(x: 0, y: 0, width: 60, height: 58), tile: tile, mine: true, measure: chars)
+        XCTAssertEqual(long.flatMap(\.cards).sorted(), Array(3...26))
+        XCTAssertEqual(long.map(\.label), [L(.ko).plazaChipRun(from: 3, to: 26)])
     }
 
     func testMyBlockMovesSidewaysWhenItsFirstPlaceMeetsTheMovedHand() async {
