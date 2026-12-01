@@ -149,4 +149,170 @@ final class PlazaTableChatTests: XCTestCase {
         XCTAssertEqual(without.pixels.cropped(to: top).bytes, with.pixels.cropped(to: top).bytes, "without the tail it is the tailed picture's body")
         XCTAssertEqual(without.pixels[without.width / 2, without.height - 1].a, 255, "the body's bottom border is whole, with no tail opening")
     }
+
+    // MARK: the picked chat corner: bubbles and a badge, the log while typing
+
+    private typealias Table = PlazaBerryTablePanelTests
+
+    /// The panels the plaza's HUD holds, in its order (`PlazaWindowController.hud`), as ids.
+    private var allPanels: [PlazaPanelID] { PlazaPanelID.stackOrder + [.board, .drawBoard].filter { !PlazaPanelID.stackOrder.contains($0) } }
+
+    func testClosedShowsNoLogAndTheBadgeKeepsClearOfCardsAndScores() async throws {
+        let suppressed = PlazaTableChat.suppressed(allPanels, table: .berryTable, fieldOpen: false)
+        XCTAssertTrue(suppressed.contains(.chatLog), "no chat log while the field is closed")
+        XCTAssertFalse(suppressed.contains(.berryTable))
+        XCTAssertEqual(suppressed, Set(allPanels).subtracting([.berryTable]), "every panel but the table")
+        let engines: [(String, any PlazaTextEngine)] = [("real", PlatformPlaza.graphics.text), ("1.5x", Table.EnlargedGraphics(factor: 1.5).text)]
+        for viewport in Self.viewports {
+            let badge = PlazaTableChat.badge(viewport: viewport)
+            XCTAssertEqual(badge, CGRect(x: 16, y: viewport.height - 16 - 22, width: 46, height: 22))
+            for scale: CGFloat in [1, 2] {
+                for n in 2...8 {
+                    let layout = PlazaBerryTableLayout.make(viewport: viewport, seats: n, scale: scale)
+                    let rect = PlazaTableGeometry.corners(of: badge)
+                    for (name, text) in engines {
+                        let tag = "\(Int(viewport.width))x\(Int(viewport.height)) @\(scale) n=\(n) \(name)"
+                        for i in layout.seats.indices {
+                            XCTAssertTrue(PlazaTableGeometry.apart(rect, layout.pileCorners(i), gap: 0), "\(tag): the badge touches pile \(i)")
+                            XCTAssertTrue(PlazaTableGeometry.apart(rect, layout.deckCorners(i), gap: 0), "\(tag): the badge touches deck \(i)")
+                            let box = layout.seats[i].box
+                            let row = PlazaBerryTablePanel.scoreRowHeight(seatWidth: box.width, text: text)
+                            XCTAssertTrue(PlazaTableGeometry.apart(rect, PlazaTableGeometry.corners(of: CGRect(x: box.minX, y: box.maxY - row, width: box.width, height: row)), gap: 0),
+                                          "\(tag): the badge touches seat \(i)'s score row")
+                        }
+                        XCTAssertTrue(PlazaTableGeometry.apart(rect, PlazaTableGeometry.corners(of: layout.center), gap: 0), "\(tag): the badge touches the plate")
+                    }
+                }
+            }
+        }
+    }
+
+    func testTheBadgeCountsLinesWithoutABubbleAndResetsWhenTheFieldOpens() async throws {
+        let r = Table.Rig(viewport: CGSize(width: 960, height: 640), board: Table.board(seats: 5))
+        await Table.settle()
+        XCTAssertNil(r.panel.placedBadge, "no badge at 0")
+        // A seated line that got a bubble adds none; the caller counts a line only when it had no bubble.
+        r.chat.show("안녕", by: "m1", at: 10)
+        await Table.settle()
+        XCTAssertEqual(r.chat.missed, 0)
+        XCTAssertNil(r.panel.placedBadge)
+        // A spectator's line and a seated line with no room each add one.
+        var renders = r.renders
+        r.chat.miss()
+        await Table.settle()
+        XCTAssertEqual(r.chat.missed, 1)
+        XCTAssertEqual(r.renders, renders + 1, "a new count renders the table once")
+        r.chat.miss()
+        await Table.settle()
+        XCTAssertEqual(r.chat.missed, 2)
+        XCTAssertEqual(r.panel.placedBadge, PlazaTableChat.badge(viewport: CGSize(width: 960, height: 640)))
+        XCTAssertFalse(r.panel.isAnimating, "the badge runs no clock")
+        // The same state again renders nothing.
+        renders = r.renders
+        r.chat.fieldOpen = false
+        await Table.settle()
+        XCTAssertEqual(r.renders, renders, "a repeated same state renders nothing")
+        // Opening the field resets it, hides the badge, and a line while it is open adds nothing.
+        r.chat.fieldOpen = true
+        await Table.settle()
+        XCTAssertEqual(r.chat.missed, 0)
+        XCTAssertNil(r.panel.placedBadge)
+        r.chat.miss()
+        XCTAssertEqual(r.chat.missed, 0, "a line while the field is open is in the log")
+        r.chat.fieldOpen = false
+        await Table.settle()
+        XCTAssertEqual(r.chat.missed, 0, "closing it starts from 0")
+        // Hidden plaza: nothing renders, and the count is shown when it comes back.
+        r.hud.isRendering = false
+        renders = r.renders
+        r.chat.miss()
+        await Table.settle()
+        XCTAssertEqual(r.renders, renders, "nothing renders while the plaza is hidden")
+        r.hud.isRendering = true
+        await Table.settle()
+        XCTAssertEqual(r.renders, renders + 1)
+        XCTAssertNotNil(r.panel.placedBadge)
+    }
+
+    func testABadgeClickAsksToOpenTheChat() async throws {
+        let viewport = CGSize(width: 600, height: 372)
+        let r = Table.Rig(viewport: viewport, board: Table.board(seats: 8))
+        await Table.settle()
+        let badge = PlazaTableChat.badge(viewport: viewport)
+        XCTAssertNotEqual(r.panel.hit(CGPoint(x: badge.midX, y: badge.midY))?.action, "chat", "no badge, no chat hit")
+        r.chat.miss()
+        await Table.settle()
+        XCTAssertEqual(r.panel.hit(CGPoint(x: badge.midX, y: badge.midY)), PlazaPanelHit(action: "chat", index: nil))
+        XCTAssertEqual(r.hud.hit(at: CGPoint(x: badge.midX, y: badge.midY))?.hit.action, "chat")
+        var others: Set<String> = []
+        for p in [CGPoint(x: 300, y: 186), CGPoint(x: 300, y: 30), CGPoint(x: badge.maxX + 4, y: badge.midY), CGPoint(x: badge.midX, y: badge.minY - 4)] {
+            others.insert(r.panel.hit(p)?.action ?? "none")
+        }
+        XCTAssertFalse(others.contains("chat"), "nothing else on the table asks for the chat: \(others)")
+        XCTAssertTrue(r.host.drawings[.berryTable]?.accessibility.contains { $0.action?.action == "chat" } ?? false, "VoiceOver finds the badge")
+    }
+
+    func testOpenShowsTheThreeLineLogOverTheTableAndBubblesLeaveTheCorner() async throws {
+        let viewport = CGSize(width: 600, height: 372)
+        let text = PlatformPlaza.graphics.text
+        let model = PlazaBerryModel(), chat = PlazaTableChatModel()
+        let panel = PlazaBerryTablePanel(model: model, chat: chat, icons: PlazaStubIconSource(), reduceMotion: { true })
+        let log = PlazaChatLog()
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        for i in 0..<6 { log.append(time: now, name: "나", text: i == 4 ? "아주 긴 한마디가 이 줄을 두 줄로 넘기고도 남아서 줄이 더 길어집니다 정말로요" : "줄 \(i)", color: PlazaNameColor.palette[0]) }
+        log.isReduced = true
+        let logPanel = PlazaChatLogPanel(log: log)
+        logPanel.scrollIndicator.isDisabled = true
+        // The controller's order: the table, then the log above it.
+        let hud = PlazaHUD(panels: [panel, logPanel])
+        let host = RecordingPanelHost()
+        hud.setViewport(viewport, scale: 2)
+        hud.host = host
+        logPanel.inputHeight = PlazaTableChat.barHeight(text)   // the log sits above the field
+        chat.fieldOpen = true
+        chat.logHeight = logPanel.size(in: viewport, scale: 2, text: text).height
+        hud.suppressed = PlazaTableChat.suppressed(hud.panels.map(\.id), table: .berryTable, fieldOpen: true)
+        for i in [0, 1, 2, 4, 6] { chat.show(String(repeating: "가나다라마바사", count: i == 1 ? 8 : 1), by: "m\(i)", at: 0) }
+        model.board = Table.board(seats: 8)
+        await Table.settle()
+        XCTAssertFalse(hud.suppressed.contains(.chatLog), "the log shows while the field is open")
+        XCTAssertEqual(log.visible.count, PlazaChatLog.reducedCount, "three lines")
+        XCTAssertTrue(hud.isShown(.chatLog))
+        let order = hud.panels.map(\.id), stack = PlazaPanelID.stackOrder
+        XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: .berryTable)), try XCTUnwrap(order.firstIndex(of: .chatLog)), "the log's layer comes after the table's")
+        XCTAssertLessThan(try XCTUnwrap(stack.firstIndex(of: .berryTable)), try XCTUnwrap(stack.firstIndex(of: .chatLog)))
+        let frames = hud.layout(viewport: viewport, scale: 2)
+        let logFrame = try XCTUnwrap(frames[.chatLog])
+        // A click on the log's toggle reaches the log, a click elsewhere the table.
+        let toggle = try XCTUnwrap(logPanel.layout(scale: 2, text: text).buttonFrame)
+        let onToggle = CGPoint(x: logFrame.minX + toggle.midX, y: logFrame.minY + toggle.midY)
+        XCTAssertEqual(hud.hit(at: onToggle)?.id, .chatLog)
+        XCTAssertEqual(hud.hit(at: onToggle)?.hit.action, "toggle")
+        XCTAssertEqual(hud.hit(at: CGPoint(x: 300, y: 100))?.id, .berryTable)
+        XCTAssertTrue(hud.handleMouse(PlazaMouseEvent(kind: .down, location: onToggle), in: .chatLog))
+        _ = hud.handleMouse(PlazaMouseEvent(kind: .up, location: onToggle), in: .chatLog)
+        // Every placed bubble keeps clear of the log and the field.
+        let corner = try XCTUnwrap(PlazaTableChat.corner(viewport: viewport, text: text, fieldOpen: true, logHeight: chat.logHeight))
+        XCTAssertTrue(corner.contains(logFrame), "the corner holds the log")
+        XCTAssertFalse(panel.placedBubbles.isEmpty)
+        for (k, a) in panel.placedBubbles.enumerated() {
+            for b in panel.placedBubbles[(k + 1)...] { XCTAssertFalse(a.frame.intersects(b.frame), "bubbles \(a.seat) and \(b.seat) overlap") }
+        }
+        for b in panel.placedBubbles {
+            XCTAssertTrue(PlazaTableGeometry.apart(PlazaTableGeometry.corners(of: b.frame), PlazaTableGeometry.corners(of: corner), gap: 0), "bubble \(b.seat) \(b.frame) is in the corner \(corner)")
+        }
+        XCTAssertNil(PlazaTableChat.corner(viewport: viewport, text: text, fieldOpen: false, logHeight: chat.logHeight), "closed: no corner")
+    }
+
+    func testTheTableSuppressesEverythingButItselfAndTheLog() async throws {
+        let all = allPanels
+        XCTAssertEqual(PlazaTableChat.suppressed(all, table: .berryTable, fieldOpen: false), Set(all).subtracting([.berryTable]))
+        XCTAssertEqual(PlazaTableChat.suppressed(all, table: .berryTable, fieldOpen: true), Set(all).subtracting([.berryTable, .chatLog]))
+        let viewport = CGSize(width: 600, height: 372)
+        for scale: CGFloat in [1, 2] {
+            let bar = PlazaTableChat.inputBar(viewport: viewport, barHeight: 31)
+            XCTAssertEqual(bar, CGRect(x: 16, y: 372 - 16 - 31, width: 360, height: 31))
+            XCTAssertEqual(PlazaTableChat.inputBar(viewport: CGSize(width: 300, height: 200), barHeight: 31).width, 268, "narrower than the log: the window minus 32 (\(scale))")
+        }
+    }
 }

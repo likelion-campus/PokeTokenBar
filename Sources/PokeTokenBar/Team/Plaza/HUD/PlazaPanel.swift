@@ -7,9 +7,9 @@ enum PlazaPanelID: Hashable, Sendable { case pills, clock, shortcuts, background
 extension PlazaPanelID {
     /// The order the windows stack the panels in, bottom first (the Mac's subview order; the Windows window draws and routes in it): the
     /// roster over the scene, the board over it, the card over that, the photo frame, the menu, the pills right over the scene's top lines,
-    /// then the chat log, the minimap, the clock, the guide, the toggle and the colour picker. A click goes to the top-most panel with a hit.
-    static let stackOrder: [PlazaPanelID] = [.roster, .drawBoard, .board, .card, .photoFrame, .menu, .gameTitle, .gameCard, .pills, .chatLog, .minimap, .clock, .shortcuts, .backgroundToggle,
-                                             .nameColorPicker, .berryTable]
+    /// the berry five table (a full-window panel; the chat log, shown while its field is open, is above it and takes its own clicks), then the chat log, the minimap, the clock, the guide, the toggle and the colour picker. A click goes to the top-most panel with a hit.
+    static let stackOrder: [PlazaPanelID] = [.roster, .drawBoard, .board, .card, .photoFrame, .menu, .gameTitle, .gameCard, .pills, .berryTable, .chatLog, .minimap, .clock, .shortcuts,
+                                             .backgroundToggle, .nameColorPicker]
     /// The panels that take every click, hover and scroll over the whole window while shown (the full-window overlays: board, card and the berry five table).
     static let swallowingWholeWindow: Set<PlazaPanelID> = [.board, .card, .berryTable]
     /// What the background toggle's "UI hidden" modes hide: the roster, chat log, minimap, clock, shortcut guide and name-colour picker. Listed

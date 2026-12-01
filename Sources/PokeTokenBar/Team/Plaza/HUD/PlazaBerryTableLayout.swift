@@ -47,8 +47,7 @@ struct PlazaBerryTableLayout: Equatable {
 
     enum Limit { case seatSeat, seatWindow, seatCard, cardCard, cardPlate, cardRim }
 
-    /// `stageBox`: fit the stage in this box instead of the whole window (chat corner candidate 3; nil keeps today's layout).
-    static func make(viewport: CGSize, seats n: Int, scale: CGFloat, stageBox: CGRect? = nil) -> PlazaBerryTableLayout {
+    static func make(viewport: CGSize, seats n: Int, scale: CGFloat) -> PlazaBerryTableLayout {
         func search(_ limits: Set<Limit>, _ make: (CGFloat) -> PlazaBerryTableLayout) -> PlazaBerryTableLayout {
             var f: CGFloat = 1
             while true {
@@ -58,12 +57,12 @@ struct PlazaBerryTableLayout: Equatable {
             }
         }
         // The cards first, with the seat boxes full size (their own limits do not apply to the cards' factor), then the seat boxes around them.
-        let cards = search([.cardCard, .cardPlate, .cardRim]) { build(viewport: viewport, seats: n, scale: scale, shrink: $0, seatShrink: 1, stageBox: stageBox) }
-        return search([.seatSeat, .seatWindow, .seatCard]) { build(viewport: viewport, seats: n, scale: scale, shrink: cards.shrink, seatShrink: $0, stageBox: stageBox) }
+        let cards = search([.cardCard, .cardPlate, .cardRim]) { build(viewport: viewport, seats: n, scale: scale, shrink: $0, seatShrink: 1) }
+        return search([.seatSeat, .seatWindow, .seatCard]) { build(viewport: viewport, seats: n, scale: scale, shrink: cards.shrink, seatShrink: $0) }
     }
 
-    private static func build(viewport: CGSize, seats n: Int, scale: CGFloat, shrink f: CGFloat, seatShrink fs: CGFloat, stageBox: CGRect?) -> PlazaBerryTableLayout {
-        let stage = stageBox.map { PlazaTableStage(box: $0) } ?? PlazaTableStage(viewport: viewport)
+    private static func build(viewport: CGSize, seats n: Int, scale: CGFloat, shrink f: CGFloat, seatShrink fs: CGFloat) -> PlazaBerryTableLayout {
+        let stage = PlazaTableStage(viewport: viewport)
         let u = stage.unit, stageH = stage.height
         func snap(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
         func x(_ percent: CGFloat) -> CGFloat { stage.x(percent) }
@@ -103,10 +102,9 @@ struct PlazaBerryTableLayout: Equatable {
 
     /// What a seat's chat bubble keeps clear of: every pile and deck, the centre plate and each seat's name and score row (`scoreRow` tall, at the
     /// bottom of its box).
-    /// `scoreAbove`: seats whose score row is at the top of their box (chat corner candidate 4).
-    func bubbleAvoid(scoreRow: CGFloat, scoreAbove: Set<Int> = []) -> [[CGPoint]] {
+    func bubbleAvoid(scoreRow: CGFloat) -> [[CGPoint]] {
         seats.indices.flatMap { [pileCorners($0), deckCorners($0)] } + [PlazaTableGeometry.corners(of: center)]
-            + seats.enumerated().map { PlazaTableGeometry.corners(of: CGRect(x: $1.box.minX, y: scoreAbove.contains($0) ? $1.box.minY : $1.box.maxY - scoreRow, width: $1.box.width, height: scoreRow)) }
+            + seats.map { PlazaTableGeometry.corners(of: CGRect(x: $0.box.minX, y: $0.box.maxY - scoreRow, width: $0.box.width, height: scoreRow)) }
     }
 
     /// Whether the given limits hold: seat boxes inside the window and clear of each other, every pile and deck clear of each other, of the

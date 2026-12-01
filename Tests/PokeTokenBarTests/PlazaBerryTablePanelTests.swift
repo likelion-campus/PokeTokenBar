@@ -428,7 +428,7 @@ final class PlazaBerryTablePanelTests: XCTestCase {
     }
 
     /// What a Windows engine does to the plate: every font measures `factor` times as wide and tall as the Mac's.
-    private struct EnlargedText: PlazaTextEngine {
+    struct EnlargedText: PlazaTextEngine {
         let base: any PlazaTextEngine, factor: CGFloat
         func metrics(_ font: PlazaFont) -> PlazaFontMetrics {
             let m = base.metrics(font)
@@ -445,7 +445,7 @@ final class PlazaBerryTablePanelTests: XCTestCase {
         func wrappedLines(_ runs: [PlazaTextRun], width: CGFloat) -> [PlazaTextLine] { base.wrappedLines(runs, width: width / factor).map(grown) }
     }
 
-    private struct EnlargedGraphics: PlazaGraphics {
+    struct EnlargedGraphics: PlazaGraphics {
         let text: any PlazaTextEngine
         private let base = PlatformPlaza.graphics
         init(factor: CGFloat) { text = EnlargedText(base: PlatformPlaza.graphics.text, factor: factor) }

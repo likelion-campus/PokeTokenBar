@@ -88,7 +88,7 @@ struct PlazaBerryBoard: Equatable {
         pictures = PlazaPictureCache(source: icons)
         self.reduceMotion = reduceMotion
         self.clock = clock
-        observer = PlazaChangeObserver(track: { _ = model.board; _ = model.items; _ = chat.bubbles }, changed: { [weak self] in self?.modelChanged() })
+        observer = PlazaChangeObserver(track: { _ = model.board; _ = model.items; _ = chat.bubbles; _ = chat.missed; _ = chat.fieldOpen; _ = chat.logHeight }, changed: { [weak self] in self?.modelChanged() })
         pictures.onArrival = { [weak self] in self?.onChange?() }
         self.clock.onTick = { [weak self] in self?.beat() }
     }
@@ -189,20 +189,14 @@ struct PlazaBerryBoard: Equatable {
 
     // MARK: layout
 
-    private struct LayoutKey: Equatable { let viewport: CGSize, scale: CGFloat, seats: Int, stageBox: CGRect? }
-    /// Chat corner candidates (Task 3 step 1; the render sheet sets them, the product never does): the box the stage is fitted in (nil: the window),
-    /// and the seats whose score row is drawn above their sprite instead of below.
-    var candidateStageBox: CGRect?
-    var candidateScoreAbove: Set<Int> = []
-    /// One more shape bubbles keep clear of (candidate 3: the chat corner).
-    var candidateAvoid: [[CGPoint]] = []
+    private struct LayoutKey: Equatable { let viewport: CGSize, scale: CGFloat, seats: Int }
     private var laidOut: (key: LayoutKey, layout: PlazaBerryTableLayout)?
     private var lastViewport: CGSize = .zero
 
     func layout(viewport: CGSize, scale: CGFloat) -> PlazaBerryTableLayout {
-        let key = LayoutKey(viewport: viewport, scale: scale, seats: model.board?.seats.count ?? 0, stageBox: candidateStageBox)
+        let key = LayoutKey(viewport: viewport, scale: scale, seats: model.board?.seats.count ?? 0)
         if let laidOut, laidOut.key == key { return laidOut.layout }
-        let made = PlazaBerryTableLayout.make(viewport: viewport, seats: max(1, key.seats), scale: scale, stageBox: candidateStageBox)
+        let made = PlazaBerryTableLayout.make(viewport: viewport, seats: max(1, key.seats), scale: scale)
         laidOut = (key, made)
         return made
     }
@@ -231,6 +225,7 @@ struct PlazaBerryBoard: Equatable {
 
     func hit(_ point: CGPoint) -> PlazaPanelHit? {
         guard model.board != nil else { return nil }
+        if let badge = placedBadge, badge.contains(point) { return PlazaPanelHit(action: "chat", index: nil) }
         if bellActive, let bell = currentBell, bell.contains(point) { return PlazaPanelHit(action: "bell", index: nil) }
         return PlazaPanelHit(action: "table", index: nil)
     }
@@ -512,19 +507,17 @@ struct PlazaBerryBoard: Equatable {
             let name = PlazaTableArt.fitName(s.name, width: box.width, text: text, font: small)
             let sprite = pictures.sprite(s.mon)
             if sprite != nil { spritesLoaded += 1 }
-            let dot = min(max((box.width / 6.5).rounded(), 3), 8)
+            let dot = Self.dotSize(seatWidth: box.width)
             let dotsRow = dot + 2
-            let above = candidateScoreAbove.contains(i)
-            let shift = above ? box.height - dotsRow - lineH : 0   // the score row's rise from the box's bottom (candidate 4)
-            let nameRect = CGRect(x: box.minX + (box.width - min(name.line.width, box.width)) / 2, y: above ? box.minY : box.maxY - dotsRow - lineH,
+            let nameRect = CGRect(x: box.minX + (box.width - min(name.line.width, box.width)) / 2, y: box.maxY - dotsRow - lineH,
                                   width: min(name.line.width, box.width), height: lineH)
             placedNames.append((name.text, nameRect))
             let frame = CGRect(x: box.minX, y: box.minY - room, width: box.width, height: box.height + room)
-            let key = "seat \(s.name) \(s.nameColor) \(s.score) \(s.isPlaying) \(identity(sprite)) \(box.size) \(hop) \(gold) \(scale) \(above)"
+            let key = "seat \(s.name) \(s.nameColor) \(s.score) \(s.isPlaying) \(identity(sprite)) \(box.size) \(hop) \(gold) \(scale)"
             if let image = tablePictures.picture(key, size: frame.size, scale: scale, graphics: graphics, { canvas in
                 if !s.isPlaying { canvas.setAlpha(0.45) }
-                let side = max(0, min(box.width, box.height - (above ? lineH + dotsRow : dotsRow) - 2))
-                let spriteBox = CGRect(x: (box.width - side) / 2, y: (above ? 0 : dotsRow + 2) + hop, width: side, height: side)
+                let side = max(0, min(box.width, box.height - dotsRow - 2))
+                let spriteBox = CGRect(x: (box.width - side) / 2, y: dotsRow + 2 + hop, width: side, height: side)
                 if let sprite {
                     canvas.saveState()
                     if gold { canvas.setShadow(PlazaShadow(offset: .zero, blur: 0.8 * u * scale, color: Self.gold)) }
@@ -534,11 +527,11 @@ struct PlazaBerryBoard: Equatable {
                     canvas.setFillColor(PlazaColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.2))
                     canvas.fillEllipse(in: spriteBox.insetBy(dx: side * 0.15, dy: side * 0.15))
                 }
-                PlazaTableArt.drawText(name.line, at: CGPoint(x: (box.width - name.line.width) / 2, y: dotsRow - metricsSmall.descender + shift), color: gold ? Self.gold : s.nameColor, outline: true, on: canvas)
+                PlazaTableArt.drawText(name.line, at: CGPoint(x: (box.width - name.line.width) / 2, y: dotsRow - metricsSmall.descender), color: gold ? Self.gold : s.nameColor, outline: true, on: canvas)
                 let span = 5 * dot + 4 * dot * 0.4
                 var x = (box.width - span) / 2
                 for k in 0..<5 {
-                    let r = CGRect(x: x, y: 1 + shift, width: dot, height: dot)
+                    let r = CGRect(x: x, y: 1, width: dot, height: dot)
                     if k < s.score {
                         canvas.setFillColor(Self.gold)
                         canvas.fillEllipse(in: r)
@@ -566,7 +559,10 @@ struct PlazaBerryBoard: Equatable {
         // The chat bubbles at their seats: the plaza's bubble, one picture per text, above the sprite where there is room.
         placedBubbles = []
         var bubblesUsed: Set<String> = []
-        let avoid = layout.bubbleAvoid(scoreRow: Self.scoreRowHeight(seatWidth: layout.seats[0].box.width, text: text), scoreAbove: candidateScoreAbove) + candidateAvoid
+        var avoid = layout.bubbleAvoid(scoreRow: Self.scoreRowHeight(seatWidth: layout.seats[0].box.width, text: text))
+        if let corner = PlazaTableChat.corner(viewport: viewport, text: text, fieldOpen: chat.fieldOpen, logHeight: chat.logHeight) {
+            avoid.append(PlazaTableGeometry.corners(of: corner))   // the log and the field are over the table's lower left while typing
+        }
         let centre = CGPoint(x: layout.felt.midX, y: layout.felt.midY)
         for (i, seat) in layout.seats.enumerated() {
             guard let bubble = chat.bubbles[board.seats[i].id] else { continue }
@@ -579,7 +575,7 @@ struct PlazaBerryBoard: Equatable {
                 }
                 return bubblePictures[k]
             }
-            guard let placed = PlazaTableBubbles.fit(seat: seat.box, centre: centre, avoid: avoid, within: CGRect(origin: .zero, size: viewport), size: { width, tail in
+            guard let placed = PlazaTableBubbles.fit(seat: seat.box, centre: centre, avoid: avoid + placedBubbles.map { PlazaTableGeometry.corners(of: $0.frame) }, within: CGRect(origin: .zero, size: viewport), size: { width, tail in
                       picture(width: width, tail: tail).map { CGSize(width: CGFloat($0.width) / scale, height: CGFloat($0.height) / scale) }
                   }), let image = picture(width: placed.width, tail: placed.tail) else { continue }
             let snapped = CGRect(origin: CGPoint(x: snap(placed.frame.minX, scale), y: snap(placed.frame.minY, scale)), size: placed.frame.size)
@@ -589,14 +585,35 @@ struct PlazaBerryBoard: Equatable {
         bubblePictures = bubblePictures.filter { bubblesUsed.contains($0.key) }
         var accessibility = seatItems + plateItems
         if let bellItem { accessibility.append(bellItem) }
+        // The chat badge: lines with no bubble since the field was last open; a press opens the field.
+        placedBadge = nil
+        if !chat.fieldOpen, chat.missed > 0 {
+            let frame = PlazaTableChat.badge(viewport: viewport)
+            let label = chat.missed > 99 ? "99+" : "\(chat.missed)"
+            let line = text.line("💬 " + label, font: small)
+            if let image = tablePictures.picture("badge \(label) \(frame.size) \(scale)", size: frame.size, scale: scale, graphics: graphics, { canvas in
+                canvas.setFillColor(PlazaChatLogStyle.background)
+                canvas.fillRoundedRect(CGRect(origin: .zero, size: frame.size), radius: frame.height / 2)
+                canvas.setFillColor(PlazaChatLogStyle.ink)
+                canvas.draw(line, at: CGPoint(x: (frame.width - line.width) / 2, y: (frame.height - metricsSmall.ascender - metricsSmall.descender) / 2))
+            }) { layers.append(.image(image, frame: frame)) }
+            placedBadge = frame
+            accessibility.append(PlazaAccessibilityItem(frame: frame, role: .button, label: l.plazaTableChatBadgeLabel(missed: chat.missed), action: PlazaPanelHit(action: "chat", index: nil)))
+        }
         return PlazaPanelDrawing(layers: layers, accessibility: accessibility)
     }
+
+    /// The score circles' diameter for a seat box `seatWidth` wide.
+    static func dotSize(seatWidth: CGFloat) -> CGFloat { min(max((seatWidth / 6.5).rounded(), 3), 8) }
 
     /// The height of a seat's name and score row: the name's line and the score circles' row (what a bubble keeps clear of).
     static func scoreRowHeight(seatWidth: CGFloat, text: any PlazaTextEngine) -> CGFloat {
         let metrics = text.metrics(.plaza(.small))
-        return (metrics.ascender - metrics.descender).rounded() + min(max((seatWidth / 6.5).rounded(), 3), 8) + 2
+        return (metrics.ascender - metrics.descender).rounded() + dotSize(seatWidth: seatWidth) + 2
     }
+
+    /// Where the last render drew the chat badge (nil: none), for tests.
+    private(set) var placedBadge: CGRect?
 
     /// How many seats showed their sprite in the last render, and the seat boxes (tests).
     private(set) var spritesLoaded = 0

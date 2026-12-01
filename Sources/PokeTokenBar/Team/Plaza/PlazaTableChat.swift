@@ -1,8 +1,8 @@
 import Foundation
 import Observation
 
-/// What a table shows of the chat: the bubbles by member id, and whether my field is open (layouts keep the corner clear for it).
-/// Bubbles change only through `show`, `expire` and `clear`; nothing here has a timer, the game step calls `expire`.
+/// What a table shows of the chat: the bubbles by member id, how many lines showed no bubble, and whether my field is open (bubbles keep the
+/// field's corner clear while it is). Bubbles change only through `show`, `expire` and `clear`; nothing here has a timer, the game step calls `expire`.
 @MainActor @Observable final class PlazaTableChatModel {
     struct Bubble: Equatable {
         var text: String
@@ -11,7 +11,19 @@ import Observation
     }
 
     private(set) var bubbles: [String: Bubble] = [:]
-    var fieldOpen = false
+    /// Lines that showed no bubble since the field was last open (a speaker without a seat, a seated line with no room for its bubble): the badge's
+    /// count. Opening the field resets it; a line while it is open is in the log and adds nothing.
+    private(set) var missed = 0
+    var fieldOpen = false {
+        didSet { if fieldOpen, missed != 0 { missed = 0 } }
+    }
+    /// The height of the chat log while the field is open (the log wraps its lines, so only whoever shows the log knows it): the corner bubbles keep clear of.
+    var logHeight: CGFloat = 0
+
+    /// A line that showed no bubble.
+    func miss() {
+        if !fieldOpen { missed += 1 }
+    }
 
     /// A member's new line replaces their old bubble and lives as long as a bubble in the plaza.
     func show(_ text: String, by id: String, at uptime: TimeInterval) {
@@ -96,5 +108,42 @@ enum PlazaTableBubbles {
             return (width, placed.frame, placed.tail)
         }
         return nil
+    }
+}
+
+/// Where the chat sits at a table: the badge while the field is closed, the 3-line log and the field while it is open.
+@MainActor enum PlazaTableChat {
+    /// The badge's size and its distance from the window's left and bottom edge, as the chat log and field keep theirs.
+    static let badgeSize = CGSize(width: 46, height: 22)
+    static let margin: CGFloat = 16
+
+    static func badge(viewport: CGSize) -> CGRect {
+        CGRect(x: margin, y: viewport.height - margin - badgeSize.height, width: badgeSize.width, height: badgeSize.height)
+    }
+
+    /// Where the field sits: bottom-left, 16 pt in, `PlazaChatLog.width` wide (the window minus 32 when narrower), `barHeight` tall (as `PlazaMacWindow`
+    /// and `WinPlazaPanels` place it).
+    static func inputBar(viewport: CGSize, barHeight: CGFloat) -> CGRect {
+        CGRect(x: margin, y: viewport.height - margin - barHeight, width: min(PlazaChatLog.width, viewport.width - 2 * margin), height: barHeight)
+    }
+
+    /// The body line's height plus 16, as `WinPlazaPanels.defaultChatBarHeight`.
+    static func barHeight(_ text: any PlazaTextEngine) -> CGFloat {
+        let metrics = text.metrics(PlazaChatLogStyle.rowFont)
+        return (metrics.ascender - metrics.descender).rounded() + 16
+    }
+
+    /// What the chat takes while the field is open: the field and, above it (`PlazaChatLogStyle.aboveInputGap` apart), the log `logHeight` tall.
+    /// nil while the field is closed (the badge is all there is then, see `badge`).
+    static func corner(viewport: CGSize, text: any PlazaTextEngine, fieldOpen: Bool, logHeight: CGFloat) -> CGRect? {
+        guard fieldOpen else { return nil }
+        let bar = inputBar(viewport: viewport, barHeight: barHeight(text))
+        guard logHeight > 0 else { return bar }
+        return bar.union(CGRect(x: bar.minX, y: bar.minY - PlazaChatLogStyle.aboveInputGap - logHeight, width: bar.width, height: logHeight))
+    }
+
+    /// The panels a table hides: every panel but the table, and, while the field is open, the chat log.
+    static func suppressed(_ all: [PlazaPanelID], table: PlazaPanelID, fieldOpen: Bool) -> Set<PlazaPanelID> {
+        Set(all).subtracting(fieldOpen ? [table, .chatLog] : [table])
     }
 }
