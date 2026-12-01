@@ -27,7 +27,7 @@ import AppKit
     private(set) var isOpen = false
     /// 안내 글을 바꾸는 중이다. 이때 오는 편집 종료 알림은 무시한다(`controlTextDidEndEditing`).
     private var isChangingPlaceholder = false
-    /// 무엇을 받는 입력창인지. 열기 전에 정하고, 닫으면 `.chat`으로 돌아온다. 제시어는 확성기·이모지 없이 12자까지.
+    /// 무엇을 받는 입력창인지. 지금은 한마디(`.chat`) 하나뿐이다(그림 퀴즈의 제시어 칸은 2026-12-01 에 없어졌다).
     var purpose: PlazaChatInputPurpose = .chat {
         didSet { refreshLoud(); emojiButton.isHidden = purpose != .chat }
     }
@@ -168,8 +168,7 @@ import AppKit
 
     private func refreshLoud() {
         let l = L(.ko)
-        let placeholder = purpose == .quizWord ? l.plazaDrawWordPlaceholder
-            : isLoud ? l.plazaLoudPlaceholder : l.plazaChatPlaceholder
+        let placeholder = isLoud ? l.plazaLoudPlaceholder : l.plazaChatPlaceholder
         isChangingPlaceholder = true
         field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
             .font: PlazaResources.font(.body), .foregroundColor: NSColor.white.withAlphaComponent(0.6),

@@ -155,6 +155,19 @@ enum PlazaDraw {
         (elapsed >= lettersHintSeconds ? letters(word) : nil, elapsed >= initialsHintSeconds ? initials(word) : nil)
     }
 
+    // MARK: The word
+
+    /// The words a drawer can be handed.
+    static let words: [String] = L(.ko).plazaDrawWords
+
+    /// The word for a turn: the `roll`-th of the words not in `used` (those already drawn in this game), or of all of them once every
+    /// word has been used.
+    static func pickWord(excluding used: Set<String>, roll: UInt64) -> String {
+        let fresh = words.filter { !used.contains($0) }
+        let pool = fresh.isEmpty ? words : fresh
+        return pool[Int(roll % UInt64(pool.count))]
+    }
+
     // MARK: Transitions
 
     private static func drawer(_ s: PlazaGameState) -> String? {

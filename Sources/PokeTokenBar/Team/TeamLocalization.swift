@@ -578,7 +578,7 @@ extension L {
     func plazaGameRules(_ kind: PlazaGameKind) -> [String] {
         switch kind {
         case .bomb: ["폭탄은 몸통박치기(C)로 넘길 수 있어요", "터질 때 들고 있으면 탈락!", "마지막 한 명이 이겨요 · 한 판 1~3분"]
-        case .draw: ["돌아가며 한 명씩 제시어를 정해 그림으로 그려요", "나머지는 한마디(Enter)로 맞혀요 · 맞히면 +10점, 그린 사람 +5점", "그림에 글자·숫자로 정답을 쓰면 반칙! · 한 판 2~12분"]
+        case .draw: ["돌아가며 한 명씩 무작위 제시어를 그림으로 그려요", "나머지는 한마디(Enter)로 맞혀요 · 맞히면 +10점, 그린 사람 +5점", "그림에 글자·숫자로 정답을 쓰면 반칙! · 한 판 2~12분"]
         case .berry: ["탁자에 보이는 같은 열매가 딱 5개면 스페이스로 종을 쳐요", "가장 먼저 치면 +1점, 잘못 치면 −1점이고 1초 쉬어요", "먼저 5점을 내면 이겨요 · 한 판 1~2분"]
         case .chip: ["내 차례에 가운데 카드를 가져가거나(Y), 칩 1개를 올리고 넘겨요(N)", "카드는 숫자만큼 벌점, 칩은 개당 -1점 · 이어진 숫자는 가장 작은 것만 세요", "가져가면 카드 위 칩도 내 것 · 점수가 가장 낮으면 이겨요 · 한 판 4~6분"]
         }
@@ -647,9 +647,8 @@ extension L {
         "차례 \(turn)/\(total) · " + (drawer.map { "그리는 사람 \($0)" } ?? "내가 그려요")
     }
     func plazaDrawTime(seconds: Int) -> String { "⏱ \(seconds)" }
-    func plazaDrawMyEntry(seconds: Int) -> String { "내 차례! 아래에 제시어를 쓰고 Enter · \(seconds)초" }
-    func plazaDrawMyEntryAfterChat(seconds: Int) -> String { "내 차례! 채팅 칸을 닫으면(Esc) 제시어 칸이 열려요 · \(seconds)초" }
-    func plazaDrawMyEntryAfterWindow(seconds: Int) -> String { "내 차례! 열린 창을 닫으면 제시어 칸이 열려요 · \(seconds)초" }
+    /// My turn's first frame, when drawing is about to open.
+    func plazaDrawMyTurn(word: String) -> String { "내 차례! 제시어 \"\(word)\"" }
     func plazaDrawOtherEntry(nickname: String, seconds: Int) -> String { "\(nickname)님이 제시어를 정하고 있어요 · \(seconds)초" }
     var plazaDrawMyDrawing: String { "글자 없이 그림으로만 그리세요" }
     var plazaDrawOtherDrawing: String { "Enter로 정답을 말해요" }
@@ -667,6 +666,8 @@ extension L {
     func plazaDrawNext(nickname: String?, seconds: Int) -> String {
         nickname.map { "다음은 \($0)님 차례 · \(seconds)초" } ?? "다음은 내 차례 · \(seconds)초"
     }
+    /// Over my own empty canvas while I wait: the word I will draw.
+    func plazaDrawNextWord(word: String, seconds: Int) -> String { "다음은 내 차례 · 제시어 \"\(word)\" · \(seconds)초" }
     /// The name line while the quiz runs. A teammate who is not playing is told what is going on; a player sees the scores only.
     func plazaDrawStatus(scores: [(name: String, score: Int)], watching: Bool) -> String {
         let list = scores.map { "\($0.name) \($0.score)" }.joined(separator: " · ")
@@ -677,12 +678,59 @@ extension L {
     func plazaDrawRecruiting(players: Int, seconds: Int) -> String { plazaRecruitingOf(players: players, of: PlazaDraw.maxPlayers, seconds: seconds) }
     func plazaRecruitingOf(players: Int, of cap: Int, seconds: Int) -> String { "참가 \(players)/\(cap)명 · \(seconds)초 뒤 시작" }
     var plazaDrawFull: String { "자리가 찼어요" }
-    var plazaDrawWordInvalid: String { "제시어는 글자나 숫자 1~12자로 써 주세요" }
     var plazaDrawOwnWordBlocked: String { "제시어가 들어 있는 말은 보낼 수 없어요" }
     var plazaDrawRight: String { "정답!" }
     /// What everyone but the solver reads when a turn is solved.
     func plazaDrawRightBy(nickname: String) -> String { "\(nickname)님 정답!" }
     var plazaDrawTimeUp: String { "시간 초과" }
+    /// The drawing quiz's words: everyday nouns that can be drawn. The user chose on 2026-12-01 that the drawer is handed one of these at
+    /// random instead of typing a word, and that the list holds everyday words only. Hangul syllables only, so the initials hint never
+    /// shows "○"; each passes `PlazaDraw.word` unchanged and appears once (`PlazaDrawTests` checks all three).
+    var plazaDrawWords: [String] { """
+        강아지 고양이 토끼 호랑이 사자 코끼리 기린 원숭이 곰 판다 여우 늑대 다람쥐 고슴도치 하마 악어
+        캥거루 코알라 펭귄 돌고래 고래 상어 문어 오징어 거북이 개구리 뱀 달팽이 나비 꿀벌 개미 거미
+        잠자리 무당벌레 닭 병아리 오리 독수리 부엉이 앵무새 참새 비둘기 돼지 소 양 염소 사슴 낙타
+        박쥐 쥐 햄스터 고릴라 얼룩말 코뿔소 공룡 용 해파리 꽃게 새우 금붕어 불가사리 백조 공작 홍학
+        두더지 너구리 수달 물개 북극곰
+        김밥 떡볶이 라면 비빔밥 김치 불고기 삼겹살 치킨 피자 햄버거 핫도그 샌드위치 스파게티 초밥 만두 짜장면
+        돈가스 카레 계란프라이 국수 떡 붕어빵 호떡 팥빙수 아이스크림 케이크 도넛 쿠키 초콜릿 사탕 솜사탕 팝콘
+        감자튀김 커피 우유 주스 빵 식빵 치즈 소시지 계란 두부 미역국 삼계탕 냉면 떡국 송편 와플
+        마카롱 젤리 껌
+        사과 바나나 포도 딸기 수박 참외 복숭아 귤 오렌지 레몬 파인애플 체리 키위 감 토마토 당근
+        오이 가지 옥수수 고구마 감자 양파 마늘 고추 버섯 호박 배추 무 브로콜리 땅콩 망고 코코넛
+        블루베리 도토리
+        우산 안경 시계 가방 지갑 열쇠 휴대폰 컴퓨터 노트북 키보드 마우스 텔레비전 리모컨 냉장고 세탁기 전자레인지
+        선풍기 에어컨 청소기 다리미 전구 촛불 손전등 거울 빗 칫솔 치약 비누 수건 휴지 침대 베개
+        이불 의자 책상 소파 옷걸이 책 연필 지우개 가위 공책 붓 크레파스 달력 편지 우표 카메라
+        망원경 현미경 돋보기 자석 나침반 지도 저울 망치 톱 사다리 삽 양동이 빗자루 쓰레기통 냄비 프라이팬
+        주전자 컵 접시 숟가락 젓가락 포크 칼 도마 풍선 선물 인형 로봇 주사위 퍼즐 팽이 저금통
+        이어폰 마이크 스피커 건전지 텐트 침낭 낚싯대 그물 왕관 반지 목걸이 트로피 메달 깃발 종 모래시계
+        온도계 주사기 반창고 청진기 휠체어 소화기 신호등 표지판 우체통 벤치 분수 가로등 계산기 스테이플러 클립 압정
+        테이프 물감 팔레트 액자 꽃병 화분 물뿌리개 호루라기 확성기 쌍안경 열쇠고리 자물쇠 밧줄 닻 부채 양초
+        성냥
+        자동차 버스 택시 트럭 기차 지하철 비행기 헬리콥터 돛단배 요트 잠수함 로켓 자전거 오토바이 킥보드 스케이트보드
+        썰매 구급차 소방차 경찰차 트랙터 열기구 케이블카 유모차 우주선 카누 뗏목 포클레인
+        집 학교 병원 도서관 놀이터 놀이공원 수영장 영화관 편의점 시장 은행 우체국 경찰서 소방서 공항 기차역
+        주유소 동물원 박물관 교회 성 등대 터널 탑 피라미드 이글루 농장 캠핑장 목욕탕 주차장 엘리베이터 에스컬레이터
+        계단 굴뚝 울타리 우물 풍차 오두막 미로
+        의사 간호사 경찰 소방관 요리사 선생님 화가 가수 농부 어부 우주인 과학자 마술사 해적 왕 공주
+        마녀 유령 천사 탐정 군인 미용사 심판 광대 닌자 산타 눈사람 허수아비 인어 외계인 요정 거인
+        도깨비 쌍둥이 아기 할머니 할아버지
+        해 달 별 구름 비 번개 무지개 바람 태풍 산 화산 강 바다 섬 폭포 동굴
+        사막 숲 나무 꽃 장미 해바라기 튤립 민들레 선인장 대나무 소나무 낙엽 씨앗 돌 모래 얼음
+        불 연기 지구 은하수 파도 고드름 눈송이 이슬 안개 노을 그림자 발자국 둥지 거미줄 조개 산호
+        빙산 오로라 유성
+        코 입 귀 손 발 이빨 수염 머리카락 심장 뼈 근육 눈썹 혀 엄지 주먹 배꼽
+        모자 장갑 양말 신발 운동화 장화 슬리퍼 구두 치마 바지 청바지 티셔츠 잠옷 수영복 한복 넥타이
+        목도리 벨트 단추 지퍼 안대 마스크 헬멧 선글라스 가면 앞치마 우비 귀마개 리본
+        축구 야구 농구 배구 탁구 테니스 골프 볼링 수영 스키 스케이트 권투 태권도 양궁 낚시 등산
+        줄넘기 훌라후프 그네 시소 미끄럼틀 회전목마 관람차 롤러코스터 피아노 기타 바이올린 드럼 트럼펫 플루트 하모니카 탬버린
+        실로폰 장구 북 씨름 줄다리기 숨바꼭질 가위바위보 윷놀이 제기차기 연날리기 눈싸움 불꽃놀이 서핑 번지점프 다이빙 요가
+        체스 바둑 당구 다트
+        생일 결혼식 소풍 캠핑 크리스마스 방학 숙제 시험 회의 야근 퇴근 출근 월급 휴가 택배 알람
+        지각 감기 두통 하품 재채기 딸꾹질 낮잠 다이어트 이사 청소 설거지 빨래 요리 산책 운전 쇼핑
+        세수 양치 샤워 이발 악수 박수 윙크 포옹 눈물 땀 한숨 비밀 약속 소원 행운 정전
+        """.split(whereSeparator: \.isWhitespace).map(String.init) }
     var plazaGameButtonCancel: String { "N 취소" }
     var plazaGameButtonClose: String { "N 닫기" }
     var plazaGameGo: String { "시작!" }
@@ -727,7 +775,6 @@ extension L {
     var plazaEggName: String { "알" }
     var plazaAwaySuffix: String { "zZ" }
     var plazaChatPlaceholder: String { "한마디 (Enter 전송, Tab 확성기, Esc 취소)" }
-    var plazaDrawWordPlaceholder: String { "제시어 (12자까지)" }
     var plazaLoudPlaceholder: String { "📢 확성기: 광장 밖 팀원도 알림 (Tab 끄기)" }
     var plazaLoudTooSoon: String { "확성기는 1분에 한 번만 쓸 수 있어요" }
     var plazaChatEmoji: String { "이모지" }

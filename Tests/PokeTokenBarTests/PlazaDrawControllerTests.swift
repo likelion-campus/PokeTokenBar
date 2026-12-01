@@ -78,6 +78,8 @@ final class PlazaDrawControllerTests: XCTestCase {
         let session: TeamSession
         let transport: FakeTeamTransport
         var engine: PlazaGameEngine
+        /// Stands in for a teammate on an older app (it types its word): never ticked, its states are made with the pure rules.
+        var older = false
         var id: String { settings.memberID }
 
         init(settings: TeamSettings, session: TeamSession, transport: FakeTeamTransport) {
@@ -85,6 +87,7 @@ final class PlazaDrawControllerTests: XCTestCase {
             self.session = session
             self.transport = transport
             engine = PlazaGameEngine(me: settings.memberID)
+            engine.drawWord = { _ in "사과" }
         }
 
         /// What a plaza does every step: hear, move, tell.
@@ -92,9 +95,11 @@ final class PlazaDrawControllerTests: XCTestCase {
             let members = session.members.values
             for m in members { engine.learn(m.game, from: m.memberID, now: now) }
             let id = engine.state?.id
-            engine.tick(now: now, present: Set(members.filter(\.inPlaza).map(\.memberID)),
-                        joins: Set(members.filter { $0.inPlaza && id != nil && $0.gameJoin == id }.map(\.memberID)),
-                        connected: !members.isEmpty, heard: Set(session.members.keys))
+            if !older {
+                engine.tick(now: now, present: Set(members.filter(\.inPlaza).map(\.memberID)),
+                            joins: Set(members.filter { $0.inPlaza && id != nil && $0.gameJoin == id }.map(\.memberID)),
+                            connected: !members.isEmpty, heard: Set(session.members.keys))
+            }
             session.updateGame(engine.state, join: engine.joined)
         }
 
@@ -136,13 +141,15 @@ final class PlazaDrawControllerTests: XCTestCase {
     private func controller(_ me: Node, input: PlazaTypingChatInput) -> PlazaWindowController {
         let prefs = PlazaPreferences(defaults: TestDefaults.make(suite: "plaza.draw.prefs.\(UUID())"))
         prefs.saveLastTile(TilePoint(x: 10, y: 6))
-        return PlazaWindowController(preferences: prefs, loader: PlazaCharacterLoader(fetcher: EmptyFetcher()),
-                                     nickname: { "나" }, memberID: { me.settings.memberID },
-                                     subject: { .init(speciesID: 25, isShiny: false) },
-                                     myRosterEntry: { nil }, session: me.session, clock: { [unowned self] in now },
-                                     renderCheckSleep: Self.park, focusTickSleep: Self.park,
-                                     dittoLoopSleep: ParkedDitto.loopSleep, dittoSeed: { ParkedDitto.seed },
-                                     shell: PlazaHeadlessShell(), chatInput: input)
+        let c = PlazaWindowController(preferences: prefs, loader: PlazaCharacterLoader(fetcher: EmptyFetcher()),
+                                      nickname: { "나" }, memberID: { me.settings.memberID },
+                                      subject: { .init(speciesID: 25, isShiny: false) },
+                                      myRosterEntry: { nil }, session: me.session, clock: { [unowned self] in now },
+                                      renderCheckSleep: Self.park, focusTickSleep: Self.park,
+                                      dittoLoopSleep: ParkedDitto.loopSleep, dittoSeed: { ParkedDitto.seed },
+                                      shell: PlazaHeadlessShell(), chatInput: input)
+        c.setDrawWordForTesting { _ in "사과" }
+        return c
     }
 
     private func settle() async { for _ in 0..<30 { await Task.yield() } }
@@ -207,28 +214,40 @@ final class PlazaDrawControllerTests: XCTestCase {
         XCTAssertEqual(w.c.gameState?.draw?.order.first, first, "test precondition")
     }
 
-    /// The countdown (first turn) runs out and the drawer's word field is asked for.
-    private func beginEntry(_ w: World) async {
+    /// The intro (the first turn's countdown) runs out: whoever draws now has drawn their word and opens the drawing.
+    private func beginTurn(_ w: World) async {
         now += PlazaGame.countdownSeconds + 1
         await sync(w)
     }
 
-    /// The teammate whose turn it is names the word and tells everyone.
-    private func teammateSetsWord(_ w: World, _ n: Node) async {
-        XCTAssertNotNil(n.engine.state?.draw?.entryAt, "test precondition: the word field is open")
-        XCTAssertTrue(n.engine.setWord(word, now: now))
+    /// The teammate whose turn it is (on this build) has been drawing since the intro ended; everyone has heard.
+    private func teammateIsDrawing(_ w: World, _ n: Node) async {
+        XCTAssertNotNil(n.engine.state?.draw?.drawAt, "test precondition: the drawing is open")
         n.tell()
         await sync(w)
     }
 
-    /// I am the first drawer, the word is set and the drawing runs.
+    /// An older app's drawer opens its word field (made with the pure rule) and everyone hears it. From now on that Node is never ticked.
+    /// Call it after the lock, once the intro has run out.
+    private func olderOpensWordField(_ w: World, _ n: Node) async {
+        n.older = true
+        _ = n.engine.learn(PlazaDraw.opened(n.engine.state!, by: n.id, at: now.timeIntervalSince1970), now: now)
+        n.tell()
+        await sync(w)
+    }
+
+    /// The older app's drawer has typed a word; drawing begins.
+    private func olderSetsWord(_ w: World, _ n: Node) async {
+        XCTAssertNotNil(n.engine.state?.draw?.entryAt, "test precondition: the word field is open")
+        _ = n.engine.learn(PlazaDraw.wordSet(n.engine.state!, by: n.id, at: now.timeIntervalSince1970), now: now)
+        n.tell()
+        await sync(w)
+    }
+
+    /// I am the first drawer and the drawing runs.
     private func myDrawing(_ w: World) async {
         await lock(w, first: w.me.id)
-        await beginEntry(w)
-        XCTAssertTrue(w.input.isOpen, "test precondition")
-        w.input.type(word)
-        XCTAssertTrue(w.input.submit())
-        await sync(w)
+        await beginTurn(w)
         XCTAssertEqual(w.c.drawBoard?.canDraw, true, "test precondition")
     }
 
@@ -277,17 +296,16 @@ final class PlazaDrawControllerTests: XCTestCase {
 
     // MARK: - My turn
 
-    func testMyTurnOpensTheWordFieldAndTheWordStartsTheDrawing() async {
+    /// My word is picked when my turn comes: the board shows it during the wait, no chat field opens, and drawing starts when the wait ends.
+    func testMyTurnShowsTheWordWhileIWaitAndTheDrawingStartsWithoutTyping() async {
         let w = await world()
         await lock(w, first: w.me.id)
-        await beginEntry(w)
-        XCTAssertTrue(w.input.isOpen)
-        XCTAssertEqual(w.input.purpose, .quizWord)
-        XCTAssertEqual(w.c.drawBoard?.canDraw, false, "no drawing before the word")
-        w.input.type(word)
-        XCTAssertTrue(w.input.submit())
-        XCTAssertFalse(w.input.isOpen)
-        await sync(w)
+        let wait = L(.ko).plazaDrawNextWord(word: word, seconds: Int(PlazaGame.countdownSeconds))
+        XCTAssertEqual(w.c.drawBoard?.cover, wait, "the word is on the board during the countdown")
+        XCTAssertFalse(w.input.isOpen, "nothing to type")
+        XCTAssertEqual(w.c.drawBoard?.canDraw, false, "no drawing before the wait ends")
+        await beginTurn(w)
+        XCTAssertFalse(w.input.isOpen, "no field opened by itself")
         XCTAssertEqual(w.c.drawBoard?.canDraw, true)
         XCTAssertEqual(w.c.drawBoard?.foot, .tools(word: word))
         for o in w.others {
@@ -296,67 +314,9 @@ final class PlazaDrawControllerTests: XCTestCase {
             XCTAssertFalse(String(decoding: (try? JSONEncoder().encode(theirs)) ?? Data(), as: UTF8.self).contains(word), "the word is not in the state")
         }
         XCTAssertFalse(w.me.transport.sent.contains { encoded($0.message).contains(word) }, "the word was in no message I sent")
-    }
-
-    func testAWordThatBreaksTheRulesKeepsTheFieldOpen() async {
-        let w = await world()
-        await lock(w, first: w.me.id)
-        await beginEntry(w)
-        w.input.type("사과!")
-        XCTAssertFalse(w.input.submit())
-        XCTAssertTrue(w.input.isOpen)
-        XCTAssertEqual(w.input.purpose, .quizWord)
-        XCTAssertEqual(w.c.hint, L(.ko).plazaDrawWordInvalid)
-        XCTAssertEqual(w.c.drawBoard?.canDraw, false)
-        w.input.type("")   // an empty Enter is a refused word too: the field stays and the same line shows
-        XCTAssertFalse(w.input.submit())
-        XCTAssertTrue(w.input.isOpen)
-        XCTAssertEqual(w.c.hint, L(.ko).plazaDrawWordInvalid)
-        w.input.type(word)
-        XCTAssertTrue(w.input.submit())
-        await sync(w)
-        XCTAssertEqual(w.c.drawBoard?.canDraw, true)
-    }
-
-    func testMyTurnWaitsForAnOpenChatLine() async {
-        let w = await world()
-        await lock(w, first: w.me.id)
-        press(w.c, returnKey)
-        XCTAssertTrue(w.input.isOpen)
-        w.input.type("안녕")
-        await beginEntry(w)
-        XCTAssertNotNil(w.c.gameState?.draw?.entryAt, "test precondition: my entry began")
-        XCTAssertTrue(w.input.isOpen)
-        XCTAssertEqual(w.c.drawBoard?.cover, L(.ko).plazaDrawMyEntryAfterChat(seconds: Int(PlazaDraw.wordSeconds)),
-                       "the board does not invite the word into the chat field")
-        XCTAssertEqual(w.c.drawBoard?.cover?.contains("Esc"), true)
-        XCTAssertEqual(w.input.purpose, .chat, "the chat line is not turned into the word")
-        XCTAssertEqual(w.input.text, "안녕", "and not thrown away")
-        XCTAssertTrue(w.input.submit())
-        XCTAssertEqual(sentChats(w), ["안녕"])
-        await sync(w)
-        XCTAssertTrue(w.input.isOpen, "the word field opens once the line is out")
-        XCTAssertEqual(w.input.purpose, .quizWord)
-        XCTAssertEqual(w.input.text, "")
-        XCTAssertEqual(w.c.drawBoard?.cover, L(.ko).plazaDrawMyEntry(seconds: Int(PlazaDraw.wordSeconds)), "now it is the word field")
-    }
-
-    func testTheWordFieldClosesAtTheDeadlineWithoutSending() async {
-        let w = await world()
-        await lock(w, first: w.me.id)
-        await beginEntry(w)
-        XCTAssertEqual(w.input.purpose, .quizWord)
-        w.input.type("사")   // a syllable half typed
-        now += PlazaDraw.wordSeconds + 1
-        await sync(w)
-        XCTAssertFalse(w.input.isOpen)
-        XCTAssertEqual(w.input.purpose, .chat)
-        XCTAssertEqual(sentChats(w), [], "nothing was said")
-        XCTAssertFalse(w.me.transport.sent.contains { encoded($0.message).contains("사") }, "nothing half typed went out in any message")
-        let draw = w.c.gameState?.draw
-        XCTAssertEqual(draw?.last?.drawer, w.me.id)
-        XCTAssertNil(draw?.last?.word)
-        XCTAssertEqual(draw?.turn, 1, "the turn moved on")
+        w.c.showChat(memberID: w.b.id, text: word)
+        await settle()
+        XCTAssertEqual(w.c.gameState?.draw?.last?.solver, w.b.id, "a teammate's guess with that word ends the turn")
     }
 
     func testATeammatesRightAnswerEndsMyTurnAndScores() async {
@@ -400,8 +360,8 @@ final class PlazaDrawControllerTests: XCTestCase {
     /// A teammate (the first drawer) is drawing and I have opened the chat line to guess.
     private func guessing(_ w: World) async {
         await lock(w, first: w.b.id)
-        await beginEntry(w)
-        await teammateSetsWord(w, w.b)
+        await beginTurn(w)
+        await teammateIsDrawing(w, w.b)
         press(w.c, returnKey)
         XCTAssertTrue(w.input.isOpen, "test precondition")
         XCTAssertEqual(w.input.purpose, .chat, "test precondition")
@@ -451,7 +411,7 @@ final class PlazaDrawControllerTests: XCTestCase {
     func testALineSentWhenNoGuessCanBeMadeClosesTheField() async {
         let w = await world()
         await lock(w, first: w.b.id)
-        await beginEntry(w)   // the drawer is still choosing the word
+        // the intro is still counting down: nothing is being drawn yet
         press(w.c, returnKey)
         w.input.type("기대돼")
         XCTAssertTrue(w.input.submit())
@@ -471,8 +431,8 @@ final class PlazaDrawControllerTests: XCTestCase {
     func testAWatchersLineClosesTheField() async {
         let w = await world()
         await lock(w, first: w.b.id, meJoins: false)
-        await beginEntry(w)
-        await teammateSetsWord(w, w.b)
+        await beginTurn(w)
+        await teammateIsDrawing(w, w.b)
         press(w.c, returnKey)
         w.input.type("배")
         XCTAssertTrue(w.input.submit(), "a watcher cannot guess")
@@ -488,7 +448,7 @@ final class PlazaDrawControllerTests: XCTestCase {
     private func teammatesDrawUntilIAmNext(_ w: World, during: () -> Void) async {
         for _ in 0..<3 {
             guard let who = w.others.first(where: { $0.id == drawer(w) }) else { break }
-            await teammateSetsWord(w, who)
+            await teammateIsDrawing(w, who)
             now += 1
             during()
             now += PlazaDraw.drawSeconds + 1
@@ -500,36 +460,35 @@ final class PlazaDrawControllerTests: XCTestCase {
         XCTFail("test precondition: my turn comes")
     }
 
-    /// The line kept open for guesses must not hold my own word field back when my turn comes: the first step of my entry opens the word
-    /// field, and the board never asks me to close a chat line I did not open.
-    func testTheLineKeptForGuessesMakesWayForMyWordField() async {
+    /// The line kept open for guesses closes when my own drawing begins, not before: while my result-showing wait runs it stays under the
+    /// fingers, and the board shows me my word.
+    func testTheLineKeptForGuessesClosesWhenMyDrawingBegins() async {
         let w = await world()
         await lock(w, first: w.b.id)
-        await beginEntry(w)
+        await beginTurn(w)
         await teammatesDrawUntilIAmNext(w) {
             if !w.input.isOpen { press(w.c, returnKey) }
             w.input.type("배")
             XCTAssertFalse(w.input.submit(), "test precondition: the line was kept open")
         }
         XCTAssertTrue(w.input.isOpen, "the turn's end does not close the line under the fingers")
-        XCTAssertEqual(w.input.purpose, .chat)
+        XCTAssertEqual(w.c.drawBoard?.cover?.contains("제시어 \"\(word)\""), true, "my word is on the board while the result shows")
         w.input.type("아깝")   // half a line typed while the result shows
-        now += PlazaDraw.revealSeconds + 1
-        w.c.advanceGame()   // one step: my entry begins
-        XCTAssertNotNil(w.c.gameState?.draw?.entryAt, "test precondition: my entry began")
-        XCTAssertTrue(w.input.isOpen)
-        XCTAssertEqual(w.input.purpose, .quizWord, "the word field took the place of the kept line")
-        XCTAssertEqual(w.input.text, "", "and starts empty")
-        XCTAssertEqual(w.c.drawBoard?.cover, L(.ko).plazaDrawMyEntry(seconds: Int(PlazaDraw.wordSeconds)),
-                       "not for one step does the board ask for a chat line to be closed")
+        now += PlazaDraw.revealSeconds - 1
+        w.c.advanceGame()
+        XCTAssertTrue(w.input.isOpen, "still my wait")
+        now += 2
+        w.c.advanceGame()   // one step: my drawing begins
+        XCTAssertEqual(w.c.drawBoard?.canDraw, true, "test precondition: my drawing began")
+        XCTAssertFalse(w.input.isOpen, "the kept line made way for my drawing")
         XCTAssertEqual(sentChats(w).filter { $0 != "배" }, [], "the half line was not sent")
     }
 
-    /// A chat line I opened myself after the guessing still makes my word field wait: only the line a guess kept open makes way.
-    func testAChatLineOpenedAfterTheKeptLineWasClosedStillHoldsTheWordField() async {
+    /// A chat line I opened myself after the guessing stays open when my drawing begins: only the line a guess kept open makes way.
+    func testAChatLineIOpenedMyselfStaysOpenWhenMyDrawingBegins() async {
         let w = await world()
         await lock(w, first: w.b.id)
-        await beginEntry(w)
+        await beginTurn(w)
         await teammatesDrawUntilIAmNext(w) {
             if !w.input.isOpen { press(w.c, returnKey) }
             w.input.type("배")
@@ -540,10 +499,9 @@ final class PlazaDrawControllerTests: XCTestCase {
         w.input.type("안녕")
         now += PlazaDraw.revealSeconds + 1
         await sync(w)
-        XCTAssertNotNil(w.c.gameState?.draw?.entryAt, "test precondition: my entry began")
-        XCTAssertEqual(w.input.purpose, .chat)
+        XCTAssertEqual(w.c.drawBoard?.canDraw, true, "test precondition: my drawing began")
+        XCTAssertTrue(w.input.isOpen)
         XCTAssertEqual(w.input.text, "안녕", "my chat line is not thrown away")
-        XCTAssertEqual(w.c.drawBoard?.cover, L(.ko).plazaDrawMyEntryAfterChat(seconds: Int(PlazaDraw.wordSeconds)))
     }
 
     /// A line the kept line turned into (sent as plain chat between turns) is an ordinary chat line again.
@@ -578,6 +536,7 @@ final class PlazaDrawControllerTests: XCTestCase {
                                       renderCheckSleep: Self.park, focusTickSleep: Self.park,
                                       dittoLoopSleep: ParkedDitto.loopSleep, dittoSeed: { ParkedDitto.seed },
                                       shell: shell)
+        c.setDrawWordForTesting { _ in "사과" }
         c.show()
         defer {
             shell.stopPresenting()
@@ -605,8 +564,8 @@ final class PlazaDrawControllerTests: XCTestCase {
         func enter() throws { try editor().doCommand(by: #selector(NSResponder.insertNewline(_:))) }
 
         await lock(w, first: w.b.id)
-        await beginEntry(w)
-        await teammateSetsWord(w, w.b)
+        await beginTurn(w)
+        await teammateIsDrawing(w, w.b)
         press(c, returnKey)
         XCTAssertTrue(input.isOpen, "test precondition")
         let first = try editor()
@@ -754,11 +713,12 @@ final class PlazaDrawControllerTests: XCTestCase {
     func testATeammatesStrokesDrawOnMyCanvasOnlyFromTheDrawer() async {
         let w = await world()
         await lock(w, first: w.b.id)
-        await beginEntry(w)
+        now += PlazaGame.countdownSeconds + 1
+        await olderOpensWordField(w, w.b)   // an older app's drawer types its word: the field is open first
         let id = w.c.gameState!.id
         w.c.showDraw(from: w.b.id, stroke(w, seq: 1, [10, 10, 20, 10]))
         XCTAssertEqual(w.c.drawCanvas, PlazaDrawCanvas(), "the drawer's presence does not say drawing yet")
-        await teammateSetsWord(w, w.b)
+        await olderSetsWord(w, w.b)
         w.c.showDraw(from: w.d.id, stroke(w, seq: 1, [10, 12, 20, 12]))
         XCTAssertEqual(w.c.drawCanvas, PlazaDrawCanvas(), "not the drawer")
         w.c.showDraw(from: w.b.id, stroke(w, seq: 1, [10, 14, 20, 14], turn: 1))
@@ -781,11 +741,12 @@ final class PlazaDrawControllerTests: XCTestCase {
         let w = await world()
         w.me.session.onDraw = { [weak c = w.c] id, d in c?.showDraw(from: id, d) }
         await lock(w, first: w.b.id)
-        await beginEntry(w)
+        now += PlazaGame.countdownSeconds + 1
+        await olderOpensWordField(w, w.b)
         let first = stroke(w, seq: 1, [10, 10, 30, 10])
         // The drawer's presence and its first stroke arrive one right after the other: no game step and no turn of this plaza's own copy of the
         // members in between.
-        XCTAssertTrue(w.b.engine.setWord(word, now: now))
+        _ = w.b.engine.learn(PlazaDraw.wordSet(w.b.engine.state!, by: w.b.id, at: now.timeIntervalSince1970), now: now)
         w.b.tell()
         w.b.session.sendDraw(first)
         XCTAssertEqual(w.c.drawCanvas[20, 10], 2, "drawn at once")
@@ -794,8 +755,8 @@ final class PlazaDrawControllerTests: XCTestCase {
     func testASnapshotReplacesTheCanvasAndOldStrokesAreIgnored() async {
         let w = await world()
         await lock(w, first: w.b.id)
-        await beginEntry(w)
-        await teammateSetsWord(w, w.b)
+        await beginTurn(w)
+        await teammateIsDrawing(w, w.b)
         let id = w.c.gameState!.id
         w.c.showDraw(from: w.b.id, stroke(w, seq: 1, [60, 40, 70, 40]))
         var theirs = PlazaDrawCanvas()
@@ -815,8 +776,8 @@ final class PlazaDrawControllerTests: XCTestCase {
     func testAnOversizedOrBrokenSnapshotChangesNothing() async {
         let w = await world()
         await lock(w, first: w.b.id)
-        await beginEntry(w)
-        await teammateSetsWord(w, w.b)
+        await beginTurn(w)
+        await teammateIsDrawing(w, w.b)
         let id = w.c.gameState!.id
         for cells in [String(repeating: "A", count: TeamDraw.maxCellsBase64 + 4), "!!!!", Data([1, 2, 3]).base64EncodedString(),
                       Data([200, 99]).base64EncodedString()] {
@@ -830,8 +791,8 @@ final class PlazaDrawControllerTests: XCTestCase {
     func testTheViewerWhoIsNotPlayingSeesNoBoardAndNoDrawing() async {
         let w = await world()
         await lock(w, first: w.b.id, meJoins: false)
-        await beginEntry(w)
-        await teammateSetsWord(w, w.b)
+        await beginTurn(w)
+        await teammateIsDrawing(w, w.b)
         XCTAssertNil(w.c.gameJoined)
         XCTAssertNil(w.c.drawBoard)
         w.c.showDraw(from: w.b.id, stroke(w, seq: 1, [10, 10, 20, 10]))
@@ -888,7 +849,7 @@ final class PlazaDrawControllerTests: XCTestCase {
     func testPlayersAreRingedDuringTheQuiz() async {
         let w = await world()
         await lock(w, first: w.b.id)
-        await beginEntry(w)
+        await beginTurn(w)
         XCTAssertEqual(w.scene.gameMarks, ["": .alive, w.b.id: .alive, w.d.id: .alive])
         XCTAssertFalse(w.scene.gameMarks.values.contains(.holder))
         XCTAssertEqual(Set(w.c.minimapDots.filter { $0.game == .alive }.map(\.id)), Set(w.all))
@@ -899,15 +860,18 @@ final class PlazaDrawControllerTests: XCTestCase {
         let w = await world()
         await lock(w, first: w.b.id)
         XCTAssertNotNil(w.c.drawBoard?.cover, "the countdown")
-        await beginEntry(w)
+        now += PlazaGame.countdownSeconds + 1
+        await olderOpensWordField(w, w.b)   // an older app's drawer types its word
         XCTAssertEqual(w.c.drawBoard?.cover, L(.ko).plazaDrawOtherEntry(nickname: "가", seconds: Int(PlazaDraw.wordSeconds)))
         XCTAssertEqual(w.c.drawBoard?.head, L(.ko).plazaDrawHead(turn: 1, of: 6, drawer: "가"))
         XCTAssertEqual(w.c.drawBoard?.canDraw, false)
-        await teammateSetsWord(w, w.b)
+        await olderSetsWord(w, w.b)
         XCTAssertNil(w.c.drawBoard?.cover)
         XCTAssertEqual(w.c.drawBoard?.foot, .lines([L(.ko).plazaDrawHintLater(seconds: Int(PlazaDraw.drawSeconds - PlazaDraw.lettersHintSeconds))]))
         XCTAssertEqual(w.c.hint, L(.ko).plazaDrawOtherDrawing)
-        now += PlazaDraw.lettersHintSeconds + 1
+        let hinted = PlazaDraw.hinted(w.b.engine.state!, by: w.b.id, letters: PlazaDraw.hints(elapsed: PlazaDraw.lettersHintSeconds + 1, word: word).letters, initials: nil)
+        _ = w.b.engine.learn(hinted, now: now)
+        w.b.tell()
         await sync(w)
         XCTAssertEqual(w.c.drawBoard?.foot, .lines([L(.ko).plazaDrawHintLetters(2)]), "the drawer's Mac publishes the hint")
     }
@@ -915,8 +879,8 @@ final class PlazaDrawControllerTests: XCTestCase {
     func testTheTurnsResultShowsBetweenTurns() async {
         let w = await world()
         await lock(w, first: w.b.id)
-        await beginEntry(w)
-        await teammateSetsWord(w, w.b)
+        await beginTurn(w)
+        await teammateIsDrawing(w, w.b)
         XCTAssertTrue(w.b.engine.guess(word, from: w.me.id, now: now, playing: Set(w.all)))
         w.b.tell()
         await sync(w)
@@ -929,8 +893,8 @@ final class PlazaDrawControllerTests: XCTestCase {
     func testATimeoutShowsTheTimeUpTitle() async {
         let w = await world()
         await lock(w, first: w.b.id)
-        await beginEntry(w)
-        await teammateSetsWord(w, w.b)
+        await beginTurn(w)
+        await teammateIsDrawing(w, w.b)
         now += PlazaDraw.drawSeconds + 1
         await sync(w)
         XCTAssertEqual(w.c.gameTitle, PlazaGameView.Title(text: L(.ko).plazaDrawTimeUp, tone: .out))
@@ -958,39 +922,11 @@ final class PlazaDrawControllerTests: XCTestCase {
         XCTAssertEqual(w.c.drawCanvas, PlazaDrawCanvas())
     }
 
-    func testTheWordFieldWaitsForAnOverlayAndOpensWhenItCloses() async {
-        let w = await world()
-        await lock(w, first: w.me.id)
-        press(w.c, mKey)
-        guard case .gameMenu = w.c.overlayContent else { return XCTFail("the menu is open") }
-        await beginEntry(w)
-        XCTAssertNotNil(w.c.gameState?.draw?.entryAt, "test precondition: my entry began")
-        XCTAssertFalse(w.input.isOpen, "the menu has the keyboard")
-        XCTAssertEqual(w.c.drawBoard?.cover, L(.ko).plazaDrawMyEntryAfterWindow(seconds: Int(PlazaDraw.wordSeconds)))
-        w.c.chooseGame(index: 0)   // closes the menu
-        XCTAssertEqual(w.c.overlayContent, .none)
-        await sync(w)
-        XCTAssertTrue(w.input.isOpen)
-        XCTAssertEqual(w.input.purpose, .quizWord)
-    }
-
-    func testTheWordFieldWaitsForPhotoMode() async {
-        let w = await world()
-        await lock(w, first: w.me.id)
-        w.scene.enterPhotoMode()
-        await beginEntry(w)
-        XCTAssertFalse(w.input.isOpen)
-        w.scene.exitPhotoMode()
-        await sync(w)
-        XCTAssertEqual(w.input.purpose, .quizWord)
-        XCTAssertTrue(w.input.isOpen)
-    }
-
     func testAStrokeFromADrawerWhoLeftTheGameIsIgnored() async {
         let w = await world()
         await lock(w, first: w.b.id)
-        await beginEntry(w)
-        await teammateSetsWord(w, w.b)
+        await beginTurn(w)
+        await teammateIsDrawing(w, w.b)
         w.c.showDraw(from: w.b.id, stroke(w, seq: 1, [10, 10, 20, 10]))
         XCTAssertEqual(w.c.drawCanvas[15, 10], 2, "test precondition: the drawer is heard")
         // Their own presence now says they are not in this game.
@@ -1050,10 +986,7 @@ final class PlazaDrawControllerTests: XCTestCase {
         watcher.session.updatePlazaPosition(inPlaza: false, tile: nil, facing: nil, isWalking: false, isFlushed: false)
         await settle()
         await lock(w, first: w.me.id, joining: [w.d])
-        await beginEntry(w)
-        w.input.type(word)
-        XCTAssertTrue(w.input.submit())
-        await sync(w)
+        await beginTurn(w)
         func snapshots(_ n: Node) -> Int { sentDraws(w, to: n).filter { $0.op == .snapshot }.count }
         XCTAssertEqual(snapshots(w.b), 0)
         watcher.session.updatePlazaPosition(inPlaza: true, tile: TilePoint(x: 14, y: 6), facing: .left, isWalking: false, isFlushed: false)
@@ -1063,13 +996,12 @@ final class PlazaDrawControllerTests: XCTestCase {
         XCTAssertEqual(snapshots(watcher), 1)
     }
 
-    func testWhenTheOthersLeaveTheGameEndsAndTheBoardTheFieldAndTheRoomGoAway() async {
+    func testWhenTheOthersLeaveTheGameEndsAndTheBoardAndTheRoomGoAway() async {
         let w = await world()
         await attachHUD(w, size: CGSize(width: 600, height: 372))
         await lock(w, first: w.me.id)
-        await beginEntry(w)
+        await beginTurn(w)
         await settle()
-        w.input.type("사")
         XCTAssertNotNil(w.c.drawBoard)
         XCTAssertTrue(w.c.showsShortcutsFolded, "test precondition: the small window made room")
         for o in w.others {
@@ -1084,26 +1016,22 @@ final class PlazaDrawControllerTests: XCTestCase {
         XCTAssertNil(w.c.drawBoard)
         XCTAssertFalse(w.input.isOpen)
         XCTAssertEqual(sentChats(w), [])
-        XCTAssertFalse(w.me.transport.sent.contains { encoded($0.message).contains("사") }, "the half-typed word was not sent")
         await settle()
         XCTAssertFalse(w.c.showsShortcutsFolded, "the room is given back")
     }
 
     // MARK: - Closing
 
-    func testClosingThePlazaTakesTheBoardAndTheWordFieldAway() async {
+    func testClosingThePlazaTakesTheBoardAway() async {
         let w = await world()
         await lock(w, first: w.me.id)
-        await beginEntry(w)
-        w.input.type("사")
+        await beginTurn(w)
         XCTAssertNotNil(w.c.drawBoard)
-        XCTAssertTrue(w.input.isOpen)
         w.c.handleClose()
         XCTAssertNil(w.c.drawBoard)
         XCTAssertFalse(w.input.isOpen)
         XCTAssertEqual(w.c.drawCanvas, PlazaDrawCanvas())
         XCTAssertEqual(sentChats(w), [])
-        XCTAssertFalse(w.me.transport.sent.contains { encoded($0.message).contains("사") }, "the half-typed word was not sent")
     }
 
     func testLeavingTheTeamClosesThePlazaAndTakesTheBoardAway() async {
@@ -1138,7 +1066,7 @@ final class PlazaDrawControllerTests: XCTestCase {
     func testAClosedPlazasFrozenQuizDoesNotBringTheFinishedGameBackOrBlockTheMenu() async {
         let w = await world()
         await lock(w, first: w.me.id)
-        await beginEntry(w)
+        await beginTurn(w)
         closePlaza(w.d)   // its last copy is a running quiz, and it is never stepped again
         XCTAssertNotNil(w.d.engine.state?.draw)
         await runToTheEnd(w, stepping: [w.b])
@@ -1188,7 +1116,7 @@ final class PlazaDrawControllerTests: XCTestCase {
     func testBeingIsolatedMidQuizShowsTheLostConnectionBannerAndTakesTheBoardAway() async {
         let w = await world()
         await lock(w, first: w.b.id)
-        await beginEntry(w)
+        await beginTurn(w)
         XCTAssertNotNil(w.c.drawBoard)
         for link in w.links { hub.disconnect(link) }
         await settle()
@@ -1206,8 +1134,8 @@ final class PlazaDrawControllerTests: XCTestCase {
     func testASkippedTurnDoesNotFlashTimeUp() async {
         let w = await world()
         await lock(w, first: w.b.id)
-        await beginEntry(w)
-        w.b.engine.leave(now: now, present: Set(w.all))   // the drawer leaves before it names a word
+        await beginTurn(w)
+        w.b.engine.leave(now: now, present: Set(w.all))   // the drawer leaves mid-turn: the referee skips it, no word is shown
         w.b.tell()
         now += PlazaBomb.absenceGrace + 1
         await sync(w)
@@ -1222,7 +1150,7 @@ final class PlazaDrawControllerTests: XCTestCase {
     func testPlayersWhoLeftTheQuizAreNotRinged() async {
         let w = await world()
         await lock(w, first: w.b.id)
-        await beginEntry(w)
+        await beginTurn(w)
         XCTAssertEqual(Set(w.scene.gameMarks.keys), ["", w.b.id, w.d.id])
         w.d.engine.leave(now: now, present: Set(w.all))
         w.d.tell()
@@ -1235,7 +1163,7 @@ final class PlazaDrawControllerTests: XCTestCase {
     func testAnIsolatedPlayerWhoStillHearsTeammatesGetsTheOtherLine() async {
         let w = await world(others: 3)
         await lock(w, first: w.b.id, joining: [w.d])   // the third teammate does not play
-        await beginEntry(w)
+        await beginTurn(w)
         hub.disconnect(w.links[0])   // b and d are gone from my view; I still hear the third teammate
         hub.disconnect(w.links[1])
         await settle()
@@ -1252,8 +1180,8 @@ final class PlazaDrawControllerTests: XCTestCase {
     /// A quiz I only watch ends (one of its two players leaves): the ranking card is up in my plaza.
     private func endedWhileIWatch(_ w: World) async {
         await lock(w, first: w.b.id, meJoins: false)
-        await beginEntry(w)
-        await teammateSetsWord(w, w.b)
+        await beginTurn(w)
+        await teammateIsDrawing(w, w.b)
         w.d.engine.leave(now: now, present: [w.b.id, w.me.id])
         w.d.tell()
         now += PlazaDraw.drawSeconds + 1

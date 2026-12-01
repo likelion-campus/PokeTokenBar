@@ -39,9 +39,6 @@ struct PlazaGameView: Equatable {
 
     enum Tone: Equatable { case count, go, out, win }
 
-    /// Why the drawer's word field has not opened in the entry phase: a chat line is open, or a window (or photo mode) has the keyboard.
-    enum EntryWait: Equatable { case chatOpen, overlay }
-
     /// The big line in the middle of the window.
     struct Title: Equatable {
         var text: String
@@ -73,11 +70,9 @@ struct PlazaGameView: Equatable {
     /// `name`: a member's nickname. `joinedCount`: how many said yes, the host included. `canPlay`: I am not an egg.
     /// `flash`: an explosion or the result, shown as the title until it runs out. Who gets the next bomb stays hidden
     /// until it is live, so nobody gets a head start on the holder.
-    /// `drawNote`: why the drawer's word was refused, shown as the hint while the word field is open.
     /// `playing`: who is in the plaza and said yes to this game (me included when I did); the quiz rings only them. nil rings every player.
-    /// `entryWait`: it is my entry phase and the word field cannot open yet (the cover says what to close first).
-    static func make(engine: PlazaGameEngine, now: Date, joinedCount: Int, canPlay: Bool, flash: Title?, drawNote: String? = nil,
-                     entryWait: EntryWait? = nil, playing: Set<String>? = nil, name: (String) -> String?) -> PlazaGameView {
+    static func make(engine: PlazaGameEngine, now: Date, joinedCount: Int, canPlay: Bool, flash: Title?,
+                     playing: Set<String>? = nil, name: (String) -> String?) -> PlazaGameView {
         var view = PlazaGameView()
         guard let s = engine.state, let phase = engine.phase(now: now) else { return view }
         let l = L(.ko), t = now.timeIntervalSince1970, me = engine.me
@@ -86,7 +81,7 @@ struct PlazaGameView: Equatable {
         let isPlayer = engine.isPlayer
         func nick(_ id: String) -> String { name(id) ?? l.plazaGroupPhotoSomeone }
         if kind == .draw, phase != .recruiting {
-            return drawView(engine: engine, state: s, phase: phase, now: now, flash: flash, drawNote: drawNote, entryWait: entryWait, playing: playing, name: nick)
+            return drawView(engine: engine, state: s, phase: phase, now: now, flash: flash, playing: playing, name: nick)
         }
         if kind == .berry, phase != .recruiting {
             return berryView(engine: engine, state: s, playing: playing, name: nick)
@@ -189,7 +184,7 @@ extension PlazaGameView {
     /// only, and at the end everyone in the plaza gets the ranking card, with a close button, for as long as the engine shows it. The rings are the
     /// bomb game's: every player is in, nobody holds anything.
     fileprivate static func drawView(engine: PlazaGameEngine, state s: PlazaGameState, phase: PlazaGame.Phase, now: Date, flash: Title?,
-                                     drawNote: String?, entryWait: EntryWait?, playing: Set<String>?, name nick: (String) -> String) -> PlazaGameView {
+                                     playing: Set<String>?, name nick: (String) -> String) -> PlazaGameView {
         var view = PlazaGameView()
         let l = L(.ko), me = engine.me
         guard let d = s.draw else { return view }   // a copy an old app passed on: nothing to show
@@ -211,7 +206,11 @@ extension PlazaGameView {
         func board(_ left: TimeInterval, cover: String?, foot: PlazaDrawBoard.Foot, canDraw: Bool = false) -> PlazaDrawBoard {
             PlazaDrawBoard(head: head, time: l.plazaDrawTime(seconds: seconds(left)), cover: cover, foot: foot, canDraw: canDraw)
         }
-        func next(_ left: TimeInterval) -> String { l.plazaDrawNext(nickname: mine ? nil : nick(who), seconds: seconds(left)) }
+        /// My own turn shows the word I will draw, picked at the turn's start; until my tick has picked it, the plain line.
+        func next(_ left: TimeInterval) -> String {
+            if mine, let word = engine.myWord { return l.plazaDrawNextWord(word: word, seconds: seconds(left)) }
+            return l.plazaDrawNext(nickname: mine ? nil : nick(who), seconds: seconds(left))
+        }
         switch drawPhase {
         case .countdown(let left):
             view.title = Title(text: "\(max(1, seconds(left)))", tone: .count)
@@ -219,14 +218,9 @@ extension PlazaGameView {
         case .reveal(let left):
             view.board = board(left, cover: next(left), foot: .lines(d.last.map { resultLines($0, name: nick) } ?? []))
         case .entry(let left):
-            let myCover: String
-            switch entryWait {
-            case .chatOpen?: myCover = l.plazaDrawMyEntryAfterChat(seconds: seconds(left))
-            case .overlay?: myCover = l.plazaDrawMyEntryAfterWindow(seconds: seconds(left))
-            case nil: myCover = l.plazaDrawMyEntry(seconds: seconds(left))
-            }
-            view.board = board(left, cover: mine ? myCover : l.plazaDrawOtherEntry(nickname: nick(who), seconds: seconds(left)), foot: .lines([]))
-            if mine { view.hint = drawNote }
+            // For me the entry phase lasts one tick (my tick opens it and sets the word at once); a teammate on an older app types a word.
+            let cover = mine ? engine.myWord.map(l.plazaDrawMyTurn) ?? next(0) : l.plazaDrawOtherEntry(nickname: nick(who), seconds: seconds(left))
+            view.board = board(left, cover: cover, foot: .lines([]))
         case .drawing(let left):
             if mine, let word = engine.myWord {
                 view.board = board(left, cover: nil, foot: .tools(word: word), canDraw: true)

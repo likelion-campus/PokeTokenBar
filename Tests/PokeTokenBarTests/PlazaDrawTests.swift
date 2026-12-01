@@ -21,10 +21,6 @@ final class PlazaDrawTests: XCTestCase {
         return String(out)
     }
 
-    func testTheWordLimitsStayInStepWithTheChatInput() {
-        XCTAssertEqual(PlazaChatInputPurpose.quizWord.maxCharacters, PlazaDraw.maxWordCharacters)
-    }
-
     func testAWordIsOneToTwelveLettersDigitsAndSpaces() {
         XCTAssertEqual(PlazaDraw.word(" 사과 "), "사과")
         XCTAssertEqual(PlazaDraw.word("ice  cream"), "ice cream")
@@ -280,5 +276,30 @@ final class PlazaDrawTests: XCTestCase {
         var fine = good
         fine.last = .init(turn: 0, drawer: "a", word: "사과", solver: nil)
         XCTAssertEqual(PlazaDraw.accepted(fine, players: players)?.last?.word, "사과")
+    }
+
+    // MARK: - The word list
+
+    func testEveryWordIsAValidUniqueHangulWord() {
+        let words = PlazaDraw.words
+        XCTAssertGreaterThanOrEqual(words.count, 500)
+        XCTAssertEqual(Set(words).count, words.count, "a word appears twice: \(Dictionary(grouping: words, by: { $0 }).filter { $1.count > 1 }.keys.sorted())")
+        for w in words {
+            XCTAssertEqual(PlazaDraw.word(w), w, "\(w) is not kept as it is")
+            XCTAssertTrue(w.unicodeScalars.allSatisfy { (0xAC00...0xD7A3).contains($0.value) }, "\(w) is not Hangul syllables only")
+            XCTAssertFalse(PlazaDraw.initials(w).contains("\u{25CB}"), "\(w) has an initial the hint cannot show")
+            XCTAssertLessThanOrEqual(w.count, 6, "\(w) is long for a 60 s drawing")
+        }
+    }
+
+    func testThePickedWordFollowsTheRollAndSkipsTheUsedOnes() {
+        let words = PlazaDraw.words
+        XCTAssertEqual(PlazaDraw.pickWord(excluding: [], roll: 0), words[0])
+        XCTAssertEqual(PlazaDraw.pickWord(excluding: [], roll: UInt64(words.count) + 3), words[3])
+        XCTAssertEqual(PlazaDraw.pickWord(excluding: [words[0]], roll: 0), words[1])
+        let allButOne = Set(words.dropLast())
+        for roll in [0, 1, 7, UInt64.max] { XCTAssertEqual(PlazaDraw.pickWord(excluding: allButOne, roll: roll), words.last) }
+        XCTAssertEqual(PlazaDraw.pickWord(excluding: Set(words), roll: 5), words[5], "every word used: any of them again")
+        XCTAssertEqual(PlazaDraw.pickWord(excluding: ["not in the list"], roll: 2), words[2])
     }
 }
