@@ -319,7 +319,7 @@ final class PlazaTableChatTests: XCTestCase {
         chat.show("안녕하세요", by: "m0", at: 10)
         await Table.settle()
         XCTAssertTrue(panel.placedBubbles.isEmpty, "test precondition: no bubble has room")
-        XCTAssertEqual(panel.unplaced, ["m0"])
+        XCTAssertEqual(panel.unplaced, ["m0": 16])
         XCTAssertEqual(chat.missed, 0, "the panel counts nothing: the controller does, outside the render")
         hud.setViewport(CGSize(width: 960, height: 640), scale: 2)
         await Table.settle()

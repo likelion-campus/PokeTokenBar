@@ -123,6 +123,7 @@ extension WindowsSelftest {
         await tap(PlazaKeyCode.escape)
         await pumpFor(0.4)
         let closed = !chat.isOpen, stillOpen = c.isBerryTableOpen
+        if chat.isOpen { chat.close() }   // a failed Esc must not leave the field open for the checks that follow
         await tap(PlazaKeyCode.space)
         await pumpFor(0.2)
         let spacesAfter = c.berryTableSpaces

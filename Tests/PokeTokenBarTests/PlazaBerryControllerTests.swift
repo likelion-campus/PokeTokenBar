@@ -596,6 +596,69 @@ final class PlazaBerryControllerTests: XCTestCase {
         withExtendedLifetime(host) {}
     }
 
+    /// The panel of the table, and the small window in which no bubble has room.
+    private func berryPanel(_ w: World) -> PlazaBerryTablePanel? { w.c.hud.panels.first { $0.id == .berryTable } as? PlazaBerryTablePanel }
+    private let tiny = CGSize(width: 200, height: 120)
+
+    func testANewLineIsNotCountedFromTheLastRendersVerdict() async {
+        let w = await world()
+        let host = RecordingPanelHost()
+        w.c.hud.host = host
+        w.c.hud.setViewport(tiny, scale: 2)
+        await lock(w)
+        w.c.showChat(memberID: w.b.id, text: "안녕")
+        await run(w, seconds: 1)
+        XCTAssertEqual(w.c.tableChat.missed, 1, "test precondition: the first line had no room")
+        up += 0.5
+        w.c.showChat(memberID: w.b.id, text: "또 안녕")
+        w.c.advanceGame()   // a step before any render: the table's verdict is still about the first bubble
+        XCTAssertEqual(w.c.tableChat.missed, 1, "the new line is not counted from the old verdict")
+        await settle()
+        w.c.advanceGame()
+        XCTAssertEqual(w.c.tableChat.missed, 2, "drawn without room, it counts, once")
+        await run(w, seconds: 1)
+        XCTAssertEqual(w.c.tableChat.missed, 2)
+        withExtendedLifetime(host) {}
+    }
+
+    func testALineArrivingWhileHiddenIsJudgedOnlyAfterItIsDrawn() async {
+        let w = await world()
+        let host = RecordingPanelHost()
+        w.c.hud.host = host
+        w.c.hud.setViewport(tiny, scale: 2)
+        await lock(w)
+        w.c.showChat(memberID: w.b.id, text: "안녕")
+        await run(w, seconds: 1)
+        XCTAssertEqual(w.c.tableChat.missed, 1, "test precondition")
+        w.c.setRendering(visible: false)
+        up += 0.5
+        w.c.showChat(memberID: w.b.id, text: "또 안녕")
+        await run(w, ticks: 3)
+        XCTAssertEqual(w.c.tableChat.missed, 1, "hidden: nothing is judged")
+        w.c.setRendering(visible: true)
+        await settle()
+        w.c.advanceGame()
+        XCTAssertEqual(w.c.tableChat.missed, 2, "judged once it is drawn, and counted once")
+        await run(w, seconds: 1)
+        XCTAssertEqual(w.c.tableChat.missed, 2)
+        withExtendedLifetime(host) {}
+    }
+
+    func testTheVerdictDoesNotSurviveTheTableClosing() async throws {
+        let w = await world()
+        let host = RecordingPanelHost()
+        w.c.hud.host = host
+        w.c.hud.setViewport(tiny, scale: 2)
+        await lock(w)
+        w.c.showChat(memberID: w.b.id, text: "안녕")
+        await run(w, seconds: 1)
+        let panel = try XCTUnwrap(berryPanel(w))
+        XCTAssertFalse(panel.unplaced.isEmpty, "test precondition: a bubble had no room")
+        w.c.handleClose()
+        XCTAssertTrue(panel.unplaced.isEmpty, "a closed table keeps no verdict")
+        withExtendedLifetime(host) {}
+    }
+
     func testNothingOfTheTableChatRunsWhileHiddenOrClosed() async {
         let w = await world()
         let host = RecordingPanelHost()

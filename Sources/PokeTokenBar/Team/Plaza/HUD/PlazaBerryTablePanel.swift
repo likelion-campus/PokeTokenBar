@@ -245,7 +245,10 @@ struct PlazaBerryBoard: Equatable {
     private func identity(_ image: PlazaImage?) -> Int { image.map { ObjectIdentifier($0).hashValue } ?? 0 }
 
     func render(scale: CGFloat, viewport: CGSize, graphics: any PlazaGraphics) -> PlazaPanelDrawing {
-        guard let board = model.board else { return PlazaPanelDrawing() }
+        guard let board = model.board else {
+            unplaced = [:]
+            return PlazaPanelDrawing()
+        }
         drewSinceBeat = true
         lastViewport = viewport
         placedScale = scale
@@ -559,7 +562,7 @@ struct PlazaBerryBoard: Equatable {
         // The chat bubbles at their seats: the plaza's bubble, one picture per text, above the sprite where there is room.
         placedBubbles = []
         var bubblesUsed: Set<String> = []
-        var missing: Set<String> = []
+        var missing: [String: TimeInterval] = [:]
         var avoid = layout.bubbleAvoid(scoreRow: Self.scoreRowHeight(seatWidth: layout.seats[0].box.width, text: text))
         if let corner = PlazaTableChat.corner(viewport: viewport, text: text, fieldOpen: chat.fieldOpen, logHeight: chat.logHeight) {
             avoid.append(PlazaTableGeometry.corners(of: corner))   // the log and the field are over the table's lower left while typing
@@ -583,7 +586,7 @@ struct PlazaBerryBoard: Equatable {
             guard let placed = PlazaTableBubbles.fit(seat: seat.box, centre: centre, avoid: avoid + placedBubbles.map { PlazaTableGeometry.corners(of: $0.frame) }, within: CGRect(origin: .zero, size: viewport), size: { width, tail in
                       picture(width: width, tail: tail).map { CGSize(width: CGFloat($0.width) / scale, height: CGFloat($0.height) / scale) }
                   }), let image = picture(width: placed.width, tail: placed.tail) else {
-                missing.insert(board.seats[i].id)   // no room: the line is in the chat log only
+                missing[board.seats[i].id] = bubble.until   // no room: the line is in the chat log only
                 continue
             }
             let snapped = CGRect(origin: CGPoint(x: snap(placed.frame.minX, scale), y: snap(placed.frame.minY, scale)), size: placed.frame.size)
@@ -630,9 +633,12 @@ struct PlazaBerryBoard: Equatable {
     /// The bubbles the last render drew, by seat index (tests), and their pictures by scale and text.
     private(set) var placedBubbles: [(seat: Int, frame: CGRect)] = []
     private var bubblePictures: [String: PlazaImage] = [:]
-    /// The member ids whose bubble the last render could not place (their line is in the chat log only). A plain property assigned once the
-    /// render has decided, not observed state: the controller reads it on the game step and counts each such bubble once for the badge.
-    private(set) var unplaced: Set<String> = []
+    /// The bubbles the last render could not place (their line is in the chat log only): member id to the `until` of that bubble. A plain property
+    /// assigned once the render has decided, not observed state: the controller reads it on the game step and counts a bubble for the badge only
+    /// when the verdict is about that very bubble (the same `until`).
+    private(set) var unplaced: [String: TimeInterval] = [:]
+    /// The table closed: its verdicts are about bubbles that are gone.
+    func forgetUnplaced() { unplaced = [:] }
 
     // MARK: shapes
 

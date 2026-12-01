@@ -3335,7 +3335,7 @@ extension PlazaWindowController {
         for (id, bubble) in tableChat.bubbles {
             let key = "\(id) \(bubble.until)"
             live.insert(key)
-            if berryPanel.unplaced.contains(id), berryTableCounted.insert(key).inserted { tableChat.miss() }
+            if berryPanel.unplaced[id] == bubble.until, berryTableCounted.insert(key).inserted { tableChat.miss() }
         }
         berryTableCounted.formIntersection(live)
     }
@@ -3369,6 +3369,7 @@ extension PlazaWindowController {
         hud.suppressed = []
         tableChat.clear()
         berryTableCounted = []
+        berryPanel.forgetUnplaced()
         if let reduced = berryTableLogWasReduced { chatLog.isReduced = reduced }
         berryTableLogWasReduced = nil
         defer {   // the result a player read on the table, now as the banner a watcher got when it ended
@@ -3382,6 +3383,7 @@ extension PlazaWindowController {
             overlayGeneration += 1
             overlayModel.content = .none
             scene?.isOverlayOpen = false
+            refreshHint()   // closeOverlay does this; an open field keeps its focus but the hint must follow the overlay
         }
     }
 
