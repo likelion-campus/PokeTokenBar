@@ -1,4 +1,4 @@
-import CoreGraphics
+import Foundation
 
 /// Rectangle checks for the layout tests, edge by edge: swift-corelibs's `CGRect.contains` is `union == self`, which a recomputed width breaks by
 /// a rounding bit (every row "left the plate" on the Windows CI while the Mac's exact `contains` passed; defect log #390), and `intersects` of two
