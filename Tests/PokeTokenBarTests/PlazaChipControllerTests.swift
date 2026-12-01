@@ -1493,6 +1493,19 @@ final class PlazaChipControllerTests: XCTestCase {
         XCTAssertEqual(w.c.gameState?.chip?.chips[0], afterTake.chips[0] - 1)
     }
 
+    func testAHiddenPlazaStillTellsTheResultWhenANewGameReplacesIt() async throws {
+        let w = await world()
+        await play(w)
+        w.c.setRendering(visible: false)
+        await endGame(w, takers: [], chips: [11, 11, 11])
+        await run(w, seconds: PlazaGame.rematchDelay + 0.3)
+        w.b.engine.makeSeed = { 8 }
+        XCTAssertTrue(w.b.engine.open(.chip, now: now), "test precondition")
+        await sync(w)
+        w.c.setRendering(visible: true)
+        XCTAssertEqual(w.c.banner, L(.ko).plazaChipTieBanner(names: ["가", "나", "다"]))
+    }
+
     func testMyControllerKeepsTheTurnClockItFirstSawWhenItTakesOver() async throws {
         let w = await dealerWorld()
         await stage(w) { $0.turn = 2 }
@@ -1518,17 +1531,24 @@ final class PlazaChipControllerTests: XCTestCase {
         w.d.tell()
         await closeHost(w)
         let step = try XCTUnwrap(w.c.gameState?.chip?.step)
-        var seen: Date?
+        var begin: Date?, took: Date?
         for _ in 0..<80 {
             await runWithoutHost(w, seconds: 0.1)
-            if seen == nil, (w.c.gameState?.chip?.step ?? 0) > step { seen = now }
+            if begin == nil, (w.c.gameState?.chip?.step ?? 0) > step { begin = now }   // d's pass applied: my turn begins
+            if let b = begin, took == nil {
+                if w.c.gameState?.chip?.takers.isEmpty == false { took = now } else if now.timeIntervalSince(b) < PlazaChip.forcedTakeSeconds - 0.15 {
+                    XCTAssertEqual(w.c.gameState?.chip?.takers, [], "not taken before the 1.5 s")
+                }
+            }
         }
-        let start = try XCTUnwrap(seen, "I applied d's pass")
+        let start = try XCTUnwrap(begin, "I applied d's pass")
+        let delay = try XCTUnwrap(took, "and took for myself").timeIntervalSince(start)
+        XCTAssertGreaterThanOrEqual(delay, PlazaChip.forcedTakeSeconds - 0.15, "not before 1.5 s: \(delay)")
+        XCTAssertLessThanOrEqual(delay, PlazaChip.forcedTakeSeconds + 0.25, "and within a step of it: \(delay)")
         XCTAssertEqual(w.c.gameState?.chip?.takers, [0], "taken for me, who had no chips")
         XCTAssertEqual(w.c.gameState?.chip?.last?.cause, .noChips)
         XCTAssertEqual(w.c.gameState?.chip?.timeouts, [0, 0, 0], "not a timeout")
         XCTAssertEqual(w.d.engine.state?.chip?.takers, [0], "d's machine has it")
-        _ = start
     }
 
     func testMyControllerEndsTheGameAtTheLastCardAndBothSeeTheResult() async throws {
