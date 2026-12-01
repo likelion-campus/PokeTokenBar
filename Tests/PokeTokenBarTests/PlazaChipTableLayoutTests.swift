@@ -98,7 +98,7 @@ final class PlazaChipTableLayoutTests: XCTestCase {
                             for (what, hands) in cases {
                                 for i in 0..<n {
                                     let area = layout.seats[i].hand
-                                    let pieces = PlazaChipHand.arrange(hands[i], current: 20, in: area, tile: i == 0 ? layout.myTile : layout.tile,
+                                    let pieces = PlazaChipHand.arrange(hands[i], current: 20, in: area, tile: i == 0 ? layout.myTile : layout.tile, mine: i == 0,
                                                                        measure: measure(text, mine: i == 0))
                                     for (k, p) in pieces.enumerated() {
                                         XCTAssertTrue(area.insetBy(dx: -0.01, dy: -0.01).contains(p.frame), "\(tag) \(what) seat \(i): \(p.label) \(p.frame) leaves \(area)")
@@ -117,6 +117,53 @@ final class PlazaChipTableLayoutTests: XCTestCase {
             }
         }
             }
+
+    /// My cards each show as a tile of the legible size (number plus 4 wide, line plus 4 tall), never as a "+n" or a folded run, inside the
+    /// window and apart from everything else, for 1, 4, 9 and 12 separate cards at every size.
+    func testEveryCardOfMineShowsAsItsOwnLegibleTile() async {
+        for viewport in viewports {
+            for scale: CGFloat in [1, 2] {
+                for (name, text) in engines() {
+                    for open in [false, true] {
+                        let corner = open ? openCorner(viewport, scale: scale, text: text, lines: max(0, linesThatFit(viewport, scale: scale, text: text))) : nil
+                        for n in 2...7 {
+                            let layout = Layout.make(viewport: viewport, seats: n, scale: scale, text: text, corner: corner)
+                            let window = CGRect(origin: .zero, size: viewport)
+                            for count in [1, 4, 9, 12] {
+                                let tag = "\(Int(viewport.width))x\(Int(viewport.height)) @\(scale) \(name) \(open ? "open" : "closed") n=\(n) \(count) cards"
+                                let hand = Array(stride(from: 3, through: 3 + 2 * (count - 1), by: 2))
+                                let pieces = PlazaChipHand.arrange(hand, current: 20, in: layout.seats[0].hand, tile: layout.myTile, mine: true, measure: measure(text, mine: true))
+                                XCTAssertEqual(pieces.flatMap(\.cards).sorted(), hand, tag)
+                                // The one cell that cannot: 600x372 under 1.5x text has room for 10 separate cards (5 a row, two rows); 9 fit.
+                                if !(viewport.width == 600 && name == "1.5x" && count == 12) { XCTAssertEqual(pieces.count, count, "\(tag): every card is its own tile") }
+                                var others = layout.seats.dropFirst().flatMap { [$0.box, $0.hand] } + [layout.mine, layout.card, layout.deck, layout.pot, layout.bar, layout.guide]
+                                others += layout.seats.dropFirst().map(\.box)
+                                if corner == nil { others.append(layout.badge) } else if let corner { others.append(corner) }
+                                others.append(layout.seats[0].box)
+                                for (k, p) in pieces.enumerated() {
+                                    XCTAssertTrue(window.insetBy(dx: -0.01, dy: -0.01).contains(p.frame), "\(tag): \(p.label) leaves the window")
+                                    XCTAssertGreaterThanOrEqual(p.frame.width + 0.01, measure(text, mine: true)(p.label) + 4, "\(tag): \(p.label) is narrower than its number plus 4")
+                                    XCTAssertGreaterThanOrEqual(p.frame.height + 0.01, layout.myTile.height * 0.6, "\(tag): \(p.label) is too short")
+                                    for o in others { XCTAssertFalse(p.frame.insetBy(dx: 0.01, dy: 0.01).intersects(o), "\(tag): \(p.label) meets \(o)") }
+                                    for q in pieces[(k + 1)...] { XCTAssertFalse(p.frame.intersects(q.frame), "\(tag): tiles overlap") }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// My hand shrinks its tiles before it folds or counts; another seat's folds first.
+    func testMyHandShrinksItsTilesBeforeItFolds() async {
+        let cards = Array(3...10), room = CGRect(x: 0, y: 0, width: 60, height: 36)
+        let mine = PlazaChipHand.arrange(cards, current: nil, in: room, tile: tile, mine: true, measure: chars)
+        XCTAssertEqual(mine.map(\.label), cards.map(String.init), "all eight, each its own tile")
+        XCTAssertTrue(mine.allSatisfy { $0.frame.width >= 10 && $0.frame.height < tile.height }, "the tiles shrank, never below the number")
+        let other = PlazaChipHand.arrange(cards, current: nil, in: room, tile: tile, measure: chars)
+        XCTAssertNotEqual(other.map(\.label), mine.map(\.label), "another seat's hand folds the run instead")
+    }
 
     func testMyBlockMovesSidewaysWhenItsFirstPlaceMeetsTheMovedHand() async {
         let viewport = CGSize(width: 600, height: 372)
@@ -185,12 +232,14 @@ final class PlazaChipTableLayoutTests: XCTestCase {
                     XCTAssertGreaterThanOrEqual(fit, 0, "\(table.last!): the bar alone covers the middle")
                     for n in 2...7 {
                         XCTAssertEqual(linesThatFit(viewport, scale: scale, text: text, seats: n), fit, "the centre does not depend on the seats")
-                        // Every height keeps my block clear; only the middle may be covered by a tall log.
+                        // Every height the controller can pick keeps my block clear.
                         for lines in 0...3 {
                             let corner = openCorner(viewport, scale: scale, text: text, lines: lines)
                             let layout = Layout.make(viewport: viewport, seats: n, scale: scale, text: text, corner: corner)
                             let tag = "\(table.last!) n=\(n) lines=\(lines)"
-                            XCTAssertTrue(layout.isClear(in: viewport, limits: Set(Layout.Limit.allCases).subtracting([.cornerCentre])), tag)
+                            // The controller only picks a log of `fit` lines or fewer; a taller one covers the middle and may leave no room for my
+                            // cards beside the corner at the smallest window under big text, so my block is checked for the heights that can occur.
+                            if lines <= fit { XCTAssertTrue(layout.isClear(in: viewport, limits: Set(Layout.Limit.allCases).subtracting([.cornerCentre])), tag) }
                             XCTAssertEqual(layout.isClear(in: viewport, limits: [.cornerCentre]), lines <= fit, tag)
                         }
                     }

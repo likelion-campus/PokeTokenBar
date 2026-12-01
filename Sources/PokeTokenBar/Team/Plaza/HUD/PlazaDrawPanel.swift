@@ -201,10 +201,10 @@ struct PlazaDrawBoard: Equatable {
         let toolsRow = labels.map { PlazaPanelStyle.pixelUp(text.line($0, font: font).width, scale: scale) + 2 * Self.buttonPadding.width }.reduce(0, +)
             + CGFloat(labels.count - 1) * Self.buttonGap
 
-        /// The board's texts break at spaces only (`PlazaBerryTablePanel.wordLines`): the engines' own `wrappedLines` also break between a
+        /// The board's texts break at spaces only (`PlazaTableArt.wordLines`): the engines' own `wrappedLines` also break between a
         /// number and the Korean after it ("… 20" and then "초" alone), which the stub engine of the tests does not do.
         func wordLines(_ s: String, _ width: CGFloat) -> [PlazaTextLine] {
-            PlazaBerryTablePanel.wordLines(s, width: width) { text.line($0, font: font).width }.map { text.line($0, font: font) }
+            PlazaTableArt.wordLines(s, width: width) { text.line($0, font: font).width }.map { text.line($0, font: font) }
         }
         func footLines(_ inner: CGFloat) -> [(PlazaTextLine, String)] {
             guard case .lines(let strings) = board.foot else { return [] }

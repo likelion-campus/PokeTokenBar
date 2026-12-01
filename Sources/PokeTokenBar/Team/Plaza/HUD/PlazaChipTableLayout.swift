@@ -53,7 +53,7 @@ struct PlazaChipTableLayout: Equatable {
     /// The wood rim's width around the felt, in `u`; a hand stays inside the felt and its rim.
     static let rimWidth: CGFloat = 1.4
     /// Sizes in `u` before shrinking, from the mockups (stage 940 by 588, u = 9.4 px).
-    static let seatSize = CGSize(width: 16, height: 13), handSize = CGSize(width: 20.2, height: 7.2), myHandSize = CGSize(width: 24, height: 10)
+    static let seatSize = CGSize(width: 16, height: 15), handSize = CGSize(width: 20.2, height: 7.2), myHandSize = CGSize(width: 24, height: 10)
     static let cardSize = CGSize(width: 11.1, height: 15.1), deckSize = CGSize(width: 6.6, height: 9.1), potSize = CGSize(width: 12, height: 9.1)
     static let tileSize = CGSize(width: 3.0, height: 3.8), myTileSize = CGSize(width: 3.6, height: 4.7)
     /// The turn bar's segments, gaps and the gap before the seconds; the card, deck and pot keep `centreGap` between them.
@@ -70,8 +70,10 @@ struct PlazaChipTableLayout: Equatable {
         var lineSmall: CGFloat, lineBody: CGFloat, tileNumber: CGFloat, myTileNumber: CGFloat, seconds: CGFloat
         /// The widest take button (a pot of 99), the pass button and the turn text's room, in small text.
         var take: CGFloat, pass: CGFloat, turnText: CGFloat
-        /// The least `mine` can be: the big chip and a count of up to two digits in a row, and a line of small text under it.
+        /// The least `mine` can be: the big chip and a count of up to two digits in a row, and two lines of small text under it (the score may break in two) and wide enough for the compact score.
         var mineMin: CGSize
+        /// The compact score "99 → 99" (what `mine` is widened for, up to 15u).
+        var mineCompact: CGFloat
 
         init(_ text: any PlazaTextEngine) {
             func line(_ font: PlazaFont) -> CGFloat {
@@ -88,7 +90,8 @@ struct PlazaChipTableLayout: Equatable {
             take = width(l.plazaChipTakeButton(chips: 99), .plaza(.small))
             pass = width(l.plazaChipPassButton, .plaza(.small))
             turnText = width(l.plazaChipMyTurn, .plaza(.small))
-            mineMin = CGSize(width: lineBody + 4 + width(l.plazaChipCount(99), .plaza(.body)) + 4, height: lineBody + lineSmall + 4)
+            mineMin = CGSize(width: max(lineBody + 4 + width(l.plazaChipCount(99), .plaza(.body)) + 4, width(l.plazaChipMyScore(now: 99, ifTaken: nil), .plaza(.small)) + 4), height: lineBody + 2 * lineSmall + 4)
+            mineCompact = width(l.plazaChipMyScoreCompact(now: 99, ifTaken: 99), .plaza(.small)) + 4
         }
     }
 
@@ -154,7 +157,8 @@ struct PlazaChipTableLayout: Equatable {
 
         // Tiles: at least as wide as their number plus 4 points, and tall enough for the number and the band under it.
         let tile = CGSize(width: max(snap(tileSize.width * u * f), snap(m.tileNumber + 4)), height: max(snap(tileSize.height * u * f), snap(m.lineSmall + 6)))
-        let myTile = CGSize(width: max(snap(myTileSize.width * u * f), snap(m.myTileNumber + 4)), height: max(snap(myTileSize.height * u * f), snap(m.lineBody + 7)))
+        // My tiles never shrink with the hands' factor: all my cards show, each as its own tile, down to this legible size.
+        let myTile = CGSize(width: max(snap(myTileSize.width * u * 0.8), snap(m.myTileNumber + 4)), height: max(snap(myTileSize.height * u * 0.8), snap(m.lineBody + 4)))
 
         // A seat box shrinks away from the table's middle (its outer edge stays put), so it gives way to its hand and to the other seats.
         func seatBox(_ i: Int, _ k: CGFloat) -> CGRect {
@@ -171,18 +175,31 @@ struct PlazaChipTableLayout: Equatable {
         let boxes = (0..<n).map { seatBox($0, fs) }
         // A hand shrinks toward its seat (the point of its full-size box nearest the seat's centre stays put), so it gives way to the middle.
         var hands = (0..<n).map { i -> CGRect in
-            let a = PlazaTableStage.angle(seat: i, of: n)
-            var full = i == 0 ? centred(CGPoint(x: stage.x(50), y: stage.y(69.8)), size(myHandSize))
-                : centred(CGPoint(x: stage.x(50 + 27.7 * cos(a)), y: stage.y(49.3 + 26.0 * sin(a))), size(handSize))
-            if i == 0 {   // right above my seat's box when that has shrunk to 0.62 (the seat boxes' usual factor at the smallest window)
-                let seat = seatBox(0, 0.62)
-                full.origin.y = max(full.minY, seat.minY - 1 - full.height)
+            if i == 0 {
+                // Mine lies in the bottom strip, left of my seat's box and right of the chat badge: room for up to twelve separate cards in two
+                // rows at `myTile`'s size, whatever the window.
+                let box = seatBox(0, fs)
+                let rowGap = max(1, myTile.height * 0.1), between = max(2, myTile.width * 0.3)
+                let height = snap(2 * myTile.height + rowGap + 1)
+                let wanted = 6 * myTile.width + 5 * between + 2
+                let top = max(0, min(box.maxY, viewport.height) - height)
+                // Left of the badge and of any seat box that reaches down into the strip (the lower side seats with many players).
+                var left = badge.maxX + 2
+                for j in 1..<max(1, n) {
+                    let other = seatBox(j, fs)
+                    if other.maxY > top - clearance, other.maxX <= box.minX { left = max(left, other.maxX + 2) }
+                }
+                let right = box.minX - 2
+                let width = max(0, min(wanted, right - left))
+                return rect(CGRect(x: right - width, y: top, width: width, height: height))
             }
+            let a = PlazaTableStage.angle(seat: i, of: n)
+            let full = centred(CGPoint(x: stage.x(50 + 27.7 * cos(a)), y: stage.y(49.3 + 26.0 * sin(a))), size(handSize))
             let seat = seatBox(i, 1)
             let anchor = CGPoint(x: min(max(seat.midX, full.minX), full.maxX), y: min(max(seat.midY, full.minY), full.maxY))
             return rect(CGRect(x: anchor.x + (full.minX - anchor.x) * f, y: anchor.y + (full.minY - anchor.y) * f, width: full.width * f, height: full.height * f))
         }
-        let mineSize = CGSize(width: snap(max(mineWidth * u * f, m.mineMin.width)), height: snap(max(max(mineHeight * u, 2 * m.lineBody + 4) * f, m.mineMin.height)))
+        let mineSize = CGSize(width: snap(max(mineWidth * u * f, m.mineMin.width, min(m.mineCompact, 15 * u))), height: snap(max(max(mineHeight * u, 2 * m.lineBody + 4) * f, m.mineMin.height)))
         var mine = rect(CGRect(x: stage.x(50) + (seatSize.width / 2 + 1) * u, y: stage.origin.y + stageH - 0.5 * u - mineSize.height,
                                width: mineSize.width, height: mineSize.height))
         if let corner {
@@ -275,7 +292,7 @@ struct PlazaChipTableLayout: Equatable {
         if limits.contains(.handFelt) {
             let rim = Self.rimWidth * stage.unit
             let rx = felt.width / 2 + rim, ry = felt.height / 2 + rim
-            for (i, h) in hands.enumerated() where i > 0 || corner == nil {
+            for (i, h) in hands.enumerated() where i > 0 {
                 for p in PlazaTableGeometry.corners(of: h) {
                     let dx = (p.x - felt.midX) / rx, dy = (p.y - felt.midY) / ry
                     if dx * dx + dy * dy > 1 { return false }
@@ -325,8 +342,8 @@ enum PlazaChipHand {
     /// The cards' tiles inside `area`, ascending: a run side by side (only its lowest counts), at most `maxRows` rows. When they do not fit,
     /// each run becomes one tile "12–14" (`PlazaChip.Shows.compressRuns`), then the tiles shrink by `shrinkStep` down to `minTileScale`
     /// (a tile is never narrower than its label plus 4), and last the tiles that still do not fit give way to one "+n" tile for the cards left
-    /// out. Rows are centred in the area; `measure` is the width of a label in the tile's font.
-    static func arrange(_ cards: [Int], current: Int?, in area: CGRect, tile: CGSize, measure: (String) -> CGFloat) -> [PlazaChipPiece] {
+    /// out. `mine` (my own hand) tries every card as its own tile first, shrinking the tiles, and folds runs only after that. Rows are centred in the area; `measure` is the width of a label in the tile's font.
+    static func arrange(_ cards: [Int], current: Int?, in area: CGRect, tile: CGSize, mine: Bool = false, measure: (String) -> CGFloat) -> [PlazaChipPiece] {
         let runs = PlazaChip.runs(cards)
         guard !runs.isEmpty else { return [] }
         let l = L(.ko)
@@ -338,6 +355,17 @@ enum PlazaChipHand {
             run.enumerated().map { Item(label: "\($1)", cards: [$1], counts: $0 == 0, rim: rimmed([$1]), startsRun: $0 == 0) }
         }
         if let pieces = flow(separate, in: area, tile: tile, scale: 1, measure: measure) { return pieces }
+        if mine {
+            // My cards: every one its own tile; the tiles shrink first and runs fold into "12–14" only when that is not enough.
+            for items in [separate, runs.map { run in Item(label: run.count == 1 ? "\(run[0])" : L(.ko).plazaChipRun(from: run[0], to: run[run.count - 1]), cards: run, counts: true, rim: rimmed(run), startsRun: true) }] {
+                var scale: CGFloat = 1
+                while true {
+                    if let pieces = flow(items, in: area, tile: tile, scale: scale, measure: measure) { return pieces }
+                    if scale - shrinkStep < minTileScale - 0.0001 { break }
+                    scale -= shrinkStep
+                }
+            }
+        }
         let folded = runs.map { run in
             Item(label: run.count == 1 ? "\(run[0])" : l.plazaChipRun(from: run[0], to: run[run.count - 1]), cards: run, counts: true, rim: rimmed(run), startsRun: true)
         }

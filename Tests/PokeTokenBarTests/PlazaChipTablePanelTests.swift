@@ -354,6 +354,30 @@ final class PlazaChipTablePanelTests: XCTestCase {
         }
     }
 
+    /// No number is ever cut: only a name may end with "…". My score breaks in two or turns compact before it would be cut.
+    func testNumbersAreNeverEllipsised() async throws {
+        for viewport in [narrow, mid] {
+            for (engine, graphics) in engines() {
+                for n in [2, 7] {
+                    let tag = "\(Int(viewport.width)) \(engine) n=\(n)"
+                    let r = Rig(viewport: viewport, scale: 2, board: Self.board(seats: n, hands: Self.hands("early", seats: n), note: "칩이 없어 가져가야 해요"))
+                    _ = r.panel.render(scale: 2, viewport: viewport, graphics: graphics)
+                    let numbers = r.panel.placed.items.filter { [.chips, .score, .state, .pot, .bar, .seconds, .tile, .mineChip, .mineScore, .take, .pass].contains($0.kind) }
+                    for item in numbers { XCTAssertFalse(item.text.contains("…"), "\(tag): \(item.kind) \(item.text) is cut") }
+                    let mine = r.panel.placed.items.filter { $0.kind == .mineScore }.map(\.text).joined(separator: " ")
+                    XCTAssertTrue(mine.contains("22"), "\(tag): my score shows: \(mine)")
+                    let chips = r.panel.placed.items.filter { $0.kind == .chips }
+                    XCTAssertEqual(chips.count, n - 1, "\(tag): every opponent's chip count shows")
+                    for c in chips { XCTAssertTrue(c.text.hasPrefix("×"), "\(tag): \(c.text)") }
+                }
+            }
+        }
+        let wideRig = Rig(viewport: narrow, scale: 2, board: Self.board(seats: 2, hands: Self.hands("early", seats: 2)))
+        _ = wideRig.panel.render(scale: 2, viewport: narrow, graphics: PlatformPlaza.graphics)
+        let score = wideRig.panel.placed.items.filter { $0.kind == .mineScore }.map(\.text)
+        XCTAssertTrue(score.joined(separator: " ").contains("51"), "at the real size the 'if taken' half shows: \(score)")
+    }
+
     // MARK: motion
 
     private func beats(_ seconds: TimeInterval, _ r: Rig) -> Int { Int((seconds / r.clock.interval).rounded(.up)) }
@@ -501,6 +525,17 @@ final class PlazaChipTablePanelTests: XCTestCase {
                 }
             }
         }
+    }
+
+    /// The plate is as big as its content, not as big as the middle: a short result at 960x640 takes less than the room it may have.
+    func testThePlateIsAsBigAsItsContent() async throws {
+        let lines = ["하늘님이 이겼어요!", "1등 하늘 31 − 9 = 22점", "스페이스나 Esc로 닫기"]
+        let r = Rig(viewport: wide, scale: 2, board: Self.board(seats: 3, turn: nil, mine: nil, bar: nil, center: .result(lines: lines)))
+        _ = r.panel.render(scale: 2, viewport: wide, graphics: PlatformPlaza.graphics)
+        let plate = try XCTUnwrap(r.panel.placed.plate), room = try XCTUnwrap(r.panel.placed.layout).result
+        XCTAssertLessThan(plate.height, room.height * 0.7, "\(plate) in \(room)")
+        XCTAssertTrue(room.contains(plate))
+        for row in r.panel.placed.items where row.kind == .plateRow || row.kind == .plateHead { XCTAssertTrue(plate.contains(row.frame), "\(row.text)") }
     }
 
     func testGuideTextBreaksAtSpacesOnly() async throws {

@@ -109,28 +109,6 @@ struct PlazaBerryBoard: Equatable {
     /// The centre plate and its rows as the last render drew them; the tests read it for overlap and wrapping.
     private(set) var plate: (frame: CGRect, rows: [PlateRow])?
 
-    /// `s` broken at spaces only, greedy by `width` of each candidate line; a word wider than a line breaks between its characters. The
-    /// engines' own `wrappedLines` also break between a digit and the Korean after it ("5 / 개면"), which the plate must not do.
-    static func wordLines(_ s: String, width: CGFloat, measure: (String) -> CGFloat) -> [String] {
-        var lines: [String] = [], current = ""
-        for word in s.split(separator: " ", omittingEmptySubsequences: true).map(String.init) {
-            let joined = current.isEmpty ? word : current + " " + word
-            if measure(joined) <= width { current = joined; continue }
-            if !current.isEmpty { lines.append(current); current = "" }
-            var rest = word[...]
-            while measure(String(rest)) > width, rest.count > 1 {
-                var cut = rest.startIndex
-                for i in rest.indices.dropFirst() where measure(String(rest[..<rest.index(after: i)])) <= width { cut = rest.index(after: i) }
-                if cut == rest.startIndex { cut = rest.index(after: rest.startIndex) }
-                lines.append(String(rest[..<cut]))
-                rest = rest[cut...]
-            }
-            current = String(rest)
-        }
-        if !current.isEmpty { lines.append(current) }
-        return lines.isEmpty ? [""] : lines
-    }
-
     // MARK: animation
 
     /// Clock beats at which each motion started.
@@ -367,7 +345,7 @@ struct PlazaBerryBoard: Equatable {
         // Every plate text breaks at spaces only (`wordLines`); the engines' own wrapping splits "5개면".
         typealias Row = (line: PlazaTextLine, piece: String, text: String, color: PlazaColor, magnify: CGFloat, kind: PlateRow.Kind)
         func wrapped(_ s: String, _ color: PlazaColor, _ kind: PlateRow.Kind) -> [Row] {
-            Self.wordLines(s, width: inner) { text.line($0, font: small).width }.map { (clipped(text.line($0, font: small)), $0, s, color, 1, kind) }
+            PlazaTableArt.wordLines(s, width: inner) { text.line($0, font: small).width }.map { (clipped(text.line($0, font: small)), $0, s, color, 1, kind) }
         }
         var ruleLines: [Row] = isResult ? [] : wrapped(rule, PlazaColor(hex: 0xDFE9EE), .rule)
         var tail: [Row] = []

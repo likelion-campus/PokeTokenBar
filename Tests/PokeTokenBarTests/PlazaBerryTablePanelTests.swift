@@ -498,9 +498,9 @@ final class PlazaBerryTablePanelTests: XCTestCase {
     }
 
     func testAWordWiderThanTheLineBreaksInsideItAndOnlyThen() async {
-        let wide = PlazaBerryTablePanel.wordLines("가나 다라마바사 아", width: 3) { CGFloat($0.count) }
+        let wide = PlazaTableArt.wordLines("가나 다라마바사 아", width: 3) { CGFloat($0.count) }
         XCTAssertEqual(wide, ["가나", "다라마", "바사", "아"])
-        XCTAssertEqual(PlazaBerryTablePanel.wordLines("a bb ccc", width: 5) { CGFloat($0.count) }, ["a bb", "ccc"])
-        XCTAssertEqual(PlazaBerryTablePanel.wordLines("", width: 5) { CGFloat($0.count) }, [""])
+        XCTAssertEqual(PlazaTableArt.wordLines("a bb ccc", width: 5) { CGFloat($0.count) }, ["a bb", "ccc"])
+        XCTAssertEqual(PlazaTableArt.wordLines("", width: 5) { CGFloat($0.count) }, [""])
     }
 }
