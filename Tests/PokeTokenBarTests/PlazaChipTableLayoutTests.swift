@@ -1,0 +1,145 @@
+import XCTest
+@testable import PokeTokenBar
+
+/// The chip pass table's geometry, its hands of number tiles and its turn bar: pure values, no drawing.
+@MainActor
+final class PlazaChipTableLayoutTests: XCTestCase {
+    private typealias Layout = PlazaChipTableLayout
+    private let viewports = [CGSize(width: 600, height: 372), CGSize(width: 760, height: 480), CGSize(width: 960, height: 640)]
+
+    func testBandsFollowTheMocks() async {
+        // hsl(h, 62 %, 42 %) in whole bytes: hue 140 (3), 70 (19) and 0 (35).
+        XCTAssertEqual(PlazaChip.bandColor(3), PlazaColor(hex: 0x29AE55))
+        XCTAssertEqual(PlazaChip.bandColor(19), PlazaColor(hex: 0x97AE29))
+        XCTAssertEqual(PlazaChip.bandColor(35), PlazaColor(hex: 0xAE2929))
+    }
+
+    func testTheBarLightsOneSegmentPerSecondAndTurnsRedAtFive() async {
+        typealias Bar = PlazaChipTurnBar
+        XCTAssertEqual(Bar.make(left: 15), Bar(lit: 15, low: false))
+        XCTAssertEqual(Bar.make(left: 14.01), Bar(lit: 15, low: false))
+        XCTAssertEqual(Bar.make(left: 14.0), Bar(lit: 14, low: false))
+        XCTAssertEqual(Bar.make(left: 5.01), Bar(lit: 6, low: false))
+        XCTAssertEqual(Bar.make(left: 5.0), Bar(lit: 5, low: true))
+        XCTAssertEqual(Bar.make(left: 0.2), Bar(lit: 1, low: true))
+        XCTAssertEqual(Bar.make(left: 0), Bar(lit: 0, low: true))
+        XCTAssertNil(Bar.make(left: nil))
+    }
+
+    // MARK: layout
+
+    private func engines() -> [(String, any PlazaTextEngine)] {
+        [("real", PlatformPlaza.graphics.text), ("1.5x", PlazaBerryTablePanelTests.EnlargedGraphics(factor: 1.5).text)]
+    }
+
+    /// The corner the open field and a three-line log take, as the controller computes it.
+    private func openCorner(_ viewport: CGSize, scale: CGFloat, text: any PlazaTextEngine) -> CGRect? {
+        let log = PlazaChatLog()
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        for i in 0..<3 { log.append(time: now, name: "나", text: "줄 \(i)", color: PlazaNameColor.palette[0]) }
+        log.isReduced = true
+        let panel = PlazaChatLogPanel(log: log)
+        panel.scrollIndicator.isDisabled = true
+        panel.inputHeight = PlazaTableChat.barHeight(text)
+        return PlazaTableChat.corner(viewport: viewport, text: text, fieldOpen: true, logHeight: panel.size(in: viewport, scale: scale, text: text).height)
+    }
+
+    private func measure(_ text: any PlazaTextEngine, mine: Bool) -> (String) -> CGFloat {
+        { text.line($0, font: .plaza(mine ? .body : .small)).width }
+    }
+
+    func testHandsNeverOverlapAtEverySize() async {
+        for viewport in viewports {
+            for scale: CGFloat in [1, 2] {
+                for (name, text) in engines() {
+                    for open in [false, true] {
+                        let corner = open ? openCorner(viewport, scale: scale, text: text) : nil
+                        for n in 2...7 {
+                            let tag = "\(Int(viewport.width))x\(Int(viewport.height)) @\(scale) \(name) \(open ? "open" : "closed") n=\(n)"
+                            let layout = Layout.make(viewport: viewport, seats: n, scale: scale, text: text, corner: corner)
+                            XCTAssertEqual(layout.seats.count, n, tag)
+                            for limit in Layout.Limit.allCases {
+                                XCTAssertTrue(layout.isClear(in: viewport, limits: [limit]), "\(tag): \(limit) fails")
+                            }
+                            XCTAssertTrue(layout.isClear(in: viewport, limits: Set(Layout.Limit.allCases)), tag)
+                            let window = CGRect(origin: .zero, size: viewport)
+                            XCTAssertTrue(window.contains(layout.mine), "\(tag): mine \(layout.mine) leaves the window")
+                            for s in layout.seats { XCTAssertTrue(window.contains(s.hand), "\(tag): hand \(s.hand) leaves the window") }
+                            XCTAssertEqual(layout.seats.map(\.box.midY).max(), layout.seats[0].box.midY, "\(tag): seat 0 is the lowest")
+                            XCTAssertTrue(layout.result.contains(layout.guide) && layout.result.contains(layout.pot), tag)
+                            XCTAssertGreaterThanOrEqual(layout.tile.width, measure(text, mine: false)("35") + 4, tag)
+                            XCTAssertGreaterThanOrEqual(layout.myTile.width, measure(text, mine: true)("35") + 4, tag)
+                            XCTAssertEqual(layout.centre.count, 3)
+                            if let corner {
+                                for r in [layout.mine, layout.seats[0].hand] {
+                                    XCTAssertFalse(r.intersects(corner), "\(tag): the corner \(corner) covers \(r)")
+                                }
+                            }
+                            // What the tiles do in every hand.
+                            var cases: [(String, [[Int]])] = [("four", Array(repeating: [4, 9, 10, 30], count: n))]
+                            for i in 0..<n {
+                                var odd = Array(repeating: [Int](), count: n), run = odd
+                                odd[i] = Array(stride(from: 3, through: 35, by: 2))
+                                run[i] = Array(3...26)
+                                cases += [("odd in \(i)", odd), ("run in \(i)", run)]
+                            }
+                            for (what, hands) in cases {
+                                for i in 0..<n {
+                                    let area = layout.seats[i].hand
+                                    let pieces = PlazaChipHand.arrange(hands[i], current: 20, in: area, tile: i == 0 ? layout.myTile : layout.tile,
+                                                                       measure: measure(text, mine: i == 0))
+                                    for (k, p) in pieces.enumerated() {
+                                        XCTAssertTrue(area.insetBy(dx: -0.01, dy: -0.01).contains(p.frame), "\(tag) \(what) seat \(i): \(p.label) \(p.frame) leaves \(area)")
+                                        XCTAssertLessThanOrEqual(measure(text, mine: i == 0)(p.label), p.frame.width - 2, "\(tag) \(what): \(p.label) is cut")
+                                        for q in pieces[(k + 1)...] { XCTAssertFalse(p.frame.intersects(q.frame), "\(tag) \(what): \(p.label) and \(q.label) overlap") }
+                                    }
+                                    XCTAssertEqual(pieces.isEmpty, hands[i].isEmpty, "\(tag) \(what)")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+            }
+
+    // MARK: hands
+
+    private let tile = CGSize(width: 20, height: 26)
+    private func chars(_ s: String) -> CGFloat { CGFloat(s.count) * 6 }
+    /// Three tiles wide, two rows tall.
+    private var area: CGRect { CGRect(x: 0, y: 0, width: 68, height: 60) }
+
+    func testAHandFoldsThenCompressesThenShrinksThenCounts() async {
+        let four = PlazaChipHand.arrange([12, 13, 14, 27], current: nil, in: area, tile: tile, measure: chars)
+        XCTAssertEqual(four.map(\.label), ["12", "13", "14", "27"])
+        XCTAssertEqual(four.map(\.counts), [true, false, false, true])
+        XCTAssertEqual(Set(four.map(\.frame.minY)).count, 2, "two rows")
+        let runs = PlazaChipHand.arrange([3, 4, 5, 6, 7, 20, 21, 22], current: nil, in: area, tile: tile, measure: chars)
+        XCTAssertEqual(runs.map(\.label), ["3–7", "20–22"])
+        XCTAssertEqual(runs.map(\.cards), [[3, 4, 5, 6, 7], [20, 21, 22]])
+        let scattered = PlazaChipHand.arrange(Array(stride(from: 3, through: 35, by: 2)), current: nil, in: area, tile: tile, measure: chars)
+        XCTAssertEqual(scattered.last?.label.first, "+")
+        XCTAssertEqual(scattered.last?.counts, false)
+        XCTAssertEqual(scattered.last.map { Int($0.label.dropFirst()) } ?? 0, scattered.last?.cards.count)
+        XCTAssertEqual(scattered.dropLast().flatMap(\.cards) + (scattered.last?.cards ?? []), Array(stride(from: 3, through: 35, by: 2)), "every card is in a tile")
+        XCTAssertEqual(scattered[0].frame.height, 26 * PlazaChipHand.minTileScale, accuracy: 0.01, "tiles shrank to the least")
+        // Shrinking comes before counting: five separate cards fit in three tiles by two rows once the tiles are smaller.
+        let five = PlazaChipHand.arrange([3, 6, 9, 12, 15, 18, 21], current: nil, in: CGRect(x: 0, y: 0, width: 68, height: 40), tile: tile, measure: chars)
+        XCTAssertFalse(five.contains { $0.label.hasPrefix("+") })
+        XCTAssertLessThan(five[0].frame.height, 26)
+    }
+
+    func testOnlyTheNeighboursOfTheCardAreRimmed() async {
+        func rims(_ cards: [Int], _ current: Int, _ a: CGRect? = nil) -> [String] {
+            PlazaChipHand.arrange(cards, current: current, in: a ?? area, tile: tile, measure: chars).filter(\.rim).map(\.label)
+        }
+        XCTAssertEqual(rims([12, 13, 14, 27], 26), ["27"])
+        XCTAssertEqual(rims([12, 13, 14, 27], 11), ["12"])
+        XCTAssertEqual(rims([12, 13, 14, 27], 15), ["14"])
+        let wide = CGRect(x: 0, y: 0, width: 70, height: 60)
+        XCTAssertEqual(rims([3, 4, 5, 6, 7, 12, 13, 14], 11, wide), ["12–14"])
+        XCTAssertEqual(rims([3, 4, 5, 6, 7, 12, 13, 14], 15, wide), ["12–14"])
+        XCTAssertEqual(rims([3, 4, 5, 6, 7, 12, 13, 14], 20, wide), [])
+    }
+}

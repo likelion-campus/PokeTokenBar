@@ -527,6 +527,10 @@ extension L {
     }
     /// Chip pass's name: the one string the game is called by (code and docs say chip).
     var plazaChipGameName: String { "싫어요, 아니 좋아요" }
+    /// A run of consecutive cards held as one tile: "12–14".
+    func plazaChipRun(from: Int, to: Int) -> String { "\(from)–\(to)" }
+    /// The last tile of a hand with no room for the rest: "+5" cards.
+    func plazaChipMore(_ n: Int) -> String { "+\(n)" }
     var plazaGameUnknownName: String { "새 미니게임" }
     func plazaGameRules(_ kind: PlazaGameKind) -> [String] {
         switch kind {
