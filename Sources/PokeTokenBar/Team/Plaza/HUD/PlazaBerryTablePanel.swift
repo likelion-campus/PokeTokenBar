@@ -555,7 +555,7 @@ struct PlazaBerryBoard: Equatable {
         }
         placedFrames = layout.seats.map(\.box)
 
-        // The chat bubbles at their seats: the plaza's bubble, one picture per text, toward the table's centre where there is room.
+        // The chat bubbles at their seats: the plaza's bubble, one picture per text, above the sprite where there is room.
         placedBubbles = []
         var bubblesUsed: Set<String> = []
         let dotsRow = min(max((layout.seats[0].box.width / 6.5).rounded(), 3), 8) + 2
@@ -563,15 +563,19 @@ struct PlazaBerryBoard: Equatable {
         let centre = CGPoint(x: layout.felt.midX, y: layout.felt.midY)
         for (i, seat) in layout.seats.enumerated() {
             guard let bubble = chat.bubbles[board.seats[i].id] else { continue }
-            let key = "\(scale) \(bubble.text)"
-            bubblesUsed.insert(key)
-            if bubblePictures[key] == nil {
-                bubblePictures[key] = PlazaChatBubble.image(text: bubble.text, scale: scale, graphics: graphics, maxLines: PlazaTableBubbles.maxLines)
+            func picture(width: CGFloat, tail: Bool) -> PlazaImage? {
+                let k = "\(scale) \(width) \(tail) \(bubble.text)"
+                bubblesUsed.insert(k)
+                if bubblePictures[k] == nil {
+                    bubblePictures[k] = PlazaChatBubble.image(text: bubble.text, scale: scale, graphics: graphics, maxLines: PlazaTableBubbles.maxLines,
+                                                              maxTextWidth: width, tail: tail)
+                }
+                return bubblePictures[k]
             }
-            guard let image = bubblePictures[key] else { continue }
-            let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
-            guard let frame = PlazaTableBubbles.place(size, seat: seat.box, centre: centre, avoid: avoid, within: CGRect(origin: .zero, size: viewport)) else { continue }
-            let snapped = CGRect(origin: CGPoint(x: snap(frame.minX, scale), y: snap(frame.minY, scale)), size: size)
+            guard let placed = PlazaTableBubbles.fit(seat: seat.box, centre: centre, avoid: avoid, within: CGRect(origin: .zero, size: viewport), size: { width, tail in
+                      picture(width: width, tail: tail).map { CGSize(width: CGFloat($0.width) / scale, height: CGFloat($0.height) / scale) }
+                  }), let image = picture(width: placed.width, tail: placed.tail) else { continue }
+            let snapped = CGRect(origin: CGPoint(x: snap(placed.frame.minX, scale), y: snap(placed.frame.minY, scale)), size: placed.frame.size)
             layers.append(.image(image, frame: snapped))
             placedBubbles.append((i, snapped))
         }
