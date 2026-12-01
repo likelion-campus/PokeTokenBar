@@ -168,8 +168,7 @@ import AppKit
 
     private func refreshLoud() {
         let l = L(.ko)
-        let placeholder = purpose == .quizWord ? l.plazaDrawWordPlaceholder
-            : isLoud ? l.plazaLoudPlaceholder : l.plazaChatPlaceholder
+        let placeholder = isLoud ? l.plazaLoudPlaceholder : l.plazaChatPlaceholder
         isChangingPlaceholder = true
         field.placeholderAttributedString = NSAttributedString(string: placeholder, attributes: [
             .font: PlazaResources.font(.body), .foregroundColor: NSColor.white.withAlphaComponent(0.6),

@@ -486,7 +486,7 @@ import WinSDK
 
     private func refreshCue() {
         let l = L(.ko)
-        cueText = purpose == .quizWord ? l.plazaDrawWordPlaceholder : bar.isLoud ? l.plazaLoudPlaceholder : l.plazaChatPlaceholder
+        cueText = bar.isLoud ? l.plazaLoudPlaceholder : l.plazaChatPlaceholder
         guard let e = editRaw else { return }
         _ = ptb_chat_edit_cue(e, WinStr.w(cueText))
     }

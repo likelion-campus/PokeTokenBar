@@ -304,6 +304,8 @@ struct PlazaGameEngine {
         var drawSeen: Double?
         var endSeen: Double?
         var drawerAbsentSince: Double?
+        /// The words drawn in this game so far that this Mac has seen (its own picks and each revealed result): a pick avoids them.
+        var used: Set<String> = []
     }
     fileprivate struct DrawSecret { var game: String; var turn: Int; var word: String }
     fileprivate var drawClock: DrawClock?
@@ -336,6 +338,8 @@ struct PlazaGameEngine {
     var joinableKinds: [PlazaGameKind] = PlazaGameKind.offered
     /// Draws the seed when I lock a game as its host.
     var makeSeed: () -> UInt64 = { UInt64.random(in: .min ... .max) }
+    /// Draws my word when my turn to draw comes (given the words already used in this game). Tests replace it.
+    var drawWord: (_ used: Set<String>) -> String = { PlazaDraw.pickWord(excluding: $0, roll: UInt64.random(in: .min ... .max)) }
 
     init(me: String) { self.me = me }
 
@@ -682,6 +686,7 @@ extension PlazaGameEngine {
         c.entrySeen = d.entryAt == nil ? nil : (c.entrySeen ?? t)
         c.drawSeen = d.drawAt == nil ? nil : (c.drawSeen ?? t)
         c.endSeen = s.endedAt == nil ? nil : (c.endSeen ?? t)
+        if let w = d.last?.word { c.used.insert(w) }
         drawClock = c
         if let w = secret, w.game != s.id || w.turn != d.turn || s.endedAt != nil { secret = nil }
     }
@@ -698,16 +703,6 @@ extension PlazaGameEngine {
     mutating func closeDrawRanking(now: Date) -> Bool {
         guard showsDrawRanking(now: now) else { return false }
         rankingClosed = state?.id
-        return true
-    }
-
-    /// The drawer's word. False (keep the field open) when it breaks the word rules or it is not my entry phase.
-    mutating func setWord(_ raw: String, now: Date) -> Bool {
-        guard isDrawer, let s = state, let word = PlazaDraw.word(raw),
-              let next = PlazaDraw.wordSet(s, by: me, at: now.timeIntervalSince1970), let d = s.draw else { return false }
-        state = next
-        secret = DrawSecret(game: s.id, turn: d.turn, word: word)
-        observeDraw(now: now)
         return true
     }
 
@@ -779,7 +774,8 @@ extension PlazaGameEngine {
             let since = lackSince ?? t
             lackSince = since
             if t - since >= PlazaBomb.absenceGrace {
-                state = PlazaDraw.ended(s, word: myWord, solver: nil, playing: playing, at: t)
+                // A word picked for a turn that never reached drawing is not published.
+                state = PlazaDraw.ended(s, word: d.drawAt != nil ? myWord : nil, solver: nil, playing: playing, at: t)
                 lackSince = nil
                 observeDraw(now: now)
             }
@@ -787,11 +783,17 @@ extension PlazaGameEngine {
         }
         lackSince = nil
         if who == me {
-            if d.entryAt == nil, d.drawAt == nil {
-                if introLeft(d, c, t) <= 0, let next = PlazaDraw.opened(s, by: me, at: t) { state = next }
-            } else if d.drawAt == nil {
-                if t - (c.entrySeen ?? t) >= PlazaDraw.wordSeconds {
-                    state = PlazaDraw.ended(s, word: nil, solver: nil, playing: playing, at: t)
+            if d.drawAt == nil {
+                // The word is picked as the turn comes, so I can read it during the intro; drawing opens the moment the intro is over.
+                if myWord == nil {
+                    let word = drawWord(c.used)
+                    secret = DrawSecret(game: s.id, turn: d.turn, word: word)
+                    drawClock?.used.insert(word)
+                }
+                if introLeft(d, c, t) <= 0 {
+                    var next = s
+                    if d.entryAt == nil, let opened = PlazaDraw.opened(next, by: me, at: t) { next = opened }
+                    if let set = PlazaDraw.wordSet(next, by: me, at: t) { state = set }
                 }
             } else if let word = myWord {
                 let elapsed = t - (c.drawSeen ?? t)

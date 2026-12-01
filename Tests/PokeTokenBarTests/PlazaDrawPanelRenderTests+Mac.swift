@@ -189,6 +189,7 @@ import CoreText
         let feet = [l.plazaDrawHintLater(seconds: 30), l.plazaDrawHintLetters(12), l.plazaDrawResultSolved(word: word, solver: "민수"),
                     l.plazaDrawResultPoints(solver: "민수", solverPoints: PlazaDraw.guessPoints, drawer: "지은", drawerPoints: PlazaDraw.drawerPoints),
                     l.plazaDrawResultTimeout(word: word)]
+        let longest = PlazaDraw.words.max { $0.count < $1.count } ?? word   // the widest cover my own turn can show
         var wrapped = 0
         for (viewport, scale) in [(narrow, CGFloat(1)), (narrow, 1.25), (narrow, 2), (CGSize(width: 720, height: 450), 2), (CGSize(width: 800, height: 500), 1), (wide, 2)] {
             let r = Rig(viewport: viewport, scale: scale, board: nil, full: true)
@@ -196,7 +197,7 @@ import CoreText
                 PlazaDrawBoard(head: l.plazaDrawHead(turn: 3, of: 6, drawer: "민수"), time: l.plazaDrawTime(seconds: 20), cover: cover, foot: .lines(foot), canDraw: false)
             }
             for seconds in 1...Int(PlazaDraw.wordSeconds) {
-                for cover in [l.plazaDrawMyEntry(seconds: seconds), l.plazaDrawMyEntryAfterChat(seconds: seconds), l.plazaDrawMyEntryAfterWindow(seconds: seconds),
+                for cover in [l.plazaDrawMyTurn(word: longest), l.plazaDrawNextWord(word: longest, seconds: seconds),
                               l.plazaDrawOtherEntry(nickname: "민수", seconds: seconds), l.plazaDrawNext(nickname: nil, seconds: seconds),
                               l.plazaDrawNext(nickname: "민수", seconds: seconds)] {
                     r.model.board = board(cover: cover, foot: [])

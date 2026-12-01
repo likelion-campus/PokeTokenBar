@@ -31,6 +31,7 @@ final class PlazaDrawEngineTests: XCTestCase {
             engines = Dictionary(uniqueKeysWithValues: ids.map { id in
                 var e = PlazaGameEngine(me: id)
                 e.makeSeed = { seed }
+                e.drawWord = { _ in "사과" }
                 return (id, e)
             })
             self.skew = skew
@@ -108,29 +109,28 @@ final class PlazaDrawEngineTests: XCTestCase {
         return room.base
     }
 
-    /// Steps until the current drawer's word field is open. Returns the drawer.
-    private func untilEntry(_ room: inout Room) -> String {
+    /// Steps until the current drawer is drawing (its word is picked and drawing opens as soon as the intro is over). Returns the drawer.
+    private func untilDrawing(_ room: inout Room) -> String {
         for _ in 0..<60 {
-            if let d = room.drawerID(), room[d].state?.draw?.entryAt != nil, room[d].state?.draw?.drawAt == nil { return d }
+            if let d = room.drawerID(), room[d].state?.draw?.drawAt != nil { return d }
             room.step(1)
         }
-        XCTFail("the word field never opened")
+        XCTFail("the drawing never opened")
         return room.live[0]
     }
 
-    /// Plays turns until the game ends: each drawer sets the word, the next joined player in id order guesses it 5 s later.
+    /// Plays turns until the game ends: each drawer draws, the next joined player in id order guesses it 5 s later.
     private func play(_ room: inout Room, results: inout [Int: PlazaDrawState.Result]) {
         for _ in 0..<400 {
             for id in room.live { if let r = room[id].state?.draw?.last { results[r.turn] = r } }
             if room.live.allSatisfy({ room[$0].state?.endedAt != nil }) { return }
             guard let d = room.drawerID() else { room.step(1); continue }
-            guard let draw = room[d].state?.draw, draw.entryAt != nil, draw.drawAt == nil else { room.step(1); continue }
-            XCTAssertTrue(room[d].setWord(word, now: room.now(d)))
+            guard room[d].state?.draw?.drawAt != nil else { room.step(1); continue }
             room.step(5)
             let playing = Set(room.live.filter { room[$0].joined != nil && !room.notJoining.contains($0) })
             let sorted = playing.sorted()
             let guesser = sorted[(sorted.firstIndex(of: d)! + 1) % sorted.count]
-            XCTAssertTrue(room[d].guess(word, from: guesser, now: room.now(d), playing: playing))
+            XCTAssertTrue(room[d].guess(room[d].myWord ?? word, from: guesser, now: room.now(d), playing: playing))
             room.step()
         }
         XCTFail("the game never ended")
@@ -169,13 +169,13 @@ final class PlazaDrawEngineTests: XCTestCase {
         var room = Room(["a", "b", "c"], skew: ["a": 14, "b": -45, "c": 0], seed: seed)
         let lockedAt = start(&room)
         var first: String?
-        for _ in 0..<8 where first == nil || room[first!].state?.draw?.entryAt == nil {
+        for _ in 0..<8 where first == nil || room[first!].state?.draw?.drawAt == nil {
             first = first ?? room.drawState?.order[0]
             room.step(1)
         }
         XCTAssertEqual(first, "b", "the first drawer's clock is the slow one")
-        XCTAssertNotNil(room["b"].state?.draw?.entryAt)
-        XCTAssertLessThanOrEqual(room.base - lockedAt, 4, "its field opens within 4 s of the lock on the shared time")
+        XCTAssertNotNil(room["b"].state?.draw?.drawAt)
+        XCTAssertLessThanOrEqual(room.base - lockedAt, 4, "its drawing opens within 4 s of the lock on the shared time")
         var results: [Int: PlazaDrawState.Result] = [:]
         play(&room, results: &results)
         XCTAssertEqual(results.count, plainResults.count)
@@ -188,24 +188,10 @@ final class PlazaDrawEngineTests: XCTestCase {
 
     // MARK: - One turn
 
-    func testNoWordInTwentySecondsPassesTheTurn() {
-        var room = Room(["a", "b", "c"])
-        start(&room)
-        _ = untilEntry(&room)
-        room.step(19)
-        XCTAssertEqual(room.drawState?.turn, 0)
-        room.step(1)
-        XCTAssertEqual(room.drawState?.turn, 1)
-        XCTAssertNil(room.drawState?.last?.word)
-        XCTAssertNil(room.drawState?.last?.solver)
-        XCTAssertEqual(room.drawState?.scores.values.reduce(0, +), 0)
-    }
-
     func testSixtySecondsOfDrawingEndsWithTheWordShown() {
         var room = Room(["a", "b", "c"])
         start(&room)
-        let d = untilEntry(&room)
-        XCTAssertTrue(room[d].setWord(word, now: room.now(d)))
+        let d = untilDrawing(&room)
         room.step(59)
         XCTAssertEqual(room.drawState?.turn, 0)
         room.step(1)
@@ -217,8 +203,7 @@ final class PlazaDrawEngineTests: XCTestCase {
     func testHintsArePublishedAtThirtyAndFortyFiveSeconds() {
         var room = Room(["a", "b", "c"])
         start(&room)
-        let d = untilEntry(&room)
-        XCTAssertTrue(room[d].setWord(word, now: room.now(d)))
+        let d = untilDrawing(&room)
         let watcher = room.live.first { $0 != d }!
         room.step(29)
         XCTAssertNil(room[watcher].state?.draw?.letters)
@@ -234,8 +219,7 @@ final class PlazaDrawEngineTests: XCTestCase {
     func testAGuessFromSomeoneNotPlayingIsIgnored() {
         var room = Room(["a", "b", "c"])
         start(&room)
-        let d = untilEntry(&room)
-        XCTAssertTrue(room[d].setWord(word, now: room.now(d)))
+        let d = untilDrawing(&room)
         room.step(3)
         let before = room[d].state
         XCTAssertFalse(room[d].guess(word, from: "z", now: room.now(d), playing: ["a", "b", "c"]))
@@ -248,8 +232,7 @@ final class PlazaDrawEngineTests: XCTestCase {
     func testTheWordStaysOnTheDrawersMachineUntilTheTurnEnds() throws {
         var room = Room(["a", "b", "c"])
         start(&room)
-        let d = untilEntry(&room)
-        XCTAssertTrue(room[d].setWord(word, now: room.now(d)))
+        let d = untilDrawing(&room)
         room.step(10)
         XCTAssertEqual(room[d].myWord, word)
         XCTAssertTrue(room[d].blocksOwnLine("이건 \(word) 야"))
@@ -263,9 +246,108 @@ final class PlazaDrawEngineTests: XCTestCase {
         room.step()
         for id in room.live {
             XCTAssertEqual(room[id].state?.draw?.last?.word, word)
-            XCTAssertNil(room[id].myWord)
+            XCTAssertEqual(room[id].myWord != nil, room[id].isDrawer, "only the next drawer holds a word, picked in its intro")
         }
+        XCTAssertNil(room[d].myWord)
         XCTAssertFalse(room[d].blocksOwnLine(word), "the turn is over")
+    }
+
+    // MARK: - The word is picked, not typed
+
+    func testMyWordIsPickedInMyIntroAndDrawingOpensWhenTheIntroEnds() {
+        var room = Room(["a", "b", "c"])
+        start(&room)
+        let d = room.drawState!.order[0]
+        for _ in 0..<3 where room[d].myWord == nil { room.step(1) }
+        let pickedState = room[d].state
+        XCTAssertEqual(room[d].myWord, word, "my word is mine while the countdown still runs")
+        XCTAssertNil(pickedState?.draw?.entryAt, "nothing shared changed with the pick")
+        XCTAssertNil(pickedState?.draw?.drawAt)
+        for id in room.live where id != d { XCTAssertNil(room[id].myWord, "\(id) knows no word") }
+        let stepBefore = pickedState!.draw!.step
+        while room[d].state?.draw?.drawAt == nil, room.base < 1_800_001_000 { room.step(1) }
+        let drawn = room[d].state!.draw!
+        XCTAssertNotNil(drawn.entryAt)
+        XCTAssertNotNil(drawn.drawAt)
+        XCTAssertEqual(drawn.step, stepBefore + 2, "opened, then the word set, both on the intro's last tick")
+        XCTAssertEqual(room[d].myWord, word)
+        for id in room.live { XCTAssertEqual(room[id].state?.draw?.drawAt, drawn.drawAt, "\(id) saw drawing start") }
+    }
+
+    func testNoWordIsDrawnTwiceInOneGame() {
+        var room = Room(["a", "b", "c"])
+        for id in room.live { room.engines[id]!.drawWord = { used in PlazaDraw.pickWord(excluding: used, roll: 0) } }
+        start(&room)
+        var results: [Int: PlazaDrawState.Result] = [:]
+        play(&room, results: &results)
+        XCTAssertEqual(results.count, 6)
+        let words = results.values.compactMap(\.word)
+        XCTAssertEqual(words.count, 6)
+        XCTAssertEqual(Set(words).count, 6, "roll 0 alone would repeat the first word: \(words)")
+    }
+
+    func testAWordPickedForATurnThatNeverReachedDrawingIsNotPublished() {
+        var room = Room(["a", "b"])
+        start(&room, host: "a")
+        let d = room.drawState!.order[0], other = d == "a" ? "b" : "a"
+        for _ in 0..<3 where room[d].myWord == nil { room.step(1) }
+        XCTAssertNotNil(room[d].myWord)
+        XCTAssertNil(room[d].state?.draw?.drawAt, "still in the intro")
+        room.engines[other]!.leave(now: room.now(other), present: room.present(for: other))
+        room.step(1)
+        room.step(Int(PlazaBomb.absenceGrace) + 1)
+        XCTAssertNotNil(room[d].state?.endedAt, "the game ended for lack of players")
+        XCTAssertNil(room[d].state?.draw?.last?.word, "the unseen word stays secret")
+        XCTAssertNil(room[d].myWord)
+    }
+
+    /// An older app's drawer types a word: it sits in the entry phase. Its states are made with the pure rules here, since no engine
+    /// of this build ticks into them.
+    func testAWatchingMachineFollowsAnOlderDrawersEntryAndSkippedTurn() {
+        var room = Room(["a", "b", "c"])
+        start(&room)
+        let d = room.drawState!.order[0]
+        room.frozen = [d]
+        XCTAssertNil(room[d].state?.draw?.drawAt)
+        room.step(Int(PlazaGame.countdownSeconds) + 1)
+        XCTAssertNil(room["a"].state?.draw?.entryAt, "the frozen drawer wrote nothing")
+        let watcher = room.live.first { $0 != d }!
+        func feed(_ next: PlazaGameState?) {
+            for id in room.live { _ = room.engines[id]!.learn(next!, from: d, now: room.now(id)) }
+        }
+        feed(PlazaDraw.opened(room[watcher].state!, by: d, at: room.base))
+        assertPhase(room, "entry", about: PlazaDraw.wordSeconds)
+        let view = PlazaGameView.make(engine: room[watcher], now: room.now(watcher), joinedCount: 3, canPlay: true, flash: nil, name: { $0 })
+        XCTAssertEqual(view.board?.cover, L(.ko).plazaDrawOtherEntry(nickname: d, seconds: Int(PlazaDraw.wordSeconds)))
+        room.step(5)
+        assertPhase(room, "entry", about: PlazaDraw.wordSeconds - 5)
+        feed(PlazaDraw.wordSet(room[watcher].state!, by: d, at: room.base))
+        assertPhase(room, "drawing", about: PlazaDraw.drawSeconds)
+        feed(PlazaDraw.ended(room[watcher].state!, word: nil, solver: nil, playing: Set(room.live), at: room.base))
+        assertPhase(room, "reveal", about: PlazaDraw.revealSeconds)
+        let after = PlazaGameView.make(engine: room[watcher], now: room.now(watcher), joinedCount: 3, canPlay: true, flash: nil, name: { $0 })
+        XCTAssertEqual(after.board?.foot, .lines([L(.ko).plazaDrawResultUnknown, L(.ko).plazaDrawResultNoPoints]))
+    }
+
+    func testTheDrawersCoverNeverAsksForTypingAndShowsTheWord() {
+        var room = Room(["a", "b", "c"])
+        start(&room)
+        let d = room.drawState!.order[0]
+        room.frozen = [d]
+        func cover() -> String? {
+            PlazaGameView.make(engine: room[d], now: room.now(d), joinedCount: 3, canPlay: true, flash: nil, name: { $0 }).board?.cover
+        }
+        let l = L(.ko)
+        XCTAssertEqual(room[d].myWord, word, "test precondition: picked in the intro")
+        XCTAssertEqual(cover(), l.plazaDrawNextWord(word: word, seconds: Int(PlazaGame.countdownSeconds)))
+        // The one frame of the entry phase my own tick leaves (an engine that is not ticked stays in it).
+        room.step(Int(PlazaGame.countdownSeconds) + 1)
+        _ = room.engines[d]!.learn(PlazaDraw.opened(room[d].state!, by: d, at: room.base), now: room.now(d))
+        guard case .entry? = room[d].drawPhase(now: room.now(d)) else { return XCTFail("not in the entry phase") }
+        XCTAssertEqual(cover(), l.plazaDrawMyTurn(word: word))
+        for text in [l.plazaDrawNextWord(word: word, seconds: 3), l.plazaDrawMyTurn(word: word), l.plazaDrawNext(nickname: nil, seconds: 3)] {
+            XCTAssertFalse(text.contains("쓰고") || text.contains("Enter") || text.contains("입력"), text)
+        }
     }
 
     // MARK: - The referee
@@ -273,15 +355,14 @@ final class PlazaDrawEngineTests: XCTestCase {
     func testADrawerWhoSleptDoesNotEndTheGameForEveryone() {
         var room = Room(["a", "b", "c"])
         start(&room)
-        let d = untilEntry(&room)
-        XCTAssertTrue(room[d].setWord(word, now: room.now(d)))
+        let d = untilDrawing(&room)
         room.step(2)
         let beforeSleep = room[d].state
         room.cutOff = [d]
         room.step(40)
         XCTAssertEqual(room[d].state, beforeSleep, "it wrote nothing while cut off")
         let other = room.live.first { $0 != d }!
-        XCTAssertGreaterThanOrEqual(room[other].state?.draw?.turn ?? 0, 2, "the referee ended its turn and two more passed")
+        XCTAssertGreaterThanOrEqual(room[other].state?.draw?.turn ?? 0, 1, "the referee ended its turn")
         XCTAssertNil(room[other].state?.endedAt)
         XCTAssertNil(room[other].state?.draw?.last?.solver)
         room.cutOff = []
@@ -293,8 +374,7 @@ final class PlazaDrawEngineTests: XCTestCase {
     func testTheDrawerAndTheRefereeEndingAtOnceAgree() {
         var room = Room(["a", "b", "c"])
         start(&room)
-        let d = untilEntry(&room)
-        XCTAssertTrue(room[d].setWord(word, now: room.now(d)))
+        let d = untilDrawing(&room)
         room.step(2)
         let others = room.live.filter { $0 != d }
         let referee = others[0], guesser = others[1]
@@ -318,11 +398,10 @@ final class PlazaDrawEngineTests: XCTestCase {
     func testADrawerMissingForAMomentLosesOneTurnNotTheGame() {
         var room = Room(["a", "b", "c"])
         start(&room)
-        let d = untilEntry(&room)
+        let d = untilDrawing(&room)
         let order = room.drawState!.order
         let missing = order[1]
         XCTAssertNotEqual(missing, d)
-        XCTAssertTrue(room[d].setWord(word, now: room.now(d)))
         room.step(3)
         room.notJoining = [missing]
         let guesser = room.live.first { $0 != d && $0 != missing }!
@@ -398,8 +477,7 @@ final class PlazaDrawEngineTests: XCTestCase {
     func testASleeperThatWakesStillConnectedDoesNotUndoTheGame() {
         var room = Room(["a", "b", "c"])
         start(&room)
-        let d = untilEntry(&room)
-        XCTAssertTrue(room[d].setWord(word, now: room.now(d)))
+        let d = untilDrawing(&room)
         room.step(2)
         let staleJoins = room.joins(for: d), stalePresent = room.present(for: d)
         room.gone = [d]   // asleep: not ticked, hears nobody, and the others do not see it
@@ -441,7 +519,7 @@ final class PlazaDrawEngineTests: XCTestCase {
     func testAClosedPlazasFrozenQuizNeverBringsAFinishedGameBack() {
         var room = Room(["a", "b", "c"])
         start(&room)
-        _ = untilEntry(&room)
+        _ = untilDrawing(&room)
         room.engines["c"]!.leave(now: room.now("c"), present: room.present(for: "c"))
         room.closed = ["c"]   // its last copy (a running quiz) is still heard by everyone
         XCTAssertNil(room["c"].joined)
@@ -580,7 +658,7 @@ final class PlazaDrawEngineTests: XCTestCase {
     func testAQuizNobodyPlaysIsDroppedAfterFiveSecondsAndStaysGone() {
         var room = Room(["a", "b", "c", "d"])
         start(&room, notJoining: ["d"])
-        _ = untilEntry(&room)
+        _ = untilDrawing(&room)
         room.step(2)
         XCTAssertNotNil(room["d"].state?.draw, "the watcher holds the running quiz")
         // Every player closes the plaza. a had left the game itself and reopens (a fresh watcher of its own stale copy).
@@ -617,7 +695,7 @@ final class PlazaDrawEngineTests: XCTestCase {
     func testADroppedQuizComesBackWhenItsPlayersAreHeardAgain() {
         var room = Room(["a", "b", "c", "d", "e"])
         start(&room, notJoining: ["d", "e"])
-        _ = untilEntry(&room)
+        _ = untilDrawing(&room)
         let id = room["d"].state!.id
         // d hears only e, a non-player that relays the running copy: for 6 s no player of the game is in d's view.
         room.views["d"] = .init(present: ["e"], heard: ["e"])
@@ -654,7 +732,7 @@ final class PlazaDrawEngineTests: XCTestCase {
     func testAPlayerThatHearsALeaverButNotTheOtherPlayerWritesNothingAndStepsOut() {
         var room = Room(["a", "b", "c"])
         start(&room)
-        _ = untilEntry(&room)
+        _ = untilDrawing(&room)
         room.engines["c"]!.leave(now: room.now("c"), present: room.present(for: "c"))   // c closed the plaza, still connected
         room.step(1)
         let id = room["a"].state!.id
@@ -684,7 +762,7 @@ final class PlazaDrawEngineTests: XCTestCase {
         var room = Room(["a", "b", "c", "d"])
         start(&room, notJoining: ["d"])
         let id = room["c"].state!.id
-        _ = untilEntry(&room)
+        _ = untilDrawing(&room)
         room.views["c"] = .init(present: ["d"], heard: ["d"])
         let wrote = room.wrote["c"] ?? 0
         room.step(9)
@@ -702,7 +780,7 @@ final class PlazaDrawEngineTests: XCTestCase {
     func testTeammatesHeardByHelloBeforeTheirPresenceDoNotEndTheGame() {
         var room = Room(["a", "b", "c"])
         start(&room)
-        _ = untilEntry(&room)
+        _ = untilDrawing(&room)
         room.views["c"] = .init(present: [], heard: ["a", "b"])
         room.step(1)
         room.views["c"] = nil
@@ -714,7 +792,7 @@ final class PlazaDrawEngineTests: XCTestCase {
     func testTheGameEndsThreeSecondsAfterTheOtherPlayerLeftIt() {
         var room = Room(["a", "b"])
         start(&room, host: "a")
-        _ = untilEntry(&room)
+        _ = untilDrawing(&room)
         room.engines["b"]!.leave(now: room.now("b"), present: room.present(for: "b"))
         XCTAssertNil(room["b"].joined)
         room.step()
@@ -749,11 +827,8 @@ final class PlazaDrawEngineTests: XCTestCase {
         var room = Room(["a", "b", "c"], skew: ["a": 14, "b": -45, "c": 0], seed: seed)
         start(&room)
         assertPhase(room, "countdown", about: PlazaGame.countdownSeconds)
-        let d = untilEntry(&room)
+        let d = untilDrawing(&room)
         XCTAssertEqual(d, "b")
-        assertPhase(room, "entry", about: PlazaDraw.wordSeconds)
-        XCTAssertTrue(room[d].setWord(word, now: room.now(d)))
-        room.step()
         assertPhase(room, "drawing", about: PlazaDraw.drawSeconds)
         room.step(30)
         assertPhase(room, "drawing", about: PlazaDraw.drawSeconds - 30)
@@ -808,10 +883,12 @@ final class PlazaDrawEngineTests: XCTestCase {
         start(&room, host: "a")
         let opened = room["a"].state!.opensAt
         XCTAssertEqual(room.drawState?.order.count, 8)
+        // The newest turn any machine holds: a cut-off drawer's own copy stays on its turn, and one that just came back lags until it hears.
+        func running() -> PlazaDrawState? { room.live.compactMap { room[$0].state?.draw }.max { $0.turn < $1.turn } }
         for _ in 0..<8 {
-            guard let turn = room.drawState?.turn, let d = room.drawState?.order[safe: turn] else { break }
+            guard let turn = running()?.turn, let d = running()?.order[safe: turn] else { break }
             room.cutOff = [d]
-            for _ in 0..<30 where room.drawState?.turn == turn && room.live.contains(where: { room[$0].state?.endedAt == nil }) { room.step(1) }
+            for _ in 0..<30 where running()?.turn == turn && room.live.contains(where: { room[$0].state?.endedAt == nil }) { room.step(1) }
         }
         room.cutOff = []
         room.step(2)
@@ -833,7 +910,7 @@ final class PlazaDrawEngineTests: XCTestCase {
     func testTheRankingIsNotShownBeforeTheEndAndNeverForABombGame() {
         var room = Room(["a", "b", "c"])
         start(&room)
-        _ = untilEntry(&room)
+        _ = untilDrawing(&room)
         for id in room.live {
             XCTAssertFalse(room[id].showsDrawRanking(now: room.now(id)), id)
             XCTAssertFalse(room[id].closeDrawRanking(now: room.now(id)), "nothing to close")

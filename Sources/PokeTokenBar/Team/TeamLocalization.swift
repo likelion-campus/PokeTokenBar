@@ -558,7 +558,7 @@ extension L {
     func plazaGameRules(_ kind: PlazaGameKind) -> [String] {
         switch kind {
         case .bomb: ["폭탄은 몸통박치기(C)로 넘길 수 있어요", "터질 때 들고 있으면 탈락!", "마지막 한 명이 이겨요 · 한 판 1~3분"]
-        case .draw: ["돌아가며 한 명씩 제시어를 정해 그림으로 그려요", "나머지는 한마디(Enter)로 맞혀요 · 맞히면 +10점, 그린 사람 +5점", "그림에 글자·숫자로 정답을 쓰면 반칙! · 한 판 2~12분"]
+        case .draw: ["돌아가며 한 명씩 무작위 제시어를 그림으로 그려요", "나머지는 한마디(Enter)로 맞혀요 · 맞히면 +10점, 그린 사람 +5점", "그림에 글자·숫자로 정답을 쓰면 반칙! · 한 판 2~12분"]
         case .berry: ["탁자에 보이는 같은 열매가 딱 5개면 스페이스로 종을 쳐요", "가장 먼저 치면 +1점, 잘못 치면 −1점이고 1초 쉬어요", "먼저 5점을 내면 이겨요 · 한 판 1~2분"]
         case .chip: ["카드를 가져가거나(Y) 칩 1개를 내고 넘겨요(N)", "카드 숫자는 벌점, 칩은 1개에 −1점 · 이어진 숫자는 가장 작은 것만 세요", "점수가 가장 낮으면 우승 · 한 판 4~6분"]
         }
@@ -627,9 +627,8 @@ extension L {
         "차례 \(turn)/\(total) · " + (drawer.map { "그리는 사람 \($0)" } ?? "내가 그려요")
     }
     func plazaDrawTime(seconds: Int) -> String { "⏱ \(seconds)" }
-    func plazaDrawMyEntry(seconds: Int) -> String { "내 차례! 아래에 제시어를 쓰고 Enter · \(seconds)초" }
-    func plazaDrawMyEntryAfterChat(seconds: Int) -> String { "내 차례! 채팅 칸을 닫으면(Esc) 제시어 칸이 열려요 · \(seconds)초" }
-    func plazaDrawMyEntryAfterWindow(seconds: Int) -> String { "내 차례! 열린 창을 닫으면 제시어 칸이 열려요 · \(seconds)초" }
+    /// My turn's first frame, when drawing is about to open.
+    func plazaDrawMyTurn(word: String) -> String { "내 차례! 제시어 \"\(word)\"" }
     func plazaDrawOtherEntry(nickname: String, seconds: Int) -> String { "\(nickname)님이 제시어를 정하고 있어요 · \(seconds)초" }
     var plazaDrawMyDrawing: String { "글자 없이 그림으로만 그리세요" }
     var plazaDrawOtherDrawing: String { "Enter로 정답을 말해요" }
@@ -647,6 +646,8 @@ extension L {
     func plazaDrawNext(nickname: String?, seconds: Int) -> String {
         nickname.map { "다음은 \($0)님 차례 · \(seconds)초" } ?? "다음은 내 차례 · \(seconds)초"
     }
+    /// Over my own empty canvas while I wait: the word I will draw.
+    func plazaDrawNextWord(word: String, seconds: Int) -> String { "다음은 내 차례 · 제시어 \"\(word)\" · \(seconds)초" }
     /// The name line while the quiz runs. A teammate who is not playing is told what is going on; a player sees the scores only.
     func plazaDrawStatus(scores: [(name: String, score: Int)], watching: Bool) -> String {
         let list = scores.map { "\($0.name) \($0.score)" }.joined(separator: " · ")
@@ -657,7 +658,6 @@ extension L {
     func plazaDrawRecruiting(players: Int, seconds: Int) -> String { plazaRecruitingOf(players: players, of: PlazaDraw.maxPlayers, seconds: seconds) }
     func plazaRecruitingOf(players: Int, of cap: Int, seconds: Int) -> String { "참가 \(players)/\(cap)명 · \(seconds)초 뒤 시작" }
     var plazaDrawFull: String { "자리가 찼어요" }
-    var plazaDrawWordInvalid: String { "제시어는 글자나 숫자 1~12자로 써 주세요" }
     var plazaDrawOwnWordBlocked: String { "제시어가 들어 있는 말은 보낼 수 없어요" }
     var plazaDrawRight: String { "정답!" }
     /// What everyone but the solver reads when a turn is solved.
@@ -755,7 +755,6 @@ extension L {
     var plazaEggName: String { "알" }
     var plazaAwaySuffix: String { "zZ" }
     var plazaChatPlaceholder: String { "한마디 (Enter 전송, Tab 확성기, Esc 취소)" }
-    var plazaDrawWordPlaceholder: String { "제시어 (12자까지)" }
     var plazaLoudPlaceholder: String { "📢 확성기: 광장 밖 팀원도 알림 (Tab 끄기)" }
     var plazaLoudTooSoon: String { "확성기는 1분에 한 번만 쓸 수 있어요" }
     var plazaChatEmoji: String { "이모지" }

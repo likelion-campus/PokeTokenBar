@@ -65,11 +65,11 @@ struct PlazaOverlayBindings {
     var diagnostics: (occlusionVisible: Bool?, isKey: Bool?) { get }
 }
 
-/// What the one-line field asks for: a chat line, or the secret word of the drawing quiz (12 characters, no megaphone,
-/// no emoji panel).
+/// What the one-line field asks for. A chat line is the only thing left (the drawing quiz used to ask for a word here); the type stays
+/// so the fields' per-purpose checks do not have to go with it.
 enum PlazaChatInputPurpose: Equatable, Sendable {
-    case chat, quizWord
-    var maxCharacters: Int { self == .chat ? TeamChat.maxCharacters : 12 }
+    case chat
+    var maxCharacters: Int { TeamChat.maxCharacters }
 }
 
 /// The one-line chat field (per OS: AppKit's `PlazaChatInput` on the Mac). Its own keys (Enter, Tab for the megaphone,

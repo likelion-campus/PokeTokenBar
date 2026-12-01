@@ -21,10 +21,6 @@ final class PlazaDrawTests: XCTestCase {
         return String(out)
     }
 
-    func testTheWordLimitsStayInStepWithTheChatInput() {
-        XCTAssertEqual(PlazaChatInputPurpose.quizWord.maxCharacters, PlazaDraw.maxWordCharacters)
-    }
-
     func testAWordIsOneToTwelveLettersDigitsAndSpaces() {
         XCTAssertEqual(PlazaDraw.word(" 사과 "), "사과")
         XCTAssertEqual(PlazaDraw.word("ice  cream"), "ice cream")

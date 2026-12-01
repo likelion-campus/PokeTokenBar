@@ -415,7 +415,6 @@ import Observation
         self.chatInput.onSubmit = { [weak self] in self?.submitChat($0) ?? true }
         self.chatInput.onClose = { [weak self] in
             guard let self else { return }
-            self.quiz.note = nil
             self.quiz.keptLine = false
             self.shell.setChatLogAboveInput(false)
             self.chatClosedAt = self.uptime()
@@ -600,7 +599,6 @@ import Observation
     private func openChat() {
         guard let scene else { return }
         scene.clearInput()
-        if !chatInput.isOpen, isWordEntryOn { chatInput.purpose = .quizWord }   // my turn to name the word: the same key opens the word field
         chatInput.open()
         refreshHint()
         shell.setChatLogAboveInput(true)
@@ -736,7 +734,6 @@ import Observation
 
     /// 내 말풍선은 바로 띄운다. 보낼 글이 없으면 true(입력창을 닫는다), 너무 빠르면 false(글을 남겨 둔다).
     private func submitChat(_ raw: String) -> Bool {
-        if chatInput.purpose == .quizWord { return submitWord(raw) }
         guard let scene else { return true }
         // While I guess in the drawing quiz the line stays open: a field that closed after every guess sent the next guess's
         // letters to the plaza's keys (photo mode, the dance, the game menu). Enter on an empty line does not close it either.
@@ -1411,7 +1408,7 @@ import Observation
             Set(members.values.filter { $0.inPlaza && $0.gameJoin == s.id }.map(\.memberID)).union(game.joined == s.id ? [me] : [])
         }
         let view = PlazaGameView.make(engine: game, now: now, joinedCount: joined, canPlay: subject().speciesID != nil,
-                                      flash: gameFlashes.first(where: { $0.from <= now })?.title, drawNote: quiz.note, entryWait: wordEntryWait, playing: playing,
+                                      flash: gameFlashes.first(where: { $0.from <= now })?.title, playing: playing,
                                       name: { [members, nickname] in $0 == me ? nickname() : members[$0]?.nickname })
         let hintChanged = view.hint != gameView.hint || view.status != gameView.status
         let marksChanged = view.holder != gameView.holder || view.alive != gameView.alive || view.out != gameView.out
@@ -1954,7 +1951,7 @@ import Observation
         var text: String?
         if isPhotoMode {
             text = nil
-        } else if let hint = gameView.hint, overlayModel.content == .none, !chatInput.isOpen || chatInput.purpose == .quizWord {
+        } else if let hint = gameView.hint, overlayModel.content == .none, !chatInput.isOpen {
             text = hint   // 미니게임 중에는 누가 폭탄을 들었는지가 다른 안내보다 먼저다
         } else if let until = prayedHintUntil, clock() < until, subject().speciesID == nil, overlayModel.content == .none, !chatInput.isOpen {
             // 알일 때만: 열 번째 기도로 부화하면 횟수가 0으로 돌아가므로 "기도 0번"을 보이지 않는다.
@@ -2007,6 +2004,8 @@ import Observation
         openBerryTable()
         berryModel.board = board
     }
+    /// Tests give the drawing quiz a fixed word instead of a random pick.
+    func setDrawWordForTesting(_ pick: @escaping (Set<String>) -> String) { game.drawWord = pick }
     /// The chip pass table has no way to open yet (it is not joinable); a test or a selftest puts a board on it directly.
     func setChipBoardForTesting(_ board: PlazaChipBoard?) { chipModel.board = board }
     /// The invitation under the pills, put there directly by a selftest (no game is running). The game loop leaves it alone (as the berry fixture
@@ -3046,7 +3045,7 @@ extension PlazaWindowController: PlazaPresenting {}
 // MARK: - 그림 퀴즈
 
 /// What the plaza keeps for the drawing quiz on its side of the wire: the canvas's turn, the strokes held back for the next message, the
-/// counters of both directions, who was here at the last step, and the turn whose word field already opened.
+/// counters of both directions, and who was here at the last step.
 fileprivate struct DrawQuiz {
     struct Key: Equatable { let game: String, turn: Int }
     var canvasKey: Key?
@@ -3061,10 +3060,7 @@ fileprivate struct DrawQuiz {
     var lastSnapshot: Date?
     var knownMembers: Set<String> = []
     var knownInPlaza: Set<String> = []
-    var wordTurn: Key?
-    /// Why the word was refused; shown as the hint while the word field is open.
-    var note: String?
-    /// The open chat line was kept open by a guess (it would have closed as a chat line does): it makes way for my word field.
+    /// The open chat line was kept open by a guess (it would have closed as a chat line does): it makes way for my drawing.
     var keptLine = false
 }
 
@@ -3080,20 +3076,6 @@ extension PlazaWindowController {
 
     private var drawPhaseNow: PlazaDrawPhase? { game.drawPhase(now: clock()) }
 
-    /// It is my turn and the word is being asked for.
-    fileprivate var isWordEntryOn: Bool {
-        if game.isDrawer, case .entry? = drawPhaseNow { return true }
-        return false
-    }
-
-    /// My entry phase is on but the word field cannot open yet: a chat line is open, or a window or photo mode has the keyboard.
-    fileprivate var wordEntryWait: PlazaGameView.EntryWait? {
-        guard isWordEntryOn, !(chatInput.isOpen && chatInput.purpose == .quizWord), let s = game.state, let d = s.draw,
-              quiz.wordTurn != DrawQuiz.Key(game: s.id, turn: d.turn) else { return nil }
-        if chatInput.isOpen { return quiz.keptLine ? nil : .chatOpen }
-        return overlayModel.content != .none || isPhotoMode ? .overlay : nil
-    }
-
     /// A guess of mine can count now: I play, the picture is being drawn, and not by me.
     fileprivate var isGuessing: Bool {
         if game.isPlayer, !game.isDrawer, case .drawing? = drawPhaseNow { return true }
@@ -3107,7 +3089,7 @@ extension PlazaWindowController {
 
     // MARK: each step
 
-    /// What the quiz does on every game step (after the view is made): the board, the canvas's turn, the word field, what is owed to teammates.
+    /// What the quiz does on every game step (after the view is made): the board, the canvas's turn, what is owed to teammates.
     fileprivate func drawStep(view: PlazaGameView, now: Date) {
         if drawModel.board != view.board { drawModel.board = view.board }
         if let s = game.state, let d = s.draw, game.isPlayer, view.board != nil {
@@ -3120,17 +3102,8 @@ extension PlazaWindowController {
         } else if quiz.canvasKey != nil, view.board == nil {
             resetDrawCanvas(to: nil, now: now)
         }
-        // The word field: opened once per turn (it waits for a chat line being typed), closed unsent when the entry is over.
-        let entry = isWordEntryOn
-        if chatInput.isOpen, chatInput.purpose == .quizWord, !entry { chatInput.close() }
-        // The line a guess kept open was never asked for as a chat line: my word field does not wait for it.
-        if entry, quiz.keptLine, chatInput.isOpen, chatInput.purpose == .chat { chatInput.close() }
-        // It waits like it does for a chat line: an overlay or photo mode has the keyboard.
-        if entry, !chatInput.isOpen, overlayModel.content == .none, !isPhotoMode, let s = game.state, let d = s.draw,
-           quiz.wordTurn != DrawQuiz.Key(game: s.id, turn: d.turn) {
-            quiz.wordTurn = DrawQuiz.Key(game: s.id, turn: d.turn)
-            openChat()
-        }
+        // The line a guess kept open was never asked for as a chat line: it closes when my own drawing begins. A line I opened myself stays.
+        if isDrawing, quiz.keptLine, chatInput.isOpen { chatInput.close() }
         let here = Set(members.keys), inPlaza = gamePresent
         let newcomer = !here.subtracting(quiz.knownMembers).isEmpty || !inPlaza.subtracting(quiz.knownInPlaza).isEmpty
         quiz.knownMembers = here
@@ -3158,26 +3131,13 @@ extension PlazaWindowController {
         quiz.lastFlush = nil
         quiz.changedSinceSnapshot = false
         quiz.lastSnapshot = now
-        quiz.note = nil
     }
 
-    /// The plaza closes or I leave the game: no board, no field, nothing held.
+    /// The plaza closes or I leave the game: no board, nothing held.
     fileprivate func leaveDrawQuiz() {
-        if chatInput.isOpen, chatInput.purpose == .quizWord { chatInput.close() }
         drawModel.board = nil
         resetDrawCanvas(to: nil, now: clock())
         quiz = DrawQuiz()
-    }
-
-    // MARK: the word
-
-    /// The word field's line. true closes the field. A word that breaks the rules keeps it open and says why in the hint.
-    fileprivate func submitWord(_ raw: String) -> Bool {
-        var accepted = false
-        stepGame { game, now in accepted = game.setWord(raw, now: now) }
-        quiz.note = accepted ? nil : L(.ko).plazaDrawWordInvalid
-        if !accepted { advanceGame() }
-        return accepted
     }
 
     // MARK: guesses
