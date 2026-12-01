@@ -189,14 +189,18 @@ struct PlazaBerryBoard: Equatable {
 
     // MARK: layout
 
-    private struct LayoutKey: Equatable { let viewport: CGSize, scale: CGFloat, seats: Int }
+    private struct LayoutKey: Equatable { let viewport: CGSize, scale: CGFloat, seats: Int, stageBox: CGRect? }
+    /// Chat corner candidates (Task 3 step 1; the render sheet sets them, the product never does): the box the stage is fitted in (nil: the window),
+    /// and the seats whose score row is drawn above their sprite instead of below.
+    var candidateStageBox: CGRect?
+    var candidateScoreAbove: Set<Int> = []
     private var laidOut: (key: LayoutKey, layout: PlazaBerryTableLayout)?
     private var lastViewport: CGSize = .zero
 
     func layout(viewport: CGSize, scale: CGFloat) -> PlazaBerryTableLayout {
-        let key = LayoutKey(viewport: viewport, scale: scale, seats: model.board?.seats.count ?? 0)
+        let key = LayoutKey(viewport: viewport, scale: scale, seats: model.board?.seats.count ?? 0, stageBox: candidateStageBox)
         if let laidOut, laidOut.key == key { return laidOut.layout }
-        let made = PlazaBerryTableLayout.make(viewport: viewport, seats: max(1, key.seats), scale: scale)
+        let made = PlazaBerryTableLayout.make(viewport: viewport, seats: max(1, key.seats), scale: scale, stageBox: candidateStageBox)
         laidOut = (key, made)
         return made
     }
@@ -508,15 +512,17 @@ struct PlazaBerryBoard: Equatable {
             if sprite != nil { spritesLoaded += 1 }
             let dot = min(max((box.width / 6.5).rounded(), 3), 8)
             let dotsRow = dot + 2
-            let nameRect = CGRect(x: box.minX + (box.width - min(name.line.width, box.width)) / 2, y: box.maxY - dotsRow - lineH,
+            let above = candidateScoreAbove.contains(i)
+            let shift = above ? box.height - dotsRow - lineH : 0   // the score row's rise from the box's bottom (candidate 4)
+            let nameRect = CGRect(x: box.minX + (box.width - min(name.line.width, box.width)) / 2, y: above ? box.minY : box.maxY - dotsRow - lineH,
                                   width: min(name.line.width, box.width), height: lineH)
             placedNames.append((name.text, nameRect))
             let frame = CGRect(x: box.minX, y: box.minY - room, width: box.width, height: box.height + room)
-            let key = "seat \(s.name) \(s.nameColor) \(s.score) \(s.isPlaying) \(identity(sprite)) \(box.size) \(hop) \(gold) \(scale)"
+            let key = "seat \(s.name) \(s.nameColor) \(s.score) \(s.isPlaying) \(identity(sprite)) \(box.size) \(hop) \(gold) \(scale) \(above)"
             if let image = tablePictures.picture(key, size: frame.size, scale: scale, graphics: graphics, { canvas in
                 if !s.isPlaying { canvas.setAlpha(0.45) }
-                let side = max(0, min(box.width, box.height - dotsRow - 2))
-                let spriteBox = CGRect(x: (box.width - side) / 2, y: dotsRow + 2 + hop, width: side, height: side)
+                let side = max(0, min(box.width, box.height - (above ? lineH + dotsRow : dotsRow) - 2))
+                let spriteBox = CGRect(x: (box.width - side) / 2, y: (above ? 0 : dotsRow + 2) + hop, width: side, height: side)
                 if let sprite {
                     canvas.saveState()
                     if gold { canvas.setShadow(PlazaShadow(offset: .zero, blur: 0.8 * u * scale, color: Self.gold)) }
@@ -526,11 +532,11 @@ struct PlazaBerryBoard: Equatable {
                     canvas.setFillColor(PlazaColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.2))
                     canvas.fillEllipse(in: spriteBox.insetBy(dx: side * 0.15, dy: side * 0.15))
                 }
-                PlazaTableArt.drawText(name.line, at: CGPoint(x: (box.width - name.line.width) / 2, y: dotsRow - metricsSmall.descender), color: gold ? Self.gold : s.nameColor, outline: true, on: canvas)
+                PlazaTableArt.drawText(name.line, at: CGPoint(x: (box.width - name.line.width) / 2, y: dotsRow - metricsSmall.descender + shift), color: gold ? Self.gold : s.nameColor, outline: true, on: canvas)
                 let span = 5 * dot + 4 * dot * 0.4
                 var x = (box.width - span) / 2
                 for k in 0..<5 {
-                    let r = CGRect(x: x, y: 1, width: dot, height: dot)
+                    let r = CGRect(x: x, y: 1 + shift, width: dot, height: dot)
                     if k < s.score {
                         canvas.setFillColor(Self.gold)
                         canvas.fillEllipse(in: r)
@@ -559,7 +565,7 @@ struct PlazaBerryBoard: Equatable {
         placedBubbles = []
         var bubblesUsed: Set<String> = []
         let dotsRow = min(max((layout.seats[0].box.width / 6.5).rounded(), 3), 8) + 2
-        let avoid = layout.bubbleAvoid(scoreRow: lineH + dotsRow)
+        let avoid = layout.bubbleAvoid(scoreRow: lineH + dotsRow, scoreAbove: candidateScoreAbove)
         let centre = CGPoint(x: layout.felt.midX, y: layout.felt.midY)
         for (i, seat) in layout.seats.enumerated() {
             guard let bubble = chat.bubbles[board.seats[i].id] else { continue }

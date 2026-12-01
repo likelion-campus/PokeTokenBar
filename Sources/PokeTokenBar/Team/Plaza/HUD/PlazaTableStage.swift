@@ -9,9 +9,14 @@ struct PlazaTableStage: Equatable {
     let origin: CGPoint
 
     init(viewport: CGSize) {
-        unit = min(viewport.width, viewport.height * Self.aspect) / 100
+        self.init(box: CGRect(origin: .zero, size: viewport))
+    }
+
+    /// The stage fitted in `box` (the whole window by default; a smaller box for the chat corner candidates), centred in it.
+    init(box: CGRect) {
+        unit = min(box.width, box.height * Self.aspect) / 100
         let stageH = 100 * unit / Self.aspect
-        origin = CGPoint(x: (viewport.width - 100 * unit) / 2, y: (viewport.height - stageH) / 2)
+        origin = CGPoint(x: box.minX + (box.width - 100 * unit) / 2, y: box.minY + (box.height - stageH) / 2)
     }
 
     var height: CGFloat { 100 * unit / Self.aspect }
