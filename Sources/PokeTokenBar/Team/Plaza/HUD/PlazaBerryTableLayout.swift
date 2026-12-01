@@ -100,6 +100,13 @@ struct PlazaBerryTableLayout: Equatable {
     func pileCorners(_ i: Int) -> [CGPoint] { PlazaTableGeometry.corners(centre: seats[i].pile, size: card, rotation: seats[i].rotation) }
     func deckCorners(_ i: Int) -> [CGPoint] { PlazaTableGeometry.corners(centre: seats[i].deck, size: deckCard, rotation: seats[i].rotation) }
 
+    /// What a seat's chat bubble keeps clear of: every pile and deck, the centre plate and each seat's name and score row (`scoreRow` tall, at the
+    /// bottom of its box).
+    func bubbleAvoid(scoreRow: CGFloat) -> [[CGPoint]] {
+        seats.indices.flatMap { [pileCorners($0), deckCorners($0)] } + [PlazaTableGeometry.corners(of: center)]
+            + seats.map { PlazaTableGeometry.corners(of: CGRect(x: $0.box.minX, y: $0.box.maxY - scoreRow, width: $0.box.width, height: scoreRow)) }
+    }
+
     /// Whether the given limits hold: seat boxes inside the window and clear of each other, every pile and deck clear of each other, of the
     /// centre plate and of the seat boxes, and every pile and deck corner inside the rim's outer edge.
     func isClear(in viewport: CGSize, limits: Set<Limit>) -> Bool {

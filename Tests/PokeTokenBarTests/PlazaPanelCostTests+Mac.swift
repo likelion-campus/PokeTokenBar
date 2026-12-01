@@ -70,7 +70,7 @@ import XCTest
             model.items[name] = PlazaImage(bitmap: PlazaBitmap(width: 32, height: 32, fill: PlazaRGBA(r: 200, g: 60, b: 60, a: 255)))
         }
         let clock = PlazaAnimationClock(interval: 1.0 / 30, schedule: { _, _ in {} })
-        let panel = PlazaBerryTablePanel(model: model, icons: Pictures(), reduceMotion: { false }, clock: clock)
+        let panel = PlazaBerryTablePanel(model: model, chat: PlazaTableChatModel(), icons: Pictures(), reduceMotion: { false }, clock: clock)
         func board(flip: Int) -> PlazaBerryBoard {
             var b = PlazaBerryTablePanelTests.board(seats: 8, flip: flip, flippedSeat: flip % 8)
             for i in b.seats.indices { b.seats[i].top = PlazaBerry.Card(berry: PlazaBerry.Berry.allCases[(i + flip) % 4], count: 1 + (i + flip) % 5) }

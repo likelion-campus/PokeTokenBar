@@ -154,6 +154,8 @@ import Observation
     private lazy var gameCardPanel = PlazaGameCardPanel(game: gameModel, overlay: overlayModel, pills: pillsPanel)
     private lazy var gameTitlePanel = PlazaGameTitlePanel(game: gameModel)
     private let berryModel = PlazaBerryModel()
+    /// The bubbles at a table's seats; the chat lines reach it in a later step.
+    let tableChat = PlazaTableChatModel()
     /// The game whose table I closed (it never reopens for it), when I first saw its end, and the picture loads.
     fileprivate var berryTableClosedGame: String?
     fileprivate var berryTableOpenFor: String?
@@ -163,7 +165,7 @@ import Observation
     fileprivate var berryPicturesGame: String?
     fileprivate var berryPicturesLoading: Set<String> = []
     private lazy var berryPanel: PlazaBerryTablePanel = {
-        let panel = PlazaBerryTablePanel(model: berryModel, icons: iconSource)
+        let panel = PlazaBerryTablePanel(model: berryModel, chat: tableChat, icons: iconSource)
         panel.onBell = { [weak self] in self?.ringBerryBell() }   // a press on the bell rings at the press
         return panel
     }()

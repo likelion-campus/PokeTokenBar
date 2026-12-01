@@ -18,16 +18,16 @@ enum PlazaChatBubble {
         CGSize(width: maxTextWidth + 2 * (dot + pad), height: maxTextHeight(PlatformPlaza.graphics) + 2 * (dot + pad) + tailHeight)
     }
 
-    private static func maxTextHeight(_ graphics: any PlazaGraphics) -> CGFloat {
+    private static func maxTextHeight(_ graphics: any PlazaGraphics, maxLines: Int = Self.maxLines) -> CGFloat {
         let font = graphics.text.metrics(.plaza(textSize))
         return ((font.ascender - font.descender + font.leading) * CGFloat(maxLines)).rounded(.up)
     }
 
-    /// `scale`은 포인트당 기기 픽셀 수.
-    static func image(text: String, scale: CGFloat, graphics: any PlazaGraphics = PlatformPlaza.graphics) -> PlazaImage? {
+    /// `scale`은 포인트당 기기 픽셀 수. 글이 `maxLines`줄을 넘으면 마지막 줄을 "…"로 끝낸다.
+    static func image(text: String, scale: CGFloat, graphics: any PlazaGraphics = PlatformPlaza.graphics, maxLines: Int = Self.maxLines) -> PlazaImage? {
         let scale = max(scale, 1)
-        let paragraph = paragraph(text, graphics)
-        let textSize = textSize(paragraph, graphics)
+        let paragraph = paragraph(shown(text, graphics: graphics, maxLines: maxLines), graphics)
+        let textSize = textSize(paragraph, graphics, maxLines: maxLines)
         let width = textSize.width + 2 * (dot + pad)
         let height = textSize.height + 2 * (dot + pad) + tailHeight
         guard let canvas = graphics.makeCanvas(width: Int((width * scale).rounded()), height: Int((height * scale).rounded()),
@@ -46,17 +46,30 @@ enum PlazaChatBubble {
     }
 
     /// 글자 영역에 실제로 그려지는 UTF-16 길이. 글자 영역이 모자라면 뒤쪽 줄이 말없이 빠지므로 테스트가 확인한다.
-    static func drawnLength(of text: String, graphics: any PlazaGraphics = PlatformPlaza.graphics) -> Int {
+    static func drawnLength(of text: String, graphics: any PlazaGraphics = PlatformPlaza.graphics, maxLines: Int = Self.maxLines) -> Int {
         let paragraph = paragraph(text, graphics)
-        return paragraph.visibleLength(in: textSize(paragraph, graphics))
+        return paragraph.visibleLength(in: textSize(paragraph, graphics, maxLines: maxLines))
+    }
+
+    /// 글 그대로, 또는 `maxLines`줄에 들어가도록 잘라 "…"를 붙인 글.
+    static func shown(_ text: String, graphics: any PlazaGraphics = PlatformPlaza.graphics, maxLines: Int = Self.maxLines) -> String {
+        let drawn = drawnLength(of: text, graphics: graphics, maxLines: maxLines)
+        guard drawn < text.utf16.count else { return text }
+        var kept = Array(String(text[..<text.utf16.index(text.startIndex, offsetBy: drawn)]))
+        while true {
+            while kept.last?.isWhitespace == true { kept.removeLast() }
+            let cut = String(kept) + "…"
+            if kept.isEmpty || drawnLength(of: cut, graphics: graphics, maxLines: maxLines) >= cut.utf16.count { return cut }
+            kept.removeLast()
+        }
     }
 
     private static func paragraph(_ text: String, _ graphics: any PlazaGraphics) -> PlazaParagraph {
         graphics.text.paragraph(text, font: .plaza(textSize), alignment: .center)
     }
 
-    private static func textSize(_ paragraph: PlazaParagraph, _ graphics: any PlazaGraphics) -> CGSize {
-        let maxTextHeight = maxTextHeight(graphics)
+    private static func textSize(_ paragraph: PlazaParagraph, _ graphics: any PlazaGraphics, maxLines: Int = Self.maxLines) -> CGSize {
+        let maxTextHeight = maxTextHeight(graphics, maxLines: maxLines)
         let limit = CGSize(width: maxTextWidth, height: maxTextHeight)
         let fit = paragraph.suggestedSize(limit: limit)
         return CGSize(width: min(max(fit.width, 1).rounded(.up), maxTextWidth),

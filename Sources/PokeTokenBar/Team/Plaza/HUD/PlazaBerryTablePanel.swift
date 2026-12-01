@@ -71,6 +71,7 @@ struct PlazaBerryBoard: Equatable {
     var onBell: (() -> Void)?
 
     private let model: PlazaBerryModel
+    private let chat: PlazaTableChatModel
     private let pictures: PlazaPictureCache
     private let reduceMotion: () -> Bool
     private let clock: PlazaAnimationClock
@@ -80,13 +81,14 @@ struct PlazaBerryBoard: Equatable {
     static var ringTotal: TimeInterval { ringRim + ringSweep }
     private static let gold = PlazaColor(hex: 0xFFD76A)
 
-    init(model: PlazaBerryModel, icons: any PlazaIconSource, reduceMotion: @escaping () -> Bool = { PlatformPlaza.reduceMotion() },
+    init(model: PlazaBerryModel, chat: PlazaTableChatModel, icons: any PlazaIconSource, reduceMotion: @escaping () -> Bool = { PlatformPlaza.reduceMotion() },
          clock: PlazaAnimationClock = PlazaAnimationClock(interval: 1.0 / 30)) {
         self.model = model
+        self.chat = chat
         pictures = PlazaPictureCache(source: icons)
         self.reduceMotion = reduceMotion
         self.clock = clock
-        observer = PlazaChangeObserver(track: { _ = model.board; _ = model.items }, changed: { [weak self] in self?.modelChanged() })
+        observer = PlazaChangeObserver(track: { _ = model.board; _ = model.items; _ = chat.bubbles }, changed: { [weak self] in self?.modelChanged() })
         pictures.onArrival = { [weak self] in self?.onChange?() }
         self.clock.onTick = { [weak self] in self?.beat() }
     }
@@ -552,6 +554,28 @@ struct PlazaBerryBoard: Equatable {
             seatItems.append(PlazaAccessibilityItem(frame: box, role: .staticText, label: l.plazaBerrySeatLabel(name: s.name, score: s.score), key: s.id))
         }
         placedFrames = layout.seats.map(\.box)
+
+        // The chat bubbles at their seats: the plaza's bubble, one picture per text, toward the table's centre where there is room.
+        placedBubbles = []
+        var bubblesUsed: Set<String> = []
+        let dotsRow = min(max((layout.seats[0].box.width / 6.5).rounded(), 3), 8) + 2
+        let avoid = layout.bubbleAvoid(scoreRow: lineH + dotsRow)
+        let centre = CGPoint(x: layout.felt.midX, y: layout.felt.midY)
+        for (i, seat) in layout.seats.enumerated() {
+            guard let bubble = chat.bubbles[board.seats[i].id] else { continue }
+            let key = "\(scale) \(bubble.text)"
+            bubblesUsed.insert(key)
+            if bubblePictures[key] == nil {
+                bubblePictures[key] = PlazaChatBubble.image(text: bubble.text, scale: scale, graphics: graphics, maxLines: PlazaTableBubbles.maxLines)
+            }
+            guard let image = bubblePictures[key] else { continue }
+            let size = CGSize(width: CGFloat(image.width) / scale, height: CGFloat(image.height) / scale)
+            guard let frame = PlazaTableBubbles.place(size, seat: seat.box, centre: centre, avoid: avoid, within: CGRect(origin: .zero, size: viewport)) else { continue }
+            let snapped = CGRect(origin: CGPoint(x: snap(frame.minX, scale), y: snap(frame.minY, scale)), size: size)
+            layers.append(.image(image, frame: snapped))
+            placedBubbles.append((i, snapped))
+        }
+        bubblePictures = bubblePictures.filter { bubblesUsed.contains($0.key) }
         var accessibility = seatItems + plateItems
         if let bellItem { accessibility.append(bellItem) }
         return PlazaPanelDrawing(layers: layers, accessibility: accessibility)
@@ -560,6 +584,9 @@ struct PlazaBerryBoard: Equatable {
     /// How many seats showed their sprite in the last render, and the seat boxes (tests).
     private(set) var spritesLoaded = 0
     private(set) var placedFrames: [CGRect] = []
+    /// The bubbles the last render drew, by seat index (tests), and their pictures by scale and text.
+    private(set) var placedBubbles: [(seat: Int, frame: CGRect)] = []
+    private var bubblePictures: [String: PlazaImage] = [:]
 
     // MARK: shapes
 

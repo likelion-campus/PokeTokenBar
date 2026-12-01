@@ -61,7 +61,7 @@ import CoreText
         let model = PlazaBerryModel()
         model.items = items
         let clock = PlazaAnimationClock(interval: 1.0 / 30, schedule: { _, _ in {} })
-        let panel = PlazaBerryTablePanel(model: model, icons: icons, reduceMotion: { false }, clock: clock)
+        let panel = PlazaBerryTablePanel(model: model, chat: PlazaTableChatModel(), icons: icons, reduceMotion: { false }, clock: clock)
         let hud = PlazaHUD(panels: [panel])
         let host = RecordingPanelHost()
         hud.setViewport(viewport, scale: scale)
