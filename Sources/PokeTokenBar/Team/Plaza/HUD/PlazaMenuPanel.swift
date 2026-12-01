@@ -65,7 +65,7 @@ import Observation
 
     private var placed: Placed?
 
-    /// `fits`: the widest a line may be for the menu to stay inside the window (a game's rule lines are longer than the smallest window).
+    /// `fits`: the widest a line may be for the menu to stay inside the window; a rule line wider than that breaks at spaces into more rows.
     private func lines(text: any PlazaTextEngine, scale: CGFloat, fits: CGFloat = .infinity) -> [Line] {
         let font = PlazaFont.plaza(.body)
         func make(_ kind: Line.Kind, _ string: String, _ color: PlazaColor, shadow: Bool = false, marked: Bool = false, maxWidth: CGFloat? = nil) -> Line {
@@ -74,6 +74,10 @@ import Observation
             var width = PlazaPanelStyle.pixelUp(line.width, scale: scale)
             if case .row = kind { width += PlazaPanelStyle.pixelUp(text.line("▶", font: font).width, scale: scale) + Self.markerGap }
             return Line(kind: kind, text: string, line: line, color: color, shadow: shadow, marked: marked, width: width)
+        }
+        /// The notice `string` in as many rows as it needs to be at most `fits` wide (a word wider than that breaks between its characters).
+        func notice(_ string: String, _ color: PlazaColor) -> [Line] {
+            PlazaTableArt.wordLines(string, width: fits) { text.line($0, font: font).width }.map { make(.notice, $0, color) }
         }
         switch model.content {
         case .memberMenu(let menu):
@@ -94,12 +98,12 @@ import Observation
             let l = L(.ko)
             var out = [make(.title, l.plazaGameMenuTitle, Self.gold, shadow: true)]
             if menu.kinds.indices.contains(menu.selection) {
-                for rule in l.plazaGameRules(menu.kinds[menu.selection]) { out.append(make(.notice, rule, .white, maxWidth: fits)) }
+                for rule in l.plazaGameRules(menu.kinds[menu.selection]) { out += notice(rule, .white) }
             }
             if let blocked = menu.blocked {
-                out.append(make(.notice, blocked, Self.gold, maxWidth: fits))
+                out += notice(blocked, Self.gold)
             } else {
-                out.append(make(.notice, l.plazaGameMenuHowTo, .white, maxWidth: fits))
+                out += notice(l.plazaGameMenuHowTo, .white)
                 for (i, kind) in menu.kinds.enumerated() { out.append(make(.row(i), l.plazaGameMenuRow(kind), .white, marked: i == menu.selection)) }
             }
             return out

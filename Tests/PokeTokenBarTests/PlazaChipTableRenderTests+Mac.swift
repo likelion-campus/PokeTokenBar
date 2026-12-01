@@ -684,8 +684,24 @@ import CoreText
         for c in [4, 21, 12, 13, 14, 27, 8, 19, 5, 22, 9, 31, 16, 24, 30] { _ = await env.icons.sprite(speciesID: c, shiny: false, form: nil) }
         for c in [4, 21, 12, 13, 14, 27, 8, 19, 5, 22, 9, 31, 16, 24, 30] { if let name = await koName(c) { env.names[c] = name } }
         if let item = await PopoverItemImages.load(name: PlazaChip.chipItem), let picture = PlazaChip.chipPicture(item) { env.chip = picture }
-        var table = board(5, .early)
-        table.seats[4].name = Self.people[4].name   // the sheet's long name is a stress case, not what the picture is for
+        // One possible position, checked by hand: 5 players start with 11 chips and 24 cards are in play. 12 cards are taken (4 + 2 + 2 + 2 + 2), the
+        // card on the table is the 13th and 11 remain; the chips are 55 in all: 6 + 12 + 11 + 11 + 12 on the seats and 3 on the card (three passes).
+        // Scores: me 12 + 27 - 6 = 33 (13 and 14 follow 12), 하늘 4 + 30 - 12 = 22, 민수 8 + 19 - 11 = 16, 지원 5 + 22 - 11 = 16, 도윤 9 + 31 - 12 = 28.
+        // Taking 21 would make me 12 + 21 + 27 - 9 = 51. 도윤 sits just before me and passed last, so it is my turn.
+        let l = L(.ko)
+        let hands: [[Int]] = [[12, 13, 14, 27], [4, 30], [8, 19], [5, 22], [9, 31]], chips = [6, 12, 11, 11, 12]
+        let seats = (0..<5).map { i in
+            PlazaChipBoard.Seat(id: "m\(i)", name: Self.people[i].name, nameColor: PlazaColor(hex: PlazaNameColor.hexes[i % PlazaNameColor.hexes.count]),
+                                mon: TeamMonSummary(speciesID: Self.people[i].species, isShiny: false, form: nil, speciesName: nil, gender: nil),
+                                chips: chips[i], cards: hands[i], score: PlazaChip.score(cards: hands[i], chips: chips[i]), state: .playing)
+        }
+        XCTAssertEqual(seats.map(\.score), [33, 22, 16, 16, 28])
+        XCTAssertEqual(chips.reduce(0, +) + 3, 5 * PlazaChip.startingChips(players: 5))
+        let table = PlazaChipBoard(seats: seats, center: .playing(card: 21, pot: 3, deckLeft: 11, guide: l.plazaChipMyTurn, event: l.plazaChipPassed(nickname: Self.people[4].name)),
+                                   turn: 0, bar: PlazaChipTurnBar.make(left: 11),
+                                   mine: PlazaChipBoard.Mine(canPass: true, pot: 3, scoreIfTaken: PlazaChip.score(cards: hands[0] + [21], chips: chips[0] + 3)),
+                                   chatOpen: false, note: nil, step: 12, last: PlazaChipBoard.Last(seat: 4, take: false, chips: 0, step: 12))
+        XCTAssertEqual(table.mine?.scoreIfTaken, 51)
         let r = try await render(Spec(viewport: wide, board: table), env: env)
         let ctx = K.context(Int(wide.width), Int(wide.height))
         ctx.interpolationQuality = .high
