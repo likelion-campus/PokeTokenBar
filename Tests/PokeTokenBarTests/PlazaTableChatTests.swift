@@ -304,9 +304,8 @@ final class PlazaTableChatTests: XCTestCase {
         XCTAssertNil(PlazaTableChat.corner(viewport: viewport, text: text, fieldOpen: false, logHeight: chat.logHeight), "closed: no corner")
     }
 
-    /// A seated line whose bubble gets no room counts once for the badge, whatever the number of draws (the controller counts only speakers
-    /// without a seat, so no line is counted twice).
-    func testASeatedLineWithNoRoomForItsBubbleCountsOnceForTheBadge() async throws {
+    /// The panel reports the seats whose bubble the last render could not place; it writes no observed state while drawing.
+    func testThePanelReportsTheSeatsWhoseBubbleHadNoRoom() async throws {
         let viewport = CGSize(width: 200, height: 120)   // too small for any bubble
         let model = PlazaBerryModel(), chat = PlazaTableChatModel()
         let panel = PlazaBerryTablePanel(model: model, chat: chat, icons: PlazaStubIconSource(), reduceMotion: { true })
@@ -316,22 +315,40 @@ final class PlazaTableChatTests: XCTestCase {
         hud.host = host
         model.board = Table.board(seats: 8)
         await Table.settle()
+        XCTAssertTrue(panel.unplaced.isEmpty)
         chat.show("안녕하세요", by: "m0", at: 10)
         await Table.settle()
         XCTAssertTrue(panel.placedBubbles.isEmpty, "test precondition: no bubble has room")
-        XCTAssertEqual(chat.missed, 1, "a bubble with no room counts")
-        chat.show("반가워요", by: "m1", at: 11)   // another draw of the table: the first bubble is not counted again
+        XCTAssertEqual(panel.unplaced, ["m0"])
+        XCTAssertEqual(chat.missed, 0, "the panel counts nothing: the controller does, outside the render")
+        hud.setViewport(CGSize(width: 960, height: 640), scale: 2)
         await Table.settle()
-        XCTAssertEqual(chat.missed, 2)
-        chat.fieldOpen = true
-        XCTAssertEqual(chat.missed, 0)
-        chat.show("또 말해요", by: "m2", at: 12)
-        await Table.settle()
-        XCTAssertEqual(chat.missed, 0, "a line while the field is open is in the log and counts nothing")
-        chat.fieldOpen = false
-        await Table.settle()
-        XCTAssertEqual(chat.missed, 0, "the bubbles already counted are not counted again when the field closes")
+        XCTAssertEqual(panel.placedBubbles.map(\.seat), [0])
+        XCTAssertTrue(panel.unplaced.isEmpty, "a bubble that found room is not unplaced")
         withExtendedLifetime(host) {}
+    }
+
+    /// Bubbles are placed newest line first, so an old bubble never pushes out a newer line.
+    func testTheNewestLineWinsTheRoom() async throws {
+        let viewport = CGSize(width: 600, height: 372)
+        var shown: [[Int]] = []
+        for newestFirst in [false, true] {
+            let model = PlazaBerryModel(), chat = PlazaTableChatModel()
+            let panel = PlazaBerryTablePanel(model: model, chat: chat, icons: PlazaStubIconSource(), reduceMotion: { true })
+            let hud = PlazaHUD(panels: [panel])
+            let host = RecordingPanelHost()
+            hud.setViewport(viewport, scale: 2)
+            hud.host = host
+            model.board = Table.board(seats: 8)
+            let long = String(repeating: "가나다라마바사", count: 12)
+            for seat in 0..<8 { chat.show(long, by: "m\(seat)", at: Double(newestFirst ? 8 - seat : seat)) }
+            await Table.settle()
+            shown.append(panel.placedBubbles.map(\.seat).sorted())
+            withExtendedLifetime(host) {}
+            XCTAssertFalse(panel.unplaced.isEmpty, "test precondition: not every bubble fits (\(panel.placedBubbles.map(\.seat)))")
+        }
+        XCTAssertNotEqual(shown[0], shown[1], "which bubbles get the room follows the age of the lines, not the seat order: \(shown)")
+        XCTAssertTrue(shown[1].contains(0) && shown[0].contains(7), "the newest line is shown: \(shown)")
     }
 
     func testTheTableSuppressesEverythingButItselfAndTheLog() async throws {

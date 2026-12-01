@@ -495,6 +495,7 @@ final class PlazaBerryControllerTests: XCTestCase {
         XCTAssertTrue(sentChats(w).contains("좋아요"), "the line reached the teammates")
         XCTAssertEqual(w.c.tableChat.bubbles[w.me.id]?.text, "좋아요", "my line is my bubble")
         XCTAssertFalse(w.c.tableChat.fieldOpen)
+        XCTAssertEqual(w.c.tableChat.logHeight, 0, "the field closed: no log height")
         XCTAssertEqual(w.c.hud.suppressed, suppressedAll(w.c), "closed again: the log is hidden")
         XCTAssertTrue(w.c.isBerryTableOpen)
     }
@@ -570,6 +571,31 @@ final class PlazaBerryControllerTests: XCTestCase {
         XCTAssertEqual(w.c.tableChat.missed, 0)
     }
 
+    func testASeatedLineWithNoRoomCountsOnce() async {
+        let w = await world()
+        let host = RecordingPanelHost()
+        w.c.hud.host = host
+        w.c.hud.setViewport(CGSize(width: 200, height: 120), scale: 2)   // no bubble has room
+        await lock(w)
+        w.c.showChat(memberID: w.b.id, text: "안녕")
+        XCTAssertEqual(w.c.tableChat.missed, 0, "a seated line is counted by the game step, once the table decided")
+        await run(w, seconds: 1)
+        XCTAssertEqual(w.c.tableChat.missed, 1, "no room: counted, and not again on later steps")
+        await run(w, seconds: 2)
+        XCTAssertEqual(w.c.tableChat.missed, 1)
+        up += 0.5
+        w.c.showChat(memberID: w.b.id, text: "또 안녕")
+        await run(w, seconds: 1)
+        XCTAssertEqual(w.c.tableChat.missed, 2, "a new line from the same seat counts again")
+        w.c.hud.setViewport(viewport, scale: 2)
+        await settle()
+        w.c.showChat(memberID: w.d.id, text: "여기요")
+        await run(w, seconds: 1)
+        XCTAssertEqual(w.c.tableChat.bubbles[w.d.id]?.text, "여기요")
+        XCTAssertEqual(w.c.tableChat.missed, 2, "a line that is placed adds none")
+        withExtendedLifetime(host) {}
+    }
+
     func testNothingOfTheTableChatRunsWhileHiddenOrClosed() async {
         let w = await world()
         let host = RecordingPanelHost()
@@ -594,6 +620,7 @@ final class PlazaBerryControllerTests: XCTestCase {
         XCTAssertEqual(w.c.tableChat.missed, 0)
         XCTAssertFalse(w.c.isChatLogReduced, "the log is back")
         XCTAssertFalse(w.c.tableChat.fieldOpen)
+        XCTAssertEqual(w.c.tableChat.logHeight, 0)
         w.c.showChat(memberID: w.b.id, text: "닫힌 뒤")   // the window is closed: no scene, so nothing is taken
         await run(w, seconds: 2)
         XCTAssertTrue(w.c.tableChat.bubbles.isEmpty)

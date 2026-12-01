@@ -559,13 +559,17 @@ struct PlazaBerryBoard: Equatable {
         // The chat bubbles at their seats: the plaza's bubble, one picture per text, above the sprite where there is room.
         placedBubbles = []
         var bubblesUsed: Set<String> = []
-        var unplaced: Set<String> = []
+        var missing: Set<String> = []
         var avoid = layout.bubbleAvoid(scoreRow: Self.scoreRowHeight(seatWidth: layout.seats[0].box.width, text: text))
         if let corner = PlazaTableChat.corner(viewport: viewport, text: text, fieldOpen: chat.fieldOpen, logHeight: chat.logHeight) {
             avoid.append(PlazaTableGeometry.corners(of: corner))   // the log and the field are over the table's lower left while typing
         }
         let centre = CGPoint(x: layout.felt.midX, y: layout.felt.midY)
-        for (i, seat) in layout.seats.enumerated() {
+        // The newest line gets the room first (ties by seat), so an old bubble never pushes out a newer line.
+        let speaking = layout.seats.indices.compactMap { i in chat.bubbles[board.seats[i].id].map { (seat: i, until: $0.until) } }
+            .sorted { $0.until != $1.until ? $0.until > $1.until : $0.seat < $1.seat }
+        for (i, _) in speaking.map({ ($0.seat, $0.until) }) {
+            let seat = layout.seats[i]
             guard let bubble = chat.bubbles[board.seats[i].id] else { continue }
             func picture(width: CGFloat, tail: Bool) -> PlazaImage? {
                 let k = "\(scale) \(width) \(tail) \(bubble.text)"
@@ -579,10 +583,7 @@ struct PlazaBerryBoard: Equatable {
             guard let placed = PlazaTableBubbles.fit(seat: seat.box, centre: centre, avoid: avoid + placedBubbles.map { PlazaTableGeometry.corners(of: $0.frame) }, within: CGRect(origin: .zero, size: viewport), size: { width, tail in
                       picture(width: width, tail: tail).map { CGSize(width: CGFloat($0.width) / scale, height: CGFloat($0.height) / scale) }
                   }), let image = picture(width: placed.width, tail: placed.tail) else {
-                // No room: the line is in the chat log only, and counts once for the badge (a later draw of the same bubble does not count again).
-                let key = "\(board.seats[i].id) \(bubble.until)"
-                unplaced.insert(key)
-                if countedUnplaced.insert(key).inserted { chat.miss() }
+                missing.insert(board.seats[i].id)   // no room: the line is in the chat log only
                 continue
             }
             let snapped = CGRect(origin: CGPoint(x: snap(placed.frame.minX, scale), y: snap(placed.frame.minY, scale)), size: placed.frame.size)
@@ -590,7 +591,7 @@ struct PlazaBerryBoard: Equatable {
             placedBubbles.append((i, snapped))
         }
         bubblePictures = bubblePictures.filter { bubblesUsed.contains($0.key) }
-        countedUnplaced.formIntersection(unplaced)
+        unplaced = missing
         var accessibility = seatItems + plateItems
         if let bellItem { accessibility.append(bellItem) }
         // The chat badge: lines with no bubble since the field was last open; a press opens the field.
@@ -629,8 +630,9 @@ struct PlazaBerryBoard: Equatable {
     /// The bubbles the last render drew, by seat index (tests), and their pictures by scale and text.
     private(set) var placedBubbles: [(seat: Int, frame: CGRect)] = []
     private var bubblePictures: [String: PlazaImage] = [:]
-    /// The bubbles that got no room and are already counted for the badge, by seat and lifetime.
-    private var countedUnplaced: Set<String> = []
+    /// The member ids whose bubble the last render could not place (their line is in the chat log only). A plain property assigned once the
+    /// render has decided, not observed state: the controller reads it on the game step and counts each such bubble once for the badge.
+    private(set) var unplaced: Set<String> = []
 
     // MARK: shapes
 

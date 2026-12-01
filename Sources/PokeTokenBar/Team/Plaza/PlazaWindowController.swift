@@ -161,6 +161,8 @@ import Observation
     fileprivate var berryTableOpenFor: String?
     /// The log's reduced flag as it was when the table opened.
     fileprivate var berryTableLogWasReduced: Bool?
+    /// The unplaced bubbles already counted for the badge (member id and the bubble's `until`).
+    private var berryTableCounted: Set<String> = []
     /// When my chat field last closed (uptime), for the later Y/N grace of the chip game.
     private(set) var chatClosedAt: TimeInterval?
     /// A selftest's fixture board is on the table: the game tick leaves the table as the test set it.
@@ -1297,7 +1299,10 @@ import Observation
         if game.state != before { gameChanged(from: before, now: now) }
         refreshGame(now: now)
         syncBerryTable(now: now)
-        if overlayModel.content.isGameTable { tableChat.expire(at: uptime()) }   // the only clock a bubble has
+        if overlayModel.content.isGameTable {
+            tableChat.expire(at: uptime())   // the only clock a bubble has
+            countUnplacedBubbles()
+        }
         // After the table has closed, which hides every banner. The quiz and berry five keep their state when I step out, so `gameChanged` does not see it.
         if let lost = game.lostConnection, lost != lostBefore, lost == game.state?.id,
            game.state?.kind == PlazaGameKind.draw.rawValue || game.state?.kind == PlazaGameKind.berry.rawValue {
@@ -3322,8 +3327,24 @@ extension PlazaWindowController {
         refreshTableChatLogHeight()
     }
 
+    /// A seated line whose bubble the table found no room for counts once for the badge: by member and the bubble's lifetime, so a bubble that
+    /// stays unplaced counts once, a new line from the same member counts again, and one that later finds room is not uncounted.
+    private func countUnplacedBubbles() {
+        guard hud.isRendering else { return }   // a covered table decided nothing
+        var live: Set<String> = []
+        for (id, bubble) in tableChat.bubbles {
+            let key = "\(id) \(bubble.until)"
+            live.insert(key)
+            if berryPanel.unplaced.contains(id), berryTableCounted.insert(key).inserted { tableChat.miss() }
+        }
+        berryTableCounted.formIntersection(live)
+    }
+
     private func refreshTableChatLogHeight() {
-        guard tableChat.fieldOpen else { return }
+        guard tableChat.fieldOpen else {
+            if tableChat.logHeight != 0 { tableChat.logHeight = 0 }
+            return
+        }
         let height = chatLogPanel.size(in: hud.viewport, scale: hud.scale, text: PlatformPlaza.graphics.text).height
         if tableChat.logHeight != height { tableChat.logHeight = height }
     }
@@ -3347,6 +3368,7 @@ extension PlazaWindowController {
         berryModel.board = nil
         hud.suppressed = []
         tableChat.clear()
+        berryTableCounted = []
         if let reduced = berryTableLogWasReduced { chatLog.isReduced = reduced }
         berryTableLogWasReduced = nil
         defer {   // the result a player read on the table, now as the banner a watcher got when it ended
