@@ -26,6 +26,7 @@ final class PlazaBerryTablePanelTests: XCTestCase {
     /// The panel in a HUD with a recording host and a clock nobody schedules: beats are driven by hand.
     @MainActor struct Rig {
         let model = PlazaBerryModel()
+        let chat = PlazaTableChatModel()
         let clock = PlazaAnimationClock(interval: 1.0 / 30, schedule: { _, _ in {} })
         let panel: PlazaBerryTablePanel
         let hud: PlazaHUD
@@ -33,7 +34,7 @@ final class PlazaBerryTablePanelTests: XCTestCase {
         let bells = Box<Int>(0)
 
         init(viewport: CGSize, scale: CGFloat = 2, reduceMotion: Bool = false, board: PlazaBerryBoard? = nil) {
-            panel = PlazaBerryTablePanel(model: model, icons: PlazaStubIconSource(), reduceMotion: { reduceMotion }, clock: clock)
+            panel = PlazaBerryTablePanel(model: model, chat: chat, icons: PlazaStubIconSource(), reduceMotion: { reduceMotion }, clock: clock)
             hud = PlazaHUD(panels: [panel])
             let bells = bells
             panel.onBell = { bells.value += 1 }
@@ -320,6 +321,30 @@ final class PlazaBerryTablePanelTests: XCTestCase {
         XCTAssertFalse(r.panel.isAnimating)
     }
 
+    func testABubbleRendersAndCostsNoClock() async throws {
+        let r = Rig(viewport: wide, board: Self.board(seats: 4))
+        await Self.settle()
+        let before = r.renders
+        r.chat.show("안녕하세요", by: "m1", at: 10)
+        await Self.settle()
+        XCTAssertEqual(r.renders, before + 1, "a bubble renders the table once")
+        XCTAssertEqual(r.panel.placedBubbles.map(\.seat), [1])
+        XCTAssertFalse(r.panel.isAnimating, "a bubble never runs the animation clock")
+        r.chat.expire(at: 15.9)
+        await Self.settle()
+        XCTAssertEqual(r.renders, before + 1, "a bubble that has not run out renders nothing")
+        r.chat.expire(at: 16)
+        await Self.settle()
+        XCTAssertEqual(r.renders, before + 2)
+        XCTAssertTrue(r.panel.placedBubbles.isEmpty)
+        XCTAssertFalse(r.panel.isAnimating)
+        r.hud.isRendering = false
+        r.chat.show("또 안녕", by: "m2", at: 20)
+        r.chat.expire(at: 30)
+        await Self.settle()
+        XCTAssertEqual(r.renders, before + 2, "a plaza that is not drawing renders no bubble")
+    }
+
     func testMissingPicturesDrawTheFallbacks() async throws {
         let r = Rig(viewport: narrow, board: Self.board(seats: 8))
         await Self.settle()
@@ -403,7 +428,7 @@ final class PlazaBerryTablePanelTests: XCTestCase {
     }
 
     /// What a Windows engine does to the plate: every font measures `factor` times as wide and tall as the Mac's.
-    private struct EnlargedText: PlazaTextEngine {
+    struct EnlargedText: PlazaTextEngine {
         let base: any PlazaTextEngine, factor: CGFloat
         func metrics(_ font: PlazaFont) -> PlazaFontMetrics {
             let m = base.metrics(font)
@@ -420,7 +445,7 @@ final class PlazaBerryTablePanelTests: XCTestCase {
         func wrappedLines(_ runs: [PlazaTextRun], width: CGFloat) -> [PlazaTextLine] { base.wrappedLines(runs, width: width / factor).map(grown) }
     }
 
-    private struct EnlargedGraphics: PlazaGraphics {
+    struct EnlargedGraphics: PlazaGraphics {
         let text: any PlazaTextEngine
         private let base = PlatformPlaza.graphics
         init(factor: CGFloat) { text = EnlargedText(base: PlatformPlaza.graphics.text, factor: factor) }

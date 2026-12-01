@@ -92,8 +92,8 @@ import XCTest
     // MARK: z list
 
     func testZListIsTheMacsSubviewOrder() async {
-        XCTAssertEqual(WinPlazaPanels.zOrder, [.roster, .drawBoard, .board, .card, .photoFrame, .menu, .gameTitle, .gameCard, .pills, .chatLog, .minimap, .clock,
-                                               .shortcuts, .backgroundToggle, .nameColorPicker, .berryTable])
+        XCTAssertEqual(WinPlazaPanels.zOrder, [.roster, .drawBoard, .board, .card, .photoFrame, .menu, .gameTitle, .gameCard, .pills, .berryTable, .chatLog, .minimap, .clock,
+                                               .shortcuts, .backgroundToggle, .nameColorPicker])
         // the controller's own HUD list (what the Mac window's stack follows) is the same order
         let c = controller(feed: true)
         XCTAssertEqual(c.hud.panels.map(\.id), WinPlazaPanels.zOrder)
@@ -368,6 +368,29 @@ import XCTest
         XCTAssertEqual(log?.inputHeight, 60)
         panels.setChatLogAbove(false)
         XCTAssertNil(log?.inputHeight)
+    }
+
+    /// The table's bubbles keep clear of the field's real height, which the emoji grid makes taller (the Windows bar reports it through `chatBarHeight`).
+    func testTheTableCornerFollowsTheBarsRealHeight() async {
+        let c = controller(feed: false)
+        c.prepareScene()
+        let hud = c.overlayBindings.hud
+        let viewport = CGSize(width: 800, height: 500)
+        hud.setViewport(viewport, scale: 1)
+        let panels = WinPlazaPanels(hud: hud)
+        c.setBerryBoardForTesting(PlazaBerryTablePanelTests.board(seats: 8))
+        c.scene?.handleKeyDown(keyCode: 36, characters: nil, isRepeat: false)   // Enter at the table opens the field
+        XCTAssertTrue(c.chatInputForTesting.isOpen, "test precondition")
+        panels.setChatLogAbove(true)   // what the window does for the controller's setChatLogAboveInput
+        XCTAssertEqual(c.tableChat.barHeight, panels.chatBarHeight, "the corner starts from the bar's height")
+        panels.chatBarHeight = 169   // the emoji grid unfolded
+        XCTAssertEqual(c.tableChat.barHeight, 169)
+        let corner = PlazaTableChat.corner(viewport: viewport, barHeight: c.tableChat.barHeight, fieldOpen: true, logHeight: c.tableChat.logHeight)
+        XCTAssertNotNil(corner)
+        XCTAssertLessThanOrEqual(corner?.minY ?? .infinity, viewport.height - 16 - 169, "the corner covers the whole field")
+        panels.setChatLogAbove(false)
+        c.chatInputForTesting.close()
+        XCTAssertEqual(c.tableChat.barHeight, 0, "closed: no bar")
     }
 
     // MARK: eye glyphs

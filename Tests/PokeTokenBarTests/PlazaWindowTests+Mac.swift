@@ -94,10 +94,10 @@ private struct NoSprites: PlazaSpriteFetching {
                        "bottom first, as show() added them; the photo frame's, the menu's and the pills' hosts right above the overlay, the minimap's, the clock's, the guide's, the toggle's and the picker's hosts where their hosting views were")
         guard subs.count == 18 else { return }
         XCTAssertEqual(subs.compactMap { ($0 as? PlazaPanelHostView)?.panelID },
-                       [.roster, .drawBoard, .board, .card, .photoFrame, .menu, .gameTitle, .gameCard, .pills, .chatLog, .minimap, .clock, .shortcuts, .backgroundToggle, .nameColorPicker, .berryTable])
+                       [.roster, .drawBoard, .board, .card, .photoFrame, .menu, .gameTitle, .gameCard, .pills, .berryTable, .chatLog, .minimap, .clock, .shortcuts, .backgroundToggle, .nameColorPicker])
         XCTAssertTrue(subs[17] === chat.view, "the chat field's bar is on top")
         for v in subs.dropFirst() { XCTAssertFalse(v.translatesAutoresizingMaskIntoConstraints) }
-        let named = ["roster", "drawBoard", "board", "card", "photoFrame", "menu", "gameTitle", "gameCard", "pills", "chatLog", "map", "clock", "shortcuts", "toggle", "colorPicker", "berryTable", "chatBar"]
+        let named = ["roster", "drawBoard", "board", "card", "photoFrame", "menu", "gameTitle", "gameCard", "pills", "berryTable", "chatLog", "map", "clock", "shortcuts", "toggle", "colorPicker", "chatBar"]
         var names = [ObjectIdentifier(container): "container"]
         for (i, n) in named.enumerated() { names[ObjectIdentifier(subs[i + 1])] = n }
         func installed() -> (between: [String], own: Set<String>) {
@@ -153,7 +153,7 @@ private struct NoSprites: PlazaSpriteFetching {
 
         chat.open()
         shell.setHiddenPanels(PlazaPanelID.hiddenInPhotoMode)
-        XCTAssertEqual(subs.map(\.isHidden), [false, true, true, false, false, false, false, false, false, false, true, true, true, true, true, true, false, false],
+        XCTAssertEqual(subs.map(\.isHidden), [false, true, true, false, false, false, false, false, false, false, false, true, true, true, true, true, true, false],
                        "photo mode hides the roster, the drawing board, chat log, map, clock, guide and both toggles; not the scene, the board, the card, the photo frame, the minigame panels and pills or the open field")
         shell.setHiddenPanels([])
         XCTAssertEqual(subs.map(\.isHidden), Array(repeating: false, count: 18))
@@ -192,6 +192,55 @@ private struct NoSprites: PlazaSpriteFetching {
     /// While a menu is open its panel catches every click the controls above it do not take: the guide, toggle and picker (and
     /// the chat log) take theirs first, the minimap and the clock (no clicks) let them through to the catcher, and it sits
     /// above the roster and the scene. Nothing catches clicks while no menu is open.
+    /// At a table, the bubbles keep clear of the REAL chat log and field, with the emoji grid closed and open (the grid makes the field about 130 pt taller).
+    func testTableBubblesStayClearOfTheRealChatLogAndFieldWithTheEmojiGridOpen() async throws {
+        let name = "PlazaWindowMacShellTests.\(UUID())"
+        defer { NSWindow.removeFrame(usingName: name) }
+        let shell = PlazaMacWindow(autosaveName: name, front: { _ in XCTFail("this test never brings a window forward") })
+        let c = controller(shell: shell)
+        c.prepareScene()
+        let scene = try XCTUnwrap(c.scene)
+        let overlays = c.overlayBindings
+        shell.open(stage: scene.stage, title: "팀 광장", overlays: overlays)
+        let w = try XCTUnwrap(shell.windowForTesting)
+        XCTAssertFalse(w.isVisible, "never ordered on screen")
+        w.setContentSize(NSSize(width: 800, height: 500))
+        let container = try XCTUnwrap(w.contentView)
+        container.layoutSubtreeIfNeeded()
+        let chat = try XCTUnwrap(overlays.chatInput as? PlazaChatInput)
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        for (i, line) in ["하나", "둘", "셋", "넷"].enumerated() {
+            overlays.chatLog.append(time: now, name: "가", text: line, color: PlazaNameColor.palette[0], isLoud: i == 3)
+        }
+        c.setBerryBoardForTesting(PlazaBerryTablePanelTests.board(seats: 8))
+        for seat in 0..<8 { c.tableChat.show("안녕하세요 \(seat)", by: "m\(seat)", at: PlazaBerry.uptime() + Double(seat)) }
+        scene.handleKeyDown(keyCode: 36, characters: nil, isRepeat: false)   // Enter at the table
+        XCTAssertTrue(chat.isOpen, "test precondition")
+        let table = try XCTUnwrap(c.hud.panels.first { $0.id == .berryTable } as? PlazaBerryTablePanel)
+
+        func windowFrame(_ v: NSView) -> CGRect {
+            container.layoutSubtreeIfNeeded()
+            let f = v.frame
+            return CGRect(x: f.minX, y: container.isFlipped ? f.minY : container.bounds.height - f.maxY, width: f.width, height: f.height)
+        }
+        func settle() async { for _ in 0..<40 { await Task.yield() } }
+        var closedHeight: CGFloat = 0
+        for grid in [false, true] {
+            if grid { chat.emojiButton.performClick(nil) }
+            XCTAssertEqual(chat.isEmojiPanelOpen, grid)
+            await settle()
+            let bar = windowFrame(chat.view)
+            if !grid { closedHeight = bar.height } else { XCTAssertGreaterThan(bar.height, closedHeight + 100, "test precondition: the grid makes the field taller") }
+            let frames = c.hud.layout(viewport: c.hud.viewport, scale: c.hud.scale)
+            let log = try XCTUnwrap(frames[.chatLog], "the log shows while the field is open")
+            XCTAssertFalse(table.placedBubbles.isEmpty, "test precondition: bubbles are placed")
+            for b in table.placedBubbles {
+                XCTAssertFalse(b.frame.intersects(bar), "grid \(grid): the bubble of seat \(b.seat) \(b.frame) is over the field \(bar)")
+                XCTAssertFalse(b.frame.intersects(log), "grid \(grid): the bubble of seat \(b.seat) \(b.frame) is over the log \(log)")
+            }
+        }
+    }
+
     func testAnOpenMenuCatchesClicksBelowTheControls() async throws {
         let name = "PlazaWindowMacShellTests.\(UUID())"
         defer { NSWindow.removeFrame(usingName: name) }

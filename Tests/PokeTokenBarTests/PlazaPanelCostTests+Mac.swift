@@ -70,7 +70,8 @@ import XCTest
             model.items[name] = PlazaImage(bitmap: PlazaBitmap(width: 32, height: 32, fill: PlazaRGBA(r: 200, g: 60, b: 60, a: 255)))
         }
         let clock = PlazaAnimationClock(interval: 1.0 / 30, schedule: { _, _ in {} })
-        let panel = PlazaBerryTablePanel(model: model, icons: Pictures(), reduceMotion: { false }, clock: clock)
+        let chat = PlazaTableChatModel()
+        let panel = PlazaBerryTablePanel(model: model, chat: chat, icons: Pictures(), reduceMotion: { false }, clock: clock)
         func board(flip: Int) -> PlazaBerryBoard {
             var b = PlazaBerryTablePanelTests.board(seats: 8, flip: flip, flippedSeat: flip % 8)
             for i in b.seats.indices { b.seats[i].top = PlazaBerry.Card(berry: PlazaBerry.Berry.allCases[(i + flip) % 4], count: 1 + (i + flip) % 5) }
@@ -107,6 +108,26 @@ import XCTest
             beats += 1
         }
         print("COST berry table: render after a flip \(String(format: "%.3f", flipMean)) ms, render on an animation beat \(String(format: "%.3f", ms(spent) / 200)) ms (mean of 200 each, 8 seats, 960x640 at 2x)")
+
+        // Three bubbles showing: the beats reuse the placement, so a beat costs the table again and no more.
+        for (seat, text) in [(0, "안녕하세요 모두들"), (3, "한 판 더 해요!"), (5, "아주 긴 한마디가 두 줄을 넘기고도 남아서 줄임표로 끝납니다 정말로요")] { chat.show(text, by: "m\(seat)", at: 1e9) }
+        for _ in 0..<20 { await Task.yield() }
+        let runsBefore = panel.placementRuns
+        spent = .zero
+        beats = 0
+        while beats < 200 {
+            if !panel.isAnimating {
+                next += 1
+                model.board = board(flip: next)
+                for _ in 0..<20 { await Task.yield() }
+            }
+            clock.driveForTesting()
+            let t0 = clockNow.now
+            _ = panel.render(scale: 2, viewport: viewport, graphics: g)
+            spent += clockNow.now - t0
+            beats += 1
+        }
+        print("COST berry table with three bubbles: render on an animation beat \(String(format: "%.3f", ms(spent) / 200)) ms (mean of 200), bubble placements computed: \(panel.placementRuns - runsBefore) of \(beats) beats, \(panel.placedBubbles.count) placed")
     }
 
     /// The drawing quiz panel while a stroke is under way: one render after each canvas change at the default window on a 2x screen. The

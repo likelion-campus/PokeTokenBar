@@ -56,12 +56,13 @@ import CoreText
     }
 
     /// One window: the board's state reached through the panel's own change path, the clock driven to the middle of the motion.
-    private func window(_ n: Int, _ moment: Moment, viewport: CGSize, long: Bool, items: [String: PlazaImage], icons: PlazaStoreIconSource, map: PlazaImage) async throws -> (image: CGImage, loaded: Int) {
+    private func window(_ n: Int, _ moment: Moment, viewport: CGSize, long: Bool, items: [String: PlazaImage], icons: PlazaStoreIconSource, map: PlazaImage,
+                        chat: PlazaTableChatModel = PlazaTableChatModel()) async throws -> (image: CGImage, loaded: Int) {
         let scale: CGFloat = 2
         let model = PlazaBerryModel()
         model.items = items
         let clock = PlazaAnimationClock(interval: 1.0 / 30, schedule: { _, _ in {} })
-        let panel = PlazaBerryTablePanel(model: model, icons: icons, reduceMotion: { false }, clock: clock)
+        let panel = PlazaBerryTablePanel(model: model, chat: chat, icons: icons, reduceMotion: { false }, clock: clock)
         let hud = PlazaHUD(panels: [panel])
         let host = RecordingPanelHost()
         hud.setViewport(viewport, scale: scale)
@@ -167,5 +168,27 @@ import CoreText
         try K.write(try XCTUnwrap(ctx.makeImage()), out.appendingPathComponent("berry-table-sheet.png"))
         try (notes + ["pictures loaded: \(loaded.keys.sorted())"]).joined(separator: "\n").write(to: out.appendingPathComponent("berry-table-sheet.txt"), atomically: true, encoding: .utf8)
         print("BERRY sheet: \(notes.joined(separator: " | ")); items \(loaded.keys.sorted())")
+    }
+
+    /// `assets/screenshot-plaza-berry-five.png`: five players at the moment of the bell, 960x640, with a seated player's chat bubble and the badge of two
+    /// lines that had no bubble (sample data). Written at the window's own size (the render is at 2x and drawn down).
+    func testWriteScreenshot() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["PTB_PLAZA_HUD_OUT"] else { throw XCTSkip("PTB_PLAZA_HUD_OUT not set") }
+        let out = URL(fileURLWithPath: dir)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let map = try XCTUnwrap(PlatformPlaza.tileSheet().map { PlazaTileArt.mapImage(PlazaMapData.map, sheet: $0, tallGrass: nil) })
+        let loaded = await items()
+        let icons = PlazaStoreIconSource()
+        for p in Self.people { _ = await icons.sprite(speciesID: p.species, shiny: false, form: nil) }
+        let chat = PlazaTableChatModel()
+        chat.show("한 판 더 해요!", by: "m3", at: 0)   // 하늘, who rang
+        chat.miss()
+        chat.miss()
+        let (image, _) = try await window(5, .rang, viewport: wide, long: true, items: loaded, icons: icons, map: map, chat: chat)
+        let ctx = K.context(Int(wide.width), Int(wide.height))
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(origin: .zero, size: wide))
+        try K.write(try XCTUnwrap(ctx.makeImage()), out.appendingPathComponent("screenshot-plaza-berry-five.png"))
+        print("BERRY screenshot: bubbles \(chat.bubbles.keys.sorted()) missed \(chat.missed)")
     }
 }

@@ -549,6 +549,8 @@ extension L {
     var plazaBerryWrongRest: String { "1초 쉬기" }
     var plazaBerryBellMark: String { "🔔" }
     func plazaBerrySeatLabel(name: String, score: Int) -> String { "\(name) \(score)점" }
+    /// The table's chat badge: how many lines showed no bubble; pressing it opens the chat field.
+    func plazaTableChatBadgeLabel(missed: Int) -> String { "말풍선 없이 지나간 대화 \(missed)개, 눌러서 대화 입력창 열기" }
     // The event line, the result and the closing hint. `nickname` nil: me.
     func plazaBerryRang(nickname: String?, ms: Int) -> String {
         "\(nickname.map { "\($0)님이" } ?? "내가") 종을 쳤어요 · \(String(format: "%.2f", Double(ms) / 1000))초 · +1점"
