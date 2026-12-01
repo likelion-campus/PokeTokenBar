@@ -57,7 +57,9 @@ extension PlazaChipBoard {
             board.turn = rotated(c.turn)
             let holderChips = c.chips.indices.contains(c.turn) ? c.chips[c.turn] : 0
             if started, seatState(c.turn) == .playing, holderChips > 0 { board.bar = PlazaChipTurnBar.make(left: engine.chipTurnLeft(now: now)) }
-            if mine, started, !away {
+            // My choice for this step is out and the dealer has not written it yet: the buttons are gone (a click on the other would be ignored).
+            let sent = engine.chipChoice.map { $0.game == s.id && $0.step == c.step } ?? false
+            if mine, started, !away, !sent {
                 let myChips = c.chips[mySeat]
                 board.mine = Mine(canPass: myChips > 0, pot: c.pot,
                                   scoreIfTaken: PlazaChip.score(cards: hands[mySeat] + [card], chips: myChips + c.pot))

@@ -54,7 +54,7 @@ final class PlazaOverlayKeysTests: XCTestCase {
         XCTAssertEqual(overlay, [])
     }
 
-    func testTheOpenMenusCardsAndTheBerryTableIgnoreYAndN() async {
+    func testTheOpenMenusAndCardsIgnoreYAndN() async {
         let prefs = PlazaPreferences(defaults: TestDefaults.make(suite: "plaza.overlaykeys.\(UUID())"))
         let above = TilePoint(x: map.boardTile.x, y: map.boardTile.y - 1)
         prefs.saveLastTile(above)

@@ -75,6 +75,8 @@ struct PlazaSceneMember: Equatable, Sendable {
     var onEmoteKey: ((TeamEmoteKind) -> Void)?
     /// 스페이스. 판이 닫혀 있을 때만 온다.
     var onInteractKey: (() -> Void)?
+    /// True while Esc and Space are dropped (a table just closed by its own timer): Esc must not close the window nor Space act on what is behind.
+    var dropsEscapeAndSpace: (() -> Bool)?
     /// 키 P(사진 모드 진입, 사진 모드에서는 촬영). keyCode로만 판정한다.
     var onPhotoKey: (() -> Void)?
     /// Z(점프). 판이 닫혀 있을 때만 온다. keyCode로만 판정한다.
@@ -848,11 +850,12 @@ struct PlazaSceneMember: Equatable, Sendable {
         if isPhotoMode { return handlePhotoModeKeyDown(keyCode: keyCode, characters: characters, isRepeat: isRepeat, modifiers: modifiers) }
         if keyCode == Self.escapeKeyCode {
             // 누르고 있는 Esc가 방금 닫은 판 다음에 창까지 닫지 않게 반복은 무시한다.
-            if isRepeat { return .swallowed }
+            if isRepeat || dropsEscapeAndSpace?() == true { return .swallowed }
             onCloseRequest?()
             return .closeRequested
         }
         if keyCode == Self.spaceKeyCode {
+            if dropsEscapeAndSpace?() == true { return .swallowed }
             if !isRepeat && modifiers.isDisjoint(with: Self.emoteBlockingModifiers) { onInteractKey?() }
             return .swallowed
         }
