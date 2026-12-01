@@ -541,6 +541,8 @@ extension L {
     var plazaChipTurnMark: String { "◀ 차례" }
     var plazaChipMyTurn: String { "내 차례" }
     var plazaChipAway: String { "자리 비움" }
+    /// The shorter form of "자리 비움" for a narrow seat box.
+    var plazaChipAwayShort: String { "비움" }
     var plazaChipLeft: String { "나감" }
     func plazaChipPoints(_ n: Int) -> String { "\(n)점" }
     func plazaChipMyScore(now: Int, ifTaken: Int?) -> String { ifTaken.map { "지금 \(now)점 · 가져가면 \($0)점" } ?? "지금 \(now)점" }

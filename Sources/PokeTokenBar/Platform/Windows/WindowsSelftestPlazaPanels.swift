@@ -207,6 +207,9 @@ extension WindowsSelftest {
                                   mine: PlazaChipBoard.Mine(canPass: true, pot: pot, scoreIfTaken: PlazaChip.score(cards: hands[0] + [21], chips: 7 + pot)), chatOpen: false, note: nil,
                                   step: step, last: step > 0 ? PlazaChipBoard.Last(seat: taker, take: true, chips: pot, step: step) : nil)
         }
+        // The chip table opens no overlay, so nothing is suppressed on its own: suppress what the berry table's open suppresses for the capture (the chat
+        // log, the minimap, the clock, the guide, the toggle), and restore afterwards.
+        hud.suppressed = PlazaTableChat.suppressed(hud.panels.map(\.id), table: .chipTable, fieldOpen: false)
         c.setChipBoardForTesting(chipBoard(step: 0))
         await expect("chip pass table with 7 seats", present: [.chipTable], png: "plaza-chip-pass.png")
         if let table = hud.panels.first(where: { $0.id == .chipTable }) {
@@ -222,6 +225,7 @@ extension WindowsSelftest {
         } else {
             r.add("plaza.chipCost", false, "the controller's HUD has no chip table panel")
         }
+        hud.suppressed = []   // the invitation, the roster line and the banner below are what the next capture is about
         // The game's name in its places at 600x372 (a report with two captures): the invitation, the roster line and the result banner come together in
         // `plaza-chip-name.png`; the table's own head (the countdown plate) in `plaza-chip-name-table.png`. A piece is cut when the invitation leaves the
         // window, a one-line pill is shorter than its text, or the banner has a line wider than its pill.
@@ -242,7 +246,14 @@ extension WindowsSelftest {
             await pumpPanels(0.6)
             let viewport = hud.viewport
             var cut: [String] = []
-            if let card = panels.entries[.gameCard], card.frame.minX < -1 || card.frame.maxX > viewport.width + 1 { cut.append("invitation \(card.frame)") }
+            // The invitation must be there at the shot (the fixture stays until cleared); absent is a FAIL, not a skip.
+            var invitationShown = true
+            if let card = panels.entries[.gameCard] {
+                if card.frame.minX < -1 || card.frame.maxX > viewport.width + 1 { cut.append("invitation \(card.frame)") }
+            } else {
+                invitationShown = false
+                cut.append("invitation absent at the shot")
+            }
             if let pills = hud.panels.first(where: { $0.id == .pills }) as? PlazaPillsPanel {
                 for pill in pills.stack(in: viewport, scale: hud.scale, text: hud.graphics.text).pills {
                     let full = hud.graphics.text.line(pill.text, font: pill.style.font).width
@@ -255,6 +266,7 @@ extension WindowsSelftest {
             model.gameStatus = savedStatus
             model.banner = savedBanner
             c.setGameCardForTesting(nil)
+            hud.suppressed = PlazaTableChat.suppressed(hud.panels.map(\.id), table: .chipTable, fieldOpen: false)
             c.setChipBoardForTesting(chipBoard(step: 0, center: .countdown(3)))
             await pumpPanels(0.6)
             var head = "no head drawn"
@@ -264,11 +276,13 @@ extension WindowsSelftest {
             }
             let headShot = shot("plaza-chip-name-table.png")
             c.setChipBoardForTesting(nil)
+            hud.suppressed = []
             _ = SetWindowPos(hwnd, nil, original.left, original.top, original.right - original.left, original.bottom - original.top, UINT(SWP_NOZORDER | SWP_NOACTIVATE))
             await pumpPanels(0.5)
-            r.add("plaza.chipName", true, "viewport \(Int(viewport.width))x\(Int(viewport.height)); cut pieces \(cut.count) \(cut); \(head); \(piecesShot); \(headShot) (a report, not a budget)")
+            r.add("plaza.chipName", invitationShown, "viewport \(Int(viewport.width))x\(Int(viewport.height)); cut pieces \(cut.count) \(cut); \(head); \(piecesShot); \(headShot) (a report, not a budget)")
         }
         c.setChipBoardForTesting(nil)
+        hud.suppressed = []
         await pumpPanels(0.3)
         r.add("plaza.panels", ok, "FIXTURE data; \(lines.joined(separator: "; ")); panel bitmaps \(panels.bitmapBytes / 1024) KB in \(panels.entries.count) panels; "
               + "board panel present: \(boardPanel != nil)")

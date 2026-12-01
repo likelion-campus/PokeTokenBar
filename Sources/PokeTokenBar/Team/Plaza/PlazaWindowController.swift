@@ -171,6 +171,8 @@ import Observation
     private(set) var chatClosedAt: TimeInterval?
     /// A selftest's fixture board is on the table: the game tick leaves the table as the test set it.
     fileprivate var berryFixtureShown = false
+    /// A selftest's fixture invitation is under the pills: the game loop leaves it as the test set it until the test clears it.
+    fileprivate var gameCardFixtureShown = false
     fileprivate var berryResultSeen: (game: String, at: Date)?
     fileprivate var berryPicturesGame: String?
     fileprivate var berryPicturesLoading: Set<String> = []
@@ -1415,7 +1417,7 @@ import Observation
         let marksChanged = view.holder != gameView.holder || view.alive != gameView.alive || view.out != gameView.out
         gameView = view
         if marksChanged { refreshMinimap() }
-        if gameModel.card != view.card { gameModel.card = view.card }
+        if !gameCardFixtureShown, gameModel.card != view.card { gameModel.card = view.card }
         if gameModel.title != view.title { gameModel.title = view.title }
         scene?.setBomb(holder: view.holder, isMe: view.holder == me, urgent: view.urgent)
         // 팀원이 뒤늦게 장면에 들어와도 고리가 깔리게 매번 맞춘다(바뀐 것만 노드를 만진다).
@@ -1492,7 +1494,7 @@ import Observation
         closeBerryTable(restoreFocus: false)
         gameFlashes = []
         gameView = PlazaGameView()
-        gameModel.card = nil
+        if !gameCardFixtureShown { gameModel.card = nil }
         gameModel.title = nil
         leaveDrawQuiz()
     }
@@ -2002,8 +2004,12 @@ import Observation
     }
     /// The chip pass table has no way to open yet (it is not joinable); a test or a selftest puts a board on it directly.
     func setChipBoardForTesting(_ board: PlazaChipBoard?) { chipModel.board = board }
-    /// The invitation under the pills, put there directly by a selftest (no game is running); the next game change overwrites it.
-    func setGameCardForTesting(_ card: PlazaGameView.Card?) { gameModel.card = card }
+    /// The invitation under the pills, put there directly by a selftest (no game is running). The game loop leaves it alone (as the berry fixture
+    /// board) until this is called with nil.
+    func setGameCardForTesting(_ card: PlazaGameView.Card?) {
+        gameCardFixtureShown = card != nil
+        gameModel.card = card
+    }
     var berryBoard: PlazaBerryBoard? { berryModel.board }
     var isBerryTableOpen: Bool { overlayModel.content == .berryTable }
     /// Space presses that reached the table.

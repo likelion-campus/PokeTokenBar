@@ -76,7 +76,7 @@ struct PlazaChipTableLayout: Equatable {
         var take: CGFloat, pass: CGFloat, turnText: CGFloat
         /// The least `mine` can be: the big chip and a count of up to two digits in a row, and two lines of small text under it (the score may break in two) and wide enough for the compact score.
         var mineMin: CGSize
-        /// The compact score "99 → 99" (what `mine` is widened for, up to 15u).
+        /// The compact score (the widest of -52 and 203 either way round) (what `mine` is widened for, up to 15u).
         var mineCompact: CGFloat
 
         init(_ text: any PlazaTextEngine) {
@@ -94,8 +94,8 @@ struct PlazaChipTableLayout: Equatable {
             take = width(l.plazaChipTakeButton(chips: 99), .plaza(.small))
             pass = width(l.plazaChipPassButton, .plaza(.small))
             turnText = width(l.plazaChipMyTurn, .plaza(.small))
-            mineMin = CGSize(width: max(lineBody + 4 + width(l.plazaChipCount(99), .plaza(.body)) + 4, width(l.plazaChipMyScore(now: 99, ifTaken: nil), .plaza(.small)) + 4), height: lineBody + 2 * lineSmall + 4)
-            mineCompact = width(l.plazaChipMyScoreCompact(now: 99, ifTaken: 99), .plaza(.small)) + 4
+            mineMin = CGSize(width: max(lineBody + 4 + width(l.plazaChipCount(99), .plaza(.body)) + 4, max(width(l.plazaChipMyScore(now: -52, ifTaken: nil), .plaza(.small)), width(l.plazaChipMyScore(now: 203, ifTaken: nil), .plaza(.small))) + 4), height: lineBody + 2 * lineSmall + 4)
+            mineCompact = max(width(l.plazaChipMyScoreCompact(now: -52, ifTaken: 203), .plaza(.small)), width(l.plazaChipMyScoreCompact(now: 203, ifTaken: -52), .plaza(.small))) + 4
         }
     }
 
@@ -234,23 +234,36 @@ struct PlazaChipTableLayout: Equatable {
     static func placeMyBlock(hand: CGRect, mine: CGRect, corner: CGRect, viewport: CGSize, pad: CGFloat, avoid: [CGRect], soft: [CGRect])
         -> (hand: CGRect, mine: CGRect)? {
         let window = CGRect(origin: .zero, size: viewport)
-        func clear(_ r: CGRect, _ others: [CGRect]) -> Bool { window.contains(r) && apart(r, corner) && others.allSatisfy { apart(r, $0) } }
+        func clear(_ r: CGRect, _ others: [CGRect]) -> Bool {
+            guard r.minX >= window.minX, r.minY >= window.minY, r.maxX <= window.maxX, r.maxY <= window.maxY, apart(r, corner) else { return false }
+            for o in others where !apart(r, o) { return false }
+            return true
+        }
         /// The places for a rectangle of `r`'s size, nearest to `r` first, `r` itself first when the corner leaves it alone.
-        func candidates(_ r: CGRect, others: [CGRect], mustClear: [CGRect] = []) -> [CGRect] {
+        func candidates(_ r: CGRect, others: [CGRect], mustClear: [CGRect] = [], focus: CGRect? = nil) -> [CGRect] {
             if window.contains(r), apart(r, corner), mustClear.allSatisfy({ apart(r, $0) }) { return [r] }
             let edges = others + [corner]
             var xs = [window.minX, window.maxX - r.width, corner.maxX + pad], ys = [window.minY, window.maxY - r.height, corner.minY - pad - r.height]
             for o in edges { xs += [o.maxX + pad, o.minX - pad - r.width]; ys += [o.maxY + pad, o.minY - pad - r.height] }
+            // `focus`: only the places along that rectangle's own edges (the rest were listed already).
+            let focusX = focus.map { [$0.maxX + pad, $0.minX - pad - r.width] } ?? [], focusY = focus.map { [$0.maxY + pad, $0.minY - pad - r.height] } ?? []
+            let sortedXs = Set(xs).sorted(), sortedYs = Set(ys).sorted()   // once, not for every x
             var found: [CGRect] = []
-            for x in Set(xs).sorted() { for y in Set(ys).sorted() {
-                let c = CGRect(x: x, y: y, width: r.width, height: r.height)
-                if clear(c, others) { found.append(c) }
-            } }
+            for x in sortedXs {
+                for y in sortedYs where focus == nil || focusX.contains(x) || focusY.contains(y) {
+                    let c = CGRect(x: x, y: y, width: r.width, height: r.height)
+                    if clear(c, others) { found.append(c) }
+                }
+            }
             return found.sorted { abs($0.minX - r.minX) + abs($0.minY - r.minY) < abs($1.minX - r.minX) + abs($1.minY - r.minY) }
         }
-        for others in [avoid + soft, avoid] {
-            for h in candidates(hand, others: others).prefix(24) {
-                if let m = candidates(mine, others: others + [h], mustClear: [h]).first(where: { apart($0, h) }) { return (h, m) }
+        for (others, tries) in [(avoid + soft, 4), (avoid, 24)] {   // the seat boxes are only a preference: few hands are tried against them
+            // My block's places are listed once for what is fixed; a moved hand only asks for the first of them it leaves alone, and only when
+            // none is left (the block then goes beside the hand) are the places along the hand's own edges generated.
+            let base = candidates(mine, others: others)
+            for h in candidates(hand, others: others).prefix(tries) {
+                if let m = base.first(where: { apart($0, h) }) { return (h, m) }
+                if let m = candidates(mine, others: others + [h], mustClear: [h], focus: h).first(where: { apart($0, h) }) { return (h, m) }
             }
         }
         return nil

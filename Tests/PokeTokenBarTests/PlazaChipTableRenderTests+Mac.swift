@@ -219,9 +219,9 @@ import CoreText
         let window = CGRect(origin: .zero, size: viewport)
         for (i, a) in placed.items.enumerated() {
             if a.textWidth > a.frame.width + 0.01 { found.append(("text wider than its frame: \(a.kind) \(a.text)", a.frame)) }
-            if !window.insetBy(dx: -0.01, dy: -0.01).contains(a.frame) { found.append(("off the window: \(a.kind) \(a.text)", a.frame)) }
+            if !PlazaTestGeometry.inside(a.frame, window) { found.append(("off the window: \(a.kind) \(a.text)", a.frame)) }
             if a.text.hasSuffix("…") { found.append(("cut with an ellipsis: \(a.kind) \(a.text)", a.frame)) }
-            for b in placed.items[(i + 1)...] where a.frame.insetBy(dx: 0.01, dy: 0.01).intersects(b.frame.insetBy(dx: 0.01, dy: 0.01)) {
+            for b in placed.items[(i + 1)...] where PlazaTestGeometry.overlaps(a.frame, b.frame) {
                 if (a.kind == .bubble && b.kind == .tile) || (a.kind == .tile && b.kind == .bubble) { continue }
                 found.append(("overlap: \(a.kind) \(a.text) / \(b.kind) \(b.text)", a.frame.union(b.frame)))
             }
@@ -415,6 +415,16 @@ import CoreText
         }
         try await pair("내 손 13장(이어진 숫자 두 줄) · 2명 · 후반 600×372", left: Spec(viewport: narrow, board: board(2, .bigHand)),
                        right: Spec(viewport: wide, board: board(2, .bigHand)), rightLabel: "내 손 13장 · 2명 · 후반 960×640")
+        var extreme = board(2, .bigHand)   // the real range of a score: -28 and 203, and "if taken" -11
+        extreme.seats[0].score = -28
+        extreme.seats[1].score = 203
+        extreme.turn = 0
+        extreme.mine = PlazaChipBoard.Mine(canPass: true, pot: 4, scoreIfTaken: -11)
+        extreme.center = .playing(card: 20, pot: 4, deckLeft: 0, guide: L(.ko).plazaChipMyTurn, event: nil)
+        try await pair("점수의 실제 범위(-28 · 203 · 가져가면 -11) · 600×372 · 2명", left: Spec(viewport: narrow, board: extreme),
+                       right: Spec(viewport: narrow, board: extreme, enlarged: true), rightLabel: "같은 판 · 글자 1.5배")
+        try await pair("자리 비움(2번째)·나감(3번째) · 600×372 · 7명 · 보통 글자", left: Spec(viewport: narrow, board: board(7, .awayLeft)),
+                       right: Spec(viewport: narrow, board: board(7, .awayLeft), enlarged: true), rightLabel: "같은 판 · 글자 1.5배 (한 줄에 들어가지 않는 칸은 글자 없이 흐리게)")
         try await pair("600×372 · 5명 · 초반 · 보통 글자", left: Spec(viewport: narrow, board: board(5, .early)),
                        right: Spec(viewport: narrow, board: board(5, .early), enlarged: true), rightLabel: "글자 1.5배 · 윈도우 대비 (600×372 · 5명 · 초반)")
         try await pair("칩 없는 내 차례 (칩 ×0, 넘기기 꺼짐, 안내) 600×372", left: Spec(viewport: narrow, board: board(5, .noChips)),

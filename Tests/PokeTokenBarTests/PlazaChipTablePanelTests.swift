@@ -15,11 +15,11 @@ final class PlazaChipTablePanelTests: XCTestCase {
     static func board(seats n: Int = 5, names: [String]? = nil, hands: [[Int]]? = nil, card: Int = 21, pot: Int = 3, deckLeft: Int = 11, turn: Int? = 0,
                       mine: Board.Mine? = Board.Mine(canPass: true, pot: 3, scoreIfTaken: 51), bar: PlazaChipTurnBar? = PlazaChipTurnBar.make(left: 12),
                       chatOpen: Bool = false, note: String? = nil, center: Board.Center? = nil, step: Int = 4, last: Board.Last? = nil,
-                      guide: String = "내 차례", event: String? = nil, states: [Int: Board.Seat.State] = [:], chips: Int = 9) -> Board {
+                      guide: String = "내 차례", event: String? = nil, states: [Int: Board.Seat.State] = [:], chips: Int = 9, scores: [Int]? = nil) -> Board {
         let seats = (0..<n).map { i in
             Board.Seat(id: "m\(i)", name: names?[i] ?? Self.names[i % Self.names.count], nameColor: PlazaColor(hex: 0xFF8A80),
                        mon: TeamMonSummary(speciesID: 25, isShiny: false, form: nil, speciesName: nil, gender: nil), chips: chips - i % 3,
-                       cards: hands?[i] ?? (i == 0 ? [] : [4 + i]), score: 22 + i, state: states[i] ?? .playing)
+                       cards: hands?[i] ?? (i == 0 ? [] : [4 + i]), score: scores?[i % scores!.count] ?? 22 + i, state: states[i] ?? .playing)
         }
         return Board(seats: seats, center: center ?? .playing(card: card, pot: pot, deckLeft: deckLeft, guide: guide, event: event), turn: turn, bar: bar,
                      mine: mine, chatOpen: chatOpen, note: note, step: step, last: last)
@@ -150,7 +150,7 @@ final class PlazaChipTablePanelTests: XCTestCase {
     private func overlaps(_ items: [PlazaChipTablePanel.Placed.Item]) -> [String] {
         var found: [String] = []
         for (i, a) in items.enumerated() {
-            for b in items[(i + 1)...] where a.frame.insetBy(dx: 0.01, dy: 0.01).intersects(b.frame.insetBy(dx: 0.01, dy: 0.01)) {
+            for b in items[(i + 1)...] where PlazaTestGeometry.overlaps(a.frame, b.frame) {
                 if (a.kind == .bubble && b.kind == .tile) || (a.kind == .tile && b.kind == .bubble) { continue }
                 found.append("\(a.kind) \(a.text) \(a.frame) / \(b.kind) \(b.text) \(b.frame)")
             }
@@ -164,12 +164,15 @@ final class PlazaChipTablePanelTests: XCTestCase {
                 for (engine, graphics) in engines() {
                     for n in 2...7 {
                         for open in [false, true] {
-                            var cases: [(String, [[Int]])] = [("early", Self.hands("early", seats: n)), ("late", Self.hands("late", seats: n))]
+                            var cases: [(String, [[Int]])] = [("early", Self.hands("early", seats: n)), ("late", Self.hands("late", seats: n)), ("scores", Self.hands("early", seats: n))]
                             for held in 0..<n { cases.append(("worst in \(held)", Self.hands("worst", seats: n, held: held))) }
                             let opened = open ? openCorner(viewport, scale: scale, graphics: graphics, seats: n) : nil
                             for (kind, hands) in cases {
                                 let tag = "\(Int(viewport.width))x\(Int(viewport.height)) @\(scale) \(engine) n=\(n) \(open ? "open" : "closed") \(kind)"
-                                let r = Rig(viewport: viewport, scale: scale, board: Self.board(seats: n, hands: hands, chatOpen: open))
+                                // "scores": the real range of a game: -11 on the first card, -28, 203 (a hand of runs), and "if taken" the other way round.
+                                let real = kind == "scores"
+                                let r = Rig(viewport: viewport, scale: scale, board: Self.board(seats: n, hands: hands, mine: Board.Mine(canPass: true, pot: 3, scoreIfTaken: real ? 203 : 51), chatOpen: open,
+                                                                                               scores: real ? [-28, -11, 203, 77, -5, 100, 9] : nil))
                                 if let opened {
                                     r.chat.fieldOpen = true
                                     r.chat.barHeight = Self.barHeight(graphics.text)
@@ -183,8 +186,15 @@ final class PlazaChipTablePanelTests: XCTestCase {
                                 XCTAssertEqual(overlaps(placed.items), [], tag)
                                 let window = CGRect(origin: .zero, size: viewport)
                                 for item in placed.items {
-                                    XCTAssertTrue(window.insetBy(dx: -0.01, dy: -0.01).contains(item.frame), "\(tag): \(item.kind) \(item.text) \(item.frame) leaves the window")
+                                    XCTAssertTrue(PlazaTestGeometry.inside(item.frame, window), "\(tag): \(item.kind) \(item.text) \(item.frame) leaves the window")
                                     XCTAssertGreaterThanOrEqual(item.frame.width + 0.01, item.textWidth, "\(tag): \(item.kind) \(item.text) is wider than its frame")
+                                    let seatKinds: [PlazaChipTablePanel.Placed.Kind] = [.name, .chips, .score, .state]
+                                    if seatKinds.contains(item.kind), let seat = item.seat {
+                                        XCTAssertTrue(PlazaTestGeometry.inside(item.frame, layout.seats[seat].box), "\(tag): \(item.kind) \(item.text) \(item.frame) leaves the seat box \(layout.seats[seat].box)")
+                                    }
+                                    if [.mineChip, .mineScore, .mineNote].contains(item.kind) {
+                                        XCTAssertTrue(PlazaTestGeometry.inside(item.frame, layout.mine), "\(tag): \(item.kind) \(item.text) \(item.frame) leaves mine \(layout.mine)")
+                                    }
                                     if item.kind == .tile {   // the drawn number lies inside its tile
                                         let m = graphics.text.metrics(item.seat == 0 ? .plaza(.body) : .plaza(.small))
                                         XCTAssertGreaterThanOrEqual(item.frame.height + 0.01, (m.ascender - m.descender).rounded() + (item.seat == 0 ? 4 : 0), "\(tag): tile \(item.text) is shorter than its number")
@@ -206,6 +216,41 @@ final class PlazaChipTablePanelTests: XCTestCase {
                                         }
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// An away or a left seat says so in words, whole and inside its seat box, with its chip count whole beside or above it, at every size.
+    func testAwayAndLeftSeatsKeepTheirWords() async throws {
+        let l = L(.ko)
+        for viewport in [narrow, mid, wide] {
+            for scale: CGFloat in [1, 2] {
+                for (engine, graphics) in engines() {
+                    for n in 2...7 {
+                        for state in [Board.Seat.State.away, .left] {
+                            let tag = "\(Int(viewport.width)) @\(scale) \(engine) n=\(n) \(state)"
+                            let r = Rig(viewport: viewport, scale: scale, board: Self.board(seats: n, hands: Self.hands("early", seats: n), turn: nil, mine: nil, bar: nil, states: Dictionary(uniqueKeysWithValues: (1..<n).map { ($0, state) })))
+                            _ = r.panel.render(scale: scale, viewport: viewport, graphics: graphics)
+                            let layout = try XCTUnwrap(r.panel.placed.layout, tag)
+                            for seat in 1..<n {
+                                let box = layout.seats[seat].box
+                                // The one cell with no room: 600x372 under 1.5x text with 3 or more seats has a seat box 57 to 59 wide and 53 to 55 tall; the
+                                // count ("×9", 30 wide) and even the short word (36) do not share a 57-wide row, and two rows need 63 height. The count stays.
+                                let noRoom = viewport.width == 600 && engine == "1.5x" && n >= 3
+                                if noRoom {
+                                    XCTAssertNotNil(r.panel.placed.items.first { $0.kind == .chips && $0.seat == seat }, "\(tag) seat \(seat): the count stays")
+                                    continue
+                                }
+                                guard let words = r.panel.placed.items.first(where: { $0.kind == .state && $0.seat == seat }) else { XCTFail("\(tag) seat \(seat): the words are not drawn (box \(box))"); continue }
+                                XCTAssertTrue([l.plazaChipAway, l.plazaChipAwayShort, l.plazaChipLeft].contains(words.text), "\(tag): \(words.text)")
+                                XCTAssertTrue(PlazaTestGeometry.inside(words.frame, box), "\(tag) seat \(seat): \(words.text) \(words.frame) leaves \(box)")
+                                XCTAssertGreaterThanOrEqual(words.frame.width + 0.01, words.textWidth, tag)
+                                guard let count = r.panel.placed.items.first(where: { $0.kind == .chips && $0.seat == seat }) else { XCTFail("\(tag) seat \(seat): the chip count is not drawn"); continue }
+                                XCTAssertTrue(PlazaTestGeometry.inside(count.frame, box), "\(tag) seat \(seat): the count \(count.frame) leaves \(box)")
                             }
                         }
                     }
@@ -424,7 +469,7 @@ final class PlazaChipTablePanelTests: XCTestCase {
             XCTAssertEqual(drawn.count, 7)
             for item in drawn {
                 let seat = try XCTUnwrap(item.seat)
-                XCTAssertTrue(layout.seats[seat].box.contains(item.frame), "seat \(seat): the name's frame \(item.frame) is inside the box \(layout.seats[seat].box)")
+                XCTAssertTrue(PlazaTestGeometry.inside(item.frame, layout.seats[seat].box), "seat \(seat): the name's frame \(item.frame) is inside the box \(layout.seats[seat].box)")
                 XCTAssertTrue(item.text.hasSuffix("…"), "seat \(seat): \(item.text)")
                 XCTAssertLessThan(item.text.count, names[seat].count + 1)
             }
@@ -510,6 +555,34 @@ final class PlazaChipTablePanelTests: XCTestCase {
         await Self.settle()
         XCTAssertFalse(calm.panel.isAnimating)
         XCTAssertEqual(calm.renders, calmBefore + 2)
+    }
+
+    /// A click on the take button while my own take flies (the next card is not shown yet) reaches nothing; afterwards it takes.
+    func testNoButtonAnswersWhileMyTakeFlies() async throws {
+        var hands = Self.hands("early", seats: 3)
+        let r = Rig(viewport: wide, board: Self.board(seats: 3, hands: hands, step: 4))
+        await Self.settle()
+        hands[0].append(21)
+        r.model.board = Self.board(seats: 3, hands: hands, card: 22, pot: 0, step: 5, last: Board.Last(seat: 0, take: true, chips: 3, step: 5))
+        await Self.settle()
+        XCTAssertTrue(r.panel.isAnimating)
+        let take = try XCTUnwrap(r.item(.take)).frame, pass = try XCTUnwrap(r.item(.pass)).frame
+        let takeAt = CGPoint(x: take.midX, y: take.midY), passAt = CGPoint(x: pass.midX, y: pass.midY)
+        XCTAssertEqual(r.panel.hit(takeAt), PlazaPanelHit(action: "table", index: nil), "no take while the card flies")
+        XCTAssertEqual(r.panel.hit(passAt), PlazaPanelHit(action: "table", index: nil), "no pass either")
+        XCTAssertTrue(r.mouse(.down, takeAt))
+        XCTAssertTrue(r.mouse(.up, takeAt))
+        XCTAssertEqual(r.actions.value, ["table"], "a full click on the take button reaches nothing")
+        for _ in 0..<beats(PlazaChip.restSeconds, r) { await r.beat() }
+        XCTAssertFalse(r.panel.isAnimating)
+        XCTAssertEqual(r.panel.hit(takeAt), PlazaPanelHit(action: "take", index: nil), "after the motion the button takes")
+        // Under Reduce Motion there is no flight: the controller's `mine` stays nil until the turn starts, and a nil `mine` offers nothing.
+        let calm = Rig(viewport: wide, reduceMotion: true, board: Self.board(seats: 3, hands: hands, step: 4))
+        await Self.settle()
+        calm.model.board = Self.board(seats: 3, hands: hands, card: 22, pot: 0, mine: nil, step: 5, last: Board.Last(seat: 0, take: true, chips: 3, step: 5))
+        await Self.settle()
+        XCTAssertFalse(calm.panel.isAnimating)
+        XCTAssertEqual(calm.panel.hit(takeAt), PlazaPanelHit(action: "table", index: nil))
     }
 
     func testABeatNobodyDrewEndsTheClock() async throws {
@@ -624,9 +697,9 @@ final class PlazaChipTablePanelTests: XCTestCase {
                         let rows = r.panel.placed.items.filter { $0.kind == .plateHead || $0.kind == .plateRow }
                         XCTAssertEqual(rows.first?.text, l.plazaChipGameName, "the head is the whole name: \(tag)")
                         for (i, a) in rows.enumerated() {
-                            XCTAssertTrue(layout.result.insetBy(dx: -0.01, dy: -0.01).contains(a.frame), "\(a.text) leaves the plate: \(tag)")
+                            XCTAssertTrue(PlazaTestGeometry.inside(a.frame, layout.result), "\(a.text) leaves the plate: \(tag)")
                             XCTAssertGreaterThanOrEqual(a.frame.width + 0.01, a.textWidth, "\(a.text) is cut: \(tag)")
-                            for b in rows[(i + 1)...] { XCTAssertFalse(a.frame.insetBy(dx: 0.01, dy: 0.01).intersects(b.frame.insetBy(dx: 0.01, dy: 0.01)), "\(a.text) overlaps \(b.text): \(tag)") }
+                            for b in rows[(i + 1)...] { XCTAssertFalse(PlazaTestGeometry.overlaps(a.frame, b.frame), "\(a.text) overlaps \(b.text): \(tag)") }
                         }
                         let body = rows.dropFirst().map(\.text)
                         XCTAssertTrue(body.joined(separator: " ").hasSuffix(close), "the close hint is last and whole: \(tag)")
@@ -650,8 +723,8 @@ final class PlazaChipTablePanelTests: XCTestCase {
         _ = r.panel.render(scale: 2, viewport: wide, graphics: PlatformPlaza.graphics)
         let plate = try XCTUnwrap(r.panel.placed.plate), room = try XCTUnwrap(r.panel.placed.layout).result
         XCTAssertLessThan(plate.height, room.height * 0.7, "\(plate) in \(room)")
-        XCTAssertTrue(room.contains(plate))
-        for row in r.panel.placed.items where row.kind == .plateRow || row.kind == .plateHead { XCTAssertTrue(plate.contains(row.frame), "\(row.text)") }
+        XCTAssertTrue(PlazaTestGeometry.inside(plate, room))
+        for row in r.panel.placed.items where row.kind == .plateRow || row.kind == .plateHead { XCTAssertTrue(PlazaTestGeometry.inside(row.frame, plate), "\(row.text)") }
     }
 
     func testGuideTextBreaksAtSpacesOnly() async throws {
