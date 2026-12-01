@@ -156,6 +156,8 @@ struct PlazaChipBoard: Equatable {
         /// The settled card's top band's lower edge and its number's box (nil while it flies).
         var cardBandBottom: CGFloat?
         var cardNumber: CGRect?
+        /// The seats drawn faded (away or left).
+        var dimmed: Set<Int> = []
     }
     private(set) var placed = Placed()
     /// Where the last render drew the chat badge (nil: none).
@@ -272,9 +274,9 @@ struct PlazaChipBoard: Equatable {
     func hit(_ point: CGPoint) -> PlazaPanelHit? {
         guard let board = model.board else { return nil }
         if let badge = placedBadge, badge.contains(point) { return PlazaPanelHit(action: "chat", index: nil) }
-        // While my own take flies and the rest lasts the next card is not shown yet, and I play first on it: a second click (or Y) carries the new
-        // step and the dealer would accept it unseen. So neither button answers until the motion is over (under Reduce Motion there is none: the
-        // controller leaves `mine` nil until the turn has started).
+        // While any seat's take flies and the rest lasts the next card is not shown yet. When the take is mine I play first on it: a second click
+        // (or Y) would carry the new step and the dealer would accept it unseen; after a teammate's take the card is just as unseen. So neither
+        // button answers until the motion is over (under Reduce Motion there is none: the controller leaves `mine` nil until the turn has started).
         if let m = motion, m.take { return PlazaPanelHit(action: "table", index: nil) }
         if case .playing = board.center, let mine = board.mine, let layout = placed.layout {
             if layout.take.contains(point) { return PlazaPanelHit(action: "take", index: nil) }
@@ -810,6 +812,7 @@ struct PlazaChipBoard: Equatable {
 
     private func drawSeat(_ s: Scene, _ i: Int, board: PlazaChipBoard, layout: PlazaChipTableLayout, sprite: PlazaImage?, playing: Bool) {
         let l = s.l, seat = board.seats[i], box = layout.seats[i].box
+        if seat.state != .playing { s.placed.dimmed.insert(i) }
         // What fits under the name: two rows (chips, points) while the sprite keeps a useful size, else one row with both, else only the name.
         let spriteMin = max(16, s.lineS + 2)
         let below = box.height - s.lineS

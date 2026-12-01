@@ -202,17 +202,17 @@ final class PlazaChipTablePanelTests: XCTestCase {
                                 }
                                 for bubble in placed.items where bubble.kind == .bubble {
                                     for (what, rect) in [("card", layout.card), ("bar", layout.bar), ("guide", layout.guide)] {
-                                        XCTAssertFalse(bubble.frame.intersects(rect), "\(tag): a bubble meets the \(what)")
+                                        XCTAssertFalse(PlazaTestGeometry.overlaps(bubble.frame, rect), "\(tag): a bubble meets the \(what)")
                                     }
-                                    if let corner = opened?.corner { XCTAssertFalse(bubble.frame.intersects(corner), "\(tag): a bubble meets the field's corner") }
+                                    if let corner = opened?.corner { XCTAssertFalse(PlazaTestGeometry.overlaps(bubble.frame, corner), "\(tag): a bubble meets the field's corner") }
                                 }
                                 XCTAssertEqual(placed.items.filter { $0.kind == .bubble }.count + r.panel.unplaced.count, n, "\(tag): each bubble is placed or reported")
                                 if let corner = opened?.corner {
-                                    XCTAssertFalse(layout.mine.intersects(corner), "\(tag): the corner covers my chips")
-                                    XCTAssertFalse(layout.seats[0].hand.intersects(corner), "\(tag): the corner covers my cards")
+                                    XCTAssertFalse(PlazaTestGeometry.overlaps(layout.mine, corner), "\(tag): the corner covers my chips")
+                                    XCTAssertFalse(PlazaTestGeometry.overlaps(layout.seats[0].hand, corner), "\(tag): the corner covers my cards")
                                     for kind in [PlazaChipTablePanel.Placed.Kind.take, .pass] {
                                         if let button = placed.items.first(where: { $0.kind == kind }) {
-                                            XCTAssertFalse(button.frame.intersects(corner), "\(tag): the corner covers the \(kind) button")
+                                            XCTAssertFalse(PlazaTestGeometry.overlaps(button.frame, corner), "\(tag): the corner covers the \(kind) button")
                                         }
                                     }
                                 }
@@ -238,11 +238,13 @@ final class PlazaChipTablePanelTests: XCTestCase {
                             let layout = try XCTUnwrap(r.panel.placed.layout, tag)
                             for seat in 1..<n {
                                 let box = layout.seats[seat].box
-                                // The one cell with no room: 600x372 under 1.5x text with 3 or more seats has a seat box 57 to 59 wide and 53 to 55 tall; the
+                                // The cells with no room: 600x372 under 1.5x text with 3, 5, 6 or 7 seats (4 fits) have a seat box 57 to 59 wide and 53 to 55 tall; the
                                 // count ("×9", 30 wide) and even the short word (36) do not share a 57-wide row, and two rows need 63 height. The count stays.
-                                let noRoom = viewport.width == 600 && engine == "1.5x" && n >= 3
+                                let noRoom = viewport.width == 600 && engine == "1.5x" && (n == 3 || n >= 5)
                                 if noRoom {
                                     XCTAssertNotNil(r.panel.placed.items.first { $0.kind == .chips && $0.seat == seat }, "\(tag) seat \(seat): the count stays")
+                                    XCTAssertNil(r.panel.placed.items.first { $0.kind == .state && $0.seat == seat }, "\(tag) seat \(seat): the words are absent here (the pin fails when the cell starts to fit)")
+                                    XCTAssertTrue(r.panel.placed.dimmed.contains(seat), "\(tag) seat \(seat): the seat is dimmed")
                                     continue
                                 }
                                 guard let words = r.panel.placed.items.first(where: { $0.kind == .state && $0.seat == seat }) else { XCTFail("\(tag) seat \(seat): the words are not drawn (box \(box))"); continue }
@@ -557,8 +559,9 @@ final class PlazaChipTablePanelTests: XCTestCase {
         XCTAssertEqual(calm.renders, calmBefore + 2)
     }
 
-    /// A click on the take button while my own take flies (the next card is not shown yet) reaches nothing; afterwards it takes.
-    func testNoButtonAnswersWhileMyTakeFlies() async throws {
+    /// A click on a button while a take flies (here mine; the guard is the same for a teammate's, the next card is not shown yet either) reaches
+    /// nothing; afterwards it takes.
+    func testNoButtonAnswersWhileATakeFlies() async throws {
         var hands = Self.hands("early", seats: 3)
         let r = Rig(viewport: wide, board: Self.board(seats: 3, hands: hands, step: 4))
         await Self.settle()
