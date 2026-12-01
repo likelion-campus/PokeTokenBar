@@ -65,7 +65,8 @@ import Observation
 
     private var placed: Placed?
 
-    private func lines(text: any PlazaTextEngine, scale: CGFloat) -> [Line] {
+    /// `fits`: the widest a line may be for the menu to stay inside the window (a game's rule lines are longer than the smallest window).
+    private func lines(text: any PlazaTextEngine, scale: CGFloat, fits: CGFloat = .infinity) -> [Line] {
         let font = PlazaFont.plaza(.body)
         func make(_ kind: Line.Kind, _ string: String, _ color: PlazaColor, shadow: Bool = false, marked: Bool = false, maxWidth: CGFloat? = nil) -> Line {
             var line = text.line(string, font: font)
@@ -93,12 +94,12 @@ import Observation
             let l = L(.ko)
             var out = [make(.title, l.plazaGameMenuTitle, Self.gold, shadow: true)]
             if menu.kinds.indices.contains(menu.selection) {
-                for rule in l.plazaGameRules(menu.kinds[menu.selection]) { out.append(make(.notice, rule, .white)) }
+                for rule in l.plazaGameRules(menu.kinds[menu.selection]) { out.append(make(.notice, rule, .white, maxWidth: fits)) }
             }
             if let blocked = menu.blocked {
-                out.append(make(.notice, blocked, Self.gold))
+                out.append(make(.notice, blocked, Self.gold, maxWidth: fits))
             } else {
-                out.append(make(.notice, l.plazaGameMenuHowTo, .white))
+                out.append(make(.notice, l.plazaGameMenuHowTo, .white, maxWidth: fits))
                 for (i, kind) in menu.kinds.enumerated() { out.append(make(.row(i), l.plazaGameMenuRow(kind), .white, marked: i == menu.selection)) }
             }
             return out
@@ -107,7 +108,7 @@ import Observation
     }
 
     private func layout(viewport: CGSize, scale: CGFloat, text: any PlazaTextEngine) -> (lines: [Line], placed: Placed) {
-        let ls = lines(text: text, scale: scale)
+        let ls = lines(text: text, scale: scale, fits: viewport.width - 2 * (PlazaRosterMetrics.margin + Self.padding))
         let m = text.metrics(.plaza(.body))
         let lineH = (m.ascender - m.descender).rounded()
         let pad = Self.padding

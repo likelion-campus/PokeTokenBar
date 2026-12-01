@@ -171,6 +171,8 @@ import Observation
     private(set) var chatClosedAt: TimeInterval?
     /// A selftest's fixture board is on the table: the game tick leaves the table as the test set it.
     fileprivate var berryFixtureShown = false
+    /// A selftest's fixture board is on the chip table (`setChipBoardForTesting`): the engine has no game, so the sync leaves the table alone.
+    fileprivate var chipFixtureShown = false
     /// A selftest's fixture invitation is under the pills: the game loop leaves it as the test set it until the test clears it.
     fileprivate var gameCardFixtureShown = false
     fileprivate var tableResultSeen: (game: String, at: Date)?
@@ -2046,10 +2048,14 @@ import Observation
         openTable(.berryTable)
         berryModel.board = board
     }
-    /// The chip pass table has no way to open yet (it is not joinable); a test or a selftest puts a board on it directly.
-    func setChipBoardForTesting(_ board: PlazaChipBoard?) { chipModel.board = board }
-    /// This build does not offer the chip pass yet (`PlazaGameKind.joinableKinds`); a test opens the gate through the engine's own seam.
-    func openChipGateForTesting() { game.joinableKinds = PlazaGameKind.allCases }
+    /// A selftest puts a chip board on the table directly, without a game; the table opens as a game's does (so its keys, its chat field and its
+    /// suppressed panels are the real ones), as `setBerryBoardForTesting` does for berry five.
+    func setChipBoardForTesting(_ board: PlazaChipBoard?) {
+        chipFixtureShown = board != nil
+        guard let board else { return closeTable(.chipTable) }
+        openTable(.chipTable)
+        chipModel.board = board
+    }
     var chipBoard: PlazaChipBoard? { chipModel.board }
     var isChipTableOpen: Bool { overlayModel.content == .chipTable }
     /// The chip names the controller has loaded, and the picture of the chip.
@@ -3554,6 +3560,7 @@ extension PlazaWindowController {
 
     /// Opens the table for a player of a game that has begun, closes it when I stop being one or at the end, and draws it from the engine.
     fileprivate func syncChipTable(now: Date) {
+        if chipFixtureShown { return }
         guard let s = game.state, s.kind == PlazaGameKind.chip.rawValue else {
             closeTable(.chipTable)
             return

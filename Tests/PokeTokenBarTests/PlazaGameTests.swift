@@ -824,10 +824,9 @@ extension PlazaGameTests {
         XCTAssertEqual(PlazaGameKind.bomb.maxPlayers, 20)
     }
 
-    func testTheMenuDoesNotOfferChipPassYet() {
-        XCTAssertEqual(PlazaGameMenu().kinds, PlazaGameKind.offered)
-        XCTAssertEqual(PlazaGameMenu().kinds, [.bomb, .draw, .berry])
-        XCTAssertTrue(PlazaGameKind.allCases.contains(.chip))
+    func testTheMenuOffersEveryGame() {
+        XCTAssertEqual(PlazaGameMenu().kinds, PlazaGameKind.allCases)
+        XCTAssertEqual(PlazaGameMenu().kinds, [.bomb, .draw, .berry, .chip])
     }
 
     func testLeavingKeepsTheGameForEveryKindButTheBomb() {

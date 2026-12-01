@@ -671,4 +671,26 @@ import CoreText
         try notes.joined(separator: "\n").write(to: out.appendingPathComponent("chip-sheet.txt"), atomically: true, encoding: .utf8)
         print("CHIP sheet written to \(out.path)")
     }
+
+    /// `assets/screenshot-plaza-chip-pass.png`: five players on my turn, 960x640 (sample data: invented names, the mockup's Pokémon numbers). Rendered at
+    /// 2x and drawn down to the window's own size, as the berry five screenshot is.
+    func testWriteScreenshot() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["PTB_PLAZA_HUD_OUT"] else { throw XCTSkip("PTB_PLAZA_HUD_OUT not set") }
+        let out = URL(fileURLWithPath: dir)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let map = try XCTUnwrap(PlatformPlaza.tileSheet().map { PlazaTileArt.mapImage(PlazaMapData.map, sheet: $0, tallGrass: nil) })
+        let env = Env(map: map)
+        for p in Self.people { _ = await env.icons.sprite(speciesID: p.species, shiny: false, form: nil) }
+        for c in [4, 21, 12, 13, 14, 27, 8, 19, 5, 22, 9, 31, 16, 24, 30] { _ = await env.icons.sprite(speciesID: c, shiny: false, form: nil) }
+        for c in [4, 21, 12, 13, 14, 27, 8, 19, 5, 22, 9, 31, 16, 24, 30] { if let name = await koName(c) { env.names[c] = name } }
+        if let item = await PopoverItemImages.load(name: PlazaChip.chipItem), let picture = PlazaChip.chipPicture(item) { env.chip = picture }
+        var table = board(5, .early)
+        table.seats[4].name = Self.people[4].name   // the sheet's long name is a stress case, not what the picture is for
+        let r = try await render(Spec(viewport: wide, board: table), env: env)
+        let ctx = K.context(Int(wide.width), Int(wide.height))
+        ctx.interpolationQuality = .high
+        ctx.draw(r.image, in: CGRect(origin: .zero, size: wide))
+        try K.write(try XCTUnwrap(ctx.makeImage()), out.appendingPathComponent("screenshot-plaza-chip-pass.png"))
+        print("CHIP screenshot: issues \(r.issues.map(\.what)) names \(env.names.count) chip \(env.chip != nil)")
+    }
 }

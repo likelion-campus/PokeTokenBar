@@ -85,6 +85,38 @@ import XCTest
         XCTAssertEqual(narrow.midX, 300, accuracy: 0.5)
     }
 
+    /// With four games the M menu has one row more: in the smallest window, at scale 1 and 2, under real and enlarged text, every row stays inside
+    /// the menu and the window, none overlaps another, and the chip pass row is whole (a rule line too long for the window is cut with an ellipsis).
+    func testTheGameMenuWithFourGamesFitsTheSmallestWindow() async {
+        let small = CGSize(width: 600, height: 372)
+        let window = CGRect(origin: .zero, size: small)
+        for graphics in [PlatformPlaza.graphics, PlazaBerryTablePanelTests.EnlargedGraphics(factor: 1.5)] as [any PlazaGraphics] {
+            for scale in [CGFloat(1), 2] {
+                for selection in PlazaGameKind.allCases.indices {
+                    let model = PlazaOverlayModel()
+                    var menu = PlazaGameMenu()
+                    menu.selection = selection
+                    model.content = .gameMenu(menu)
+                    let panel = PlazaMenuPanel(model: model, pills: PlazaPillsPanel(model: model))
+                    let drawing = panel.render(scale: scale, viewport: small, graphics: graphics)
+                    let tag = "scale \(scale) selection \(selection)"
+                    guard case .image(_, let frame)? = drawing.layers.first else { return XCTFail("no menu: \(tag)") }
+                    XCTAssertTrue(PlazaTestGeometry.inside(frame, window), "\(tag): the menu \(frame) leaves the window")
+                    let items = drawing.accessibility
+                    let rows = items.filter { $0.role == .menuItem }
+                    XCTAssertEqual(rows.map(\.label), PlazaGameKind.allCases.map { L(.ko).plazaGameMenuRow($0) }, tag)
+                    XCTAssertTrue(rows.map(\.label).contains("싫어요, 아니 좋아요 열기"), tag)
+                    for (i, a) in items.enumerated() {
+                        XCTAssertTrue(PlazaTestGeometry.inside(a.frame, frame), "\(tag): \(a.label) \(a.frame) leaves the menu \(frame)")
+                        for b in items[(i + 1)...] {
+                            XCTAssertFalse(PlazaTestGeometry.overlaps(a.frame, b.frame), "\(tag): \(a.label) overlaps \(b.label)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: selection marker
 
     func testMenuSelectionMarker() async throws {
