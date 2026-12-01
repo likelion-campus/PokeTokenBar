@@ -557,57 +557,24 @@ struct PlazaBerryBoard: Equatable {
         placedFrames = layout.seats.map(\.box)
 
         // The chat bubbles at their seats: the plaza's bubble, one picture per text, above the sprite where there is room.
-        placedBubbles = []
-        var bubblesUsed: Set<String> = []
-        var missing: Set<String> = []
         var avoid = layout.bubbleAvoid(scoreRow: Self.scoreRowHeight(seatWidth: layout.seats[0].box.width, text: text))
         if let corner = PlazaTableChat.corner(viewport: viewport, text: text, fieldOpen: chat.fieldOpen, logHeight: chat.logHeight) {
             avoid.append(PlazaTableGeometry.corners(of: corner))   // the log and the field are over the table's lower left while typing
         }
-        let centre = CGPoint(x: layout.felt.midX, y: layout.felt.midY)
-        // The newest line gets the room first (ties by seat), so an old bubble never pushes out a newer line.
-        let speaking = layout.seats.indices.compactMap { i in chat.bubbles[board.seats[i].id].map { (seat: i, until: $0.until) } }
-            .sorted { $0.until != $1.until ? $0.until > $1.until : $0.seat < $1.seat }
-        for (i, _) in speaking.map({ ($0.seat, $0.until) }) {
-            let seat = layout.seats[i]
-            guard let bubble = chat.bubbles[board.seats[i].id] else { continue }
-            func picture(width: CGFloat, tail: Bool) -> PlazaImage? {
-                let k = "\(scale) \(width) \(tail) \(bubble.text)"
-                bubblesUsed.insert(k)
-                if bubblePictures[k] == nil {
-                    bubblePictures[k] = PlazaChatBubble.image(text: bubble.text, scale: scale, graphics: graphics, maxLines: PlazaTableBubbles.maxLines,
-                                                              maxTextWidth: width, tail: tail)
-                }
-                return bubblePictures[k]
-            }
-            guard let placed = PlazaTableBubbles.fit(seat: seat.box, centre: centre, avoid: avoid + placedBubbles.map { PlazaTableGeometry.corners(of: $0.frame) }, within: CGRect(origin: .zero, size: viewport), size: { width, tail in
-                      picture(width: width, tail: tail).map { CGSize(width: CGFloat($0.width) / scale, height: CGFloat($0.height) / scale) }
-                  }), let image = picture(width: placed.width, tail: placed.tail) else {
-                missing.insert(board.seats[i].id)   // no room: the line is in the chat log only
-                continue
-            }
-            let snapped = CGRect(origin: CGPoint(x: snap(placed.frame.minX, scale), y: snap(placed.frame.minY, scale)), size: placed.frame.size)
-            layers.append(.image(image, frame: snapped))
-            placedBubbles.append((i, snapped))
-        }
-        bubblePictures = bubblePictures.filter { bubblesUsed.contains($0.key) }
-        unplaced = missing
+        let bubbles = bubbleBoard.place(chat: chat, seats: layout.seats.indices.map { .init(id: board.seats[$0].id, box: layout.seats[$0].box) },
+                                        centre: CGPoint(x: layout.felt.midX, y: layout.felt.midY), viewport: viewport, scale: scale, graphics: graphics,
+                                        avoid: { _ in avoid })
+        layers += bubbles.layers
+        placedBubbles = bubbles.placed
+        unplaced = Set(bubbles.unplaced.keys)
         var accessibility = seatItems + plateItems
         if let bellItem { accessibility.append(bellItem) }
         // The chat badge: lines with no bubble since the field was last open; a press opens the field.
-        placedBadge = nil
-        if !chat.fieldOpen, chat.missed > 0 {
-            let frame = PlazaTableChat.badge(viewport: viewport)
-            let label = chat.missed > 99 ? "99+" : "\(chat.missed)"
-            let line = text.line("💬 " + label, font: small)
-            if let image = tablePictures.picture("badge \(label) \(frame.size) \(scale)", size: frame.size, scale: scale, graphics: graphics, { canvas in
-                canvas.setFillColor(PlazaChatLogStyle.background)
-                canvas.fillRoundedRect(CGRect(origin: .zero, size: frame.size), radius: frame.height / 2)
-                canvas.setFillColor(PlazaChatLogStyle.ink)
-                canvas.draw(line, at: CGPoint(x: (frame.width - line.width) / 2, y: (frame.height - metricsSmall.ascender - metricsSmall.descender) / 2))
-            }) { layers.append(.image(image, frame: frame)) }
-            placedBadge = frame
-            accessibility.append(PlazaAccessibilityItem(frame: frame, role: .button, label: l.plazaTableChatBadgeLabel(missed: chat.missed), action: PlazaPanelHit(action: "chat", index: nil)))
+        let badge = PlazaTableChat.badgeDrawing(missed: chat.missed, fieldOpen: chat.fieldOpen, viewport: viewport, scale: scale, graphics: graphics, pictures: tablePictures)
+        placedBadge = badge?.frame
+        if let badge {
+            layers.append(badge.layer)
+            accessibility.append(badge.item)
         }
         return PlazaPanelDrawing(layers: layers, accessibility: accessibility)
     }
@@ -629,7 +596,7 @@ struct PlazaBerryBoard: Equatable {
     private(set) var placedFrames: [CGRect] = []
     /// The bubbles the last render drew, by seat index (tests), and their pictures by scale and text.
     private(set) var placedBubbles: [(seat: Int, frame: CGRect)] = []
-    private var bubblePictures: [String: PlazaImage] = [:]
+    private let bubbleBoard = PlazaTableBubbleBoard()
     /// The member ids whose bubble the last render could not place (their line is in the chat log only). A plain property assigned once the
     /// render has decided, not observed state: the controller reads it on the game step and counts each such bubble once for the badge.
     private(set) var unplaced: Set<String> = []

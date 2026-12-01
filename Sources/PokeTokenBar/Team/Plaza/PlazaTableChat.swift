@@ -151,3 +151,80 @@ enum PlazaTableBubbles {
         Set(all).subtracting(fieldOpen ? [table, .chatLog] : [table])
     }
 }
+
+// MARK: - Drawing both tables share
+
+/// The bubbles a table draws at its seats: one picture per text, placed newest line first (an older bubble never pushes out a newer one),
+/// later bubbles keeping clear of earlier ones. Lifted out of the berry five panel so both tables place them the same way.
+@MainActor final class PlazaTableBubbleBoard {
+    struct Seat {
+        var id: String
+        var box: CGRect
+    }
+
+    struct Outcome {
+        var layers: [PlazaPanelLayer] = []
+        /// The bubbles drawn, by seat index.
+        var placed: [(seat: Int, frame: CGRect)] = []
+        /// Member id → that bubble's `until`, for each bubble that had no room (its line is in the chat log only).
+        var unplaced: [String: TimeInterval] = [:]
+    }
+
+    private var pictures: [String: PlazaImage] = [:]
+
+    /// `avoid(i)` is what seat `i`'s bubble keeps clear of besides the bubbles already placed; `centre` is where bubbles head for.
+    func place(chat: PlazaTableChatModel, seats: [Seat], centre: CGPoint, viewport: CGSize, scale: CGFloat, graphics: any PlazaGraphics,
+               avoid: (Int) -> [[CGPoint]]) -> Outcome {
+        var outcome = Outcome()
+        var used: Set<String> = []
+        func snap(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
+        // The newest line gets the room first (ties by seat), so an old bubble never pushes out a newer line.
+        let speaking = seats.indices.compactMap { i in chat.bubbles[seats[i].id].map { (seat: i, until: $0.until) } }
+            .sorted { $0.until != $1.until ? $0.until > $1.until : $0.seat < $1.seat }
+        for (i, until) in speaking.map({ ($0.seat, $0.until) }) {
+            guard let bubble = chat.bubbles[seats[i].id] else { continue }
+            func picture(width: CGFloat, tail: Bool) -> PlazaImage? {
+                let k = "\(scale) \(width) \(tail) \(bubble.text)"
+                used.insert(k)
+                if pictures[k] == nil {
+                    pictures[k] = PlazaChatBubble.image(text: bubble.text, scale: scale, graphics: graphics, maxLines: PlazaTableBubbles.maxLines,
+                                                        maxTextWidth: width, tail: tail)
+                }
+                return pictures[k]
+            }
+            guard let placed = PlazaTableBubbles.fit(seat: seats[i].box, centre: centre,
+                                                     avoid: avoid(i) + outcome.placed.map { PlazaTableGeometry.corners(of: $0.frame) },
+                                                     within: CGRect(origin: .zero, size: viewport), size: { width, tail in
+                      picture(width: width, tail: tail).map { CGSize(width: CGFloat($0.width) / scale, height: CGFloat($0.height) / scale) }
+                  }), let image = picture(width: placed.width, tail: placed.tail) else {
+                outcome.unplaced[seats[i].id] = until   // no room: the line is in the chat log only
+                continue
+            }
+            let snapped = CGRect(origin: CGPoint(x: snap(placed.frame.minX), y: snap(placed.frame.minY)), size: placed.frame.size)
+            outcome.layers.append(.image(image, frame: snapped))
+            outcome.placed.append((i, snapped))
+        }
+        pictures = pictures.filter { used.contains($0.key) }
+        return outcome
+    }
+}
+
+extension PlazaTableChat {
+    /// The badge of the lines that had no bubble, as a layer and its VoiceOver button; nil while the field is open or nothing was missed.
+    static func badgeDrawing(missed: Int, fieldOpen: Bool, viewport: CGSize, scale: CGFloat, graphics: any PlazaGraphics, pictures: PlazaPanelPictures)
+        -> (layer: PlazaPanelLayer, frame: CGRect, item: PlazaAccessibilityItem)? {
+        guard !fieldOpen, missed > 0 else { return nil }
+        let text = graphics.text, small = PlazaFont.plaza(.small), metricsSmall = text.metrics(small)
+        let frame = badge(viewport: viewport)
+        let label = missed > 99 ? "99+" : "\(missed)"
+        let line = text.line("💬 " + label, font: small)
+        guard let image = pictures.picture("badge \(label) \(frame.size) \(scale)", size: frame.size, scale: scale, graphics: graphics, { canvas in
+            canvas.setFillColor(PlazaChatLogStyle.background)
+            canvas.fillRoundedRect(CGRect(origin: .zero, size: frame.size), radius: frame.height / 2)
+            canvas.setFillColor(PlazaChatLogStyle.ink)
+            canvas.draw(line, at: CGPoint(x: (frame.width - line.width) / 2, y: (frame.height - metricsSmall.ascender - metricsSmall.descender) / 2))
+        }) else { return nil }
+        return (.image(image, frame: frame), frame,
+                PlazaAccessibilityItem(frame: frame, role: .button, label: L(.ko).plazaTableChatBadgeLabel(missed: missed), action: PlazaPanelHit(action: "chat", index: nil)))
+    }
+}

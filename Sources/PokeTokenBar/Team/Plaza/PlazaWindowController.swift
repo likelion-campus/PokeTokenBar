@@ -136,7 +136,7 @@ import Observation
     private let minimap = PlazaMinimapModel()
     /// The panels drawn through the canvas over the scene, bottom first: the countdown/banner/hint pills (above the
     /// overlay) and the clock on the minimap. `setRendering` switches their rendering with the scene's.
-    private(set) lazy var hud: PlazaHUD = PlazaHUD(panels: [rosterPanel, drawPanel] + [boardPanel].compactMap { $0 } + [cardPanel, photoFramePanel, menuPanel, gameTitlePanel, gameCardPanel, pillsPanel, berryPanel, chatLogPanel, minimapPanel, clockPanel, shortcutsPanel, togglePanel, pickerPanel])
+    private(set) lazy var hud: PlazaHUD = PlazaHUD(panels: [rosterPanel, drawPanel] + [boardPanel].compactMap { $0 } + [cardPanel, photoFramePanel, menuPanel, gameTitlePanel, gameCardPanel, pillsPanel, berryPanel, chipPanel, chatLogPanel, minimapPanel, clockPanel, shortcutsPanel, togglePanel, pickerPanel])
     /// The pictures the roster and the card show (the platform's loaders; a test hands in its own).
     private let iconSource: any PlazaIconSource
     private lazy var rosterPanel = PlazaRosterPanel(model: rosterModel, icons: iconSource)
@@ -175,6 +175,8 @@ import Observation
         panel.onBell = { [weak self] in self?.ringBerryBell() }   // a press on the bell rings at the press
         return panel
     }()
+    private let chipModel = PlazaChipModel()
+    private lazy var chipPanel = PlazaChipTablePanel(model: chipModel, chat: tableChat, icons: iconSource)
     /// The drawing quiz board's model (the game sets `board`; tests read the panel through `hud`).
     let drawModel = PlazaDrawModel()
     /// The log and the guide are held small while the board does not fit with them as they are; see `makeRoomForDrawBoard`.
@@ -1994,6 +1996,8 @@ import Observation
         openBerryTable()
         berryModel.board = board
     }
+    /// The chip pass table has no way to open yet (it is not joinable); a test or a selftest puts a board on it directly.
+    func setChipBoardForTesting(_ board: PlazaChipBoard?) { chipModel.board = board }
     var berryBoard: PlazaBerryBoard? { berryModel.board }
     var isBerryTableOpen: Bool { overlayModel.content == .berryTable }
     /// Space presses that reached the table.

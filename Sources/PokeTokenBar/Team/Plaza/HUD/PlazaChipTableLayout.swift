@@ -26,6 +26,10 @@ struct PlazaChipTableLayout: Equatable {
     var card: CGRect, deck: CGRect, pot: CGRect
     /// The turn bar (15 segments and room for the seconds on their right) and the line of guide text and buttons under it.
     var bar: CGRect, guide: CGRect
+    /// Inside `guide`: the event row (which shows the chat-open hint instead while the field is open on my turn) and the turn row, its text on
+    /// the left and my two buttons on the right.
+    var guideEvent: CGRect, guideTurn: CGRect
+    var take: CGRect, pass: CGRect
     /// The result plate: it covers deck, card, pot, bar and guide.
     var result: CGRect
     /// My big chip, my score line and the note.
@@ -54,13 +58,20 @@ struct PlazaChipTableLayout: Equatable {
     static let tileSize = CGSize(width: 3.0, height: 3.8), myTileSize = CGSize(width: 3.6, height: 4.7)
     /// The turn bar's segments, gaps and the gap before the seconds; the card, deck and pot keep `centreGap` between them.
     static let segmentSize = CGSize(width: 1.5, height: 1.3), segmentGap: CGFloat = 0.3, secondsGap: CGFloat = 0.6, centreGap: CGFloat = 1.9
-    static let guideWidth: CGFloat = 36
+    /// The guide's least width; it grows until my two buttons and a short turn text share the turn row.
+    static let guideWidth: CGFloat = 36, guideWidest: CGFloat = 50
+    /// The guide's inner margin, the gap between its rows and between its buttons, a button's side padding and its height over a text line.
+    static let guidePad: CGFloat = 3, guideRowGap: CGFloat = 1, buttonPad: CGFloat = 5, buttonExtra: CGFloat = 4
     /// My chip block's width in `u`, and its least height (two lines of text and a margin make it taller under bigger text).
     static let mineWidth: CGFloat = 24, mineHeight: CGFloat = 8
 
     /// The sizes text decides: the tile numbers and the seconds, and line heights.
     struct Metrics: Equatable {
         var lineSmall: CGFloat, lineBody: CGFloat, tileNumber: CGFloat, myTileNumber: CGFloat, seconds: CGFloat
+        /// The widest take button (a pot of 99), the pass button and the turn text's room, in small text.
+        var take: CGFloat, pass: CGFloat, turnText: CGFloat
+        /// The least `mine` can be: the big chip and a count of up to two digits in a row, and a line of small text under it.
+        var mineMin: CGSize
 
         init(_ text: any PlazaTextEngine) {
             func line(_ font: PlazaFont) -> CGFloat {
@@ -73,6 +84,11 @@ struct PlazaChipTableLayout: Equatable {
             tileNumber = width("35", .plaza(.small))
             myTileNumber = width("35", .plaza(.body))
             seconds = width("15", .plaza(.small))
+            let l = L(.ko)
+            take = width(l.plazaChipTakeButton(chips: 99), .plaza(.small))
+            pass = width(l.plazaChipPassButton, .plaza(.small))
+            turnText = width(l.plazaChipMyTurn, .plaza(.small))
+            mineMin = CGSize(width: lineBody + 4 + width(l.plazaChipCount(99), .plaza(.body)) + 4, height: lineBody + lineSmall + 4)
         }
     }
 
@@ -118,12 +134,27 @@ struct PlazaChipTableLayout: Equatable {
         let seconds = max(2.4 * u, m.seconds + 2)
         let bar = rect(CGRect(x: card.midX - segments * u / 2, y: card.maxY + 0.8 * u, width: segments * u + secondsGap * u + seconds,
                               height: max(segmentSize.height * u, m.lineSmall)))
-        let guide = rect(CGRect(x: card.midX - guideWidth * u / 2, y: bar.maxY + 0.4 * u, width: guideWidth * u, height: max(2.6 * u, m.lineBody + 4)))
+        // The guide: the event row and under it the turn row: the turn text on the left, my two buttons on the right, side by side while that is
+        // no wider than `guideWidest` and one above the other (the turn text beside the first) when the text is bigger.
+        let takeW = m.take + 2 * buttonPad, passW = m.pass + 2 * buttonPad
+        let sideBySide = takeW + passW + m.turnText + guideRowGap * 3 + 2 * guidePad <= guideWidest * u
+        let buttonH = m.lineSmall + (sideBySide ? buttonExtra : buttonExtra / 2)
+        let buttonRows: CGFloat = sideBySide ? 1 : 2
+        let guideW = sideBySide ? max(guideWidth * u, takeW + passW + m.turnText + guideRowGap * 3 + 2 * guidePad)
+            : max(guideWidth * u, max(takeW, passW) + m.turnText + guideRowGap * 2 + 2 * guidePad)
+        let turnH = buttonRows * buttonH + (buttonRows - 1) * guideRowGap
+        let guideH = 2 * guidePad + m.lineSmall + guideRowGap + turnH
+        let guide = rect(CGRect(x: card.midX - guideW / 2, y: bar.maxY + 0.4 * u, width: guideW, height: guideH))
+        let guideEvent = CGRect(x: guide.minX + guidePad, y: guide.minY + guidePad, width: guide.width - 2 * guidePad, height: m.lineSmall)
+        let guideTurn = CGRect(x: guideEvent.minX, y: guideEvent.maxY + guideRowGap, width: guideEvent.width, height: turnH)
+        let passRect = rect(CGRect(x: guideTurn.maxX - passW, y: sideBySide ? guideTurn.minY : guideTurn.minY + buttonH + guideRowGap, width: passW, height: buttonH))
+        let takeRect = rect(sideBySide ? CGRect(x: passRect.minX - guideRowGap * 2 - takeW, y: guideTurn.minY, width: takeW, height: buttonH)
+                                       : CGRect(x: guideTurn.maxX - takeW, y: guideTurn.minY, width: takeW, height: buttonH))
         let result = rect(deck.union(card).union(pot).union(bar).union(guide).insetBy(dx: -u, dy: -u))
 
-        // Tiles: at least as wide as their number plus 4 points.
-        let tile = CGSize(width: max(snap(tileSize.width * u * f), snap(m.tileNumber + 4)), height: snap(tileSize.height * u * f))
-        let myTile = CGSize(width: max(snap(myTileSize.width * u * f), snap(m.myTileNumber + 4)), height: snap(myTileSize.height * u * f))
+        // Tiles: at least as wide as their number plus 4 points, and tall enough for the number and the band under it.
+        let tile = CGSize(width: max(snap(tileSize.width * u * f), snap(m.tileNumber + 4)), height: max(snap(tileSize.height * u * f), snap(m.lineSmall + 6)))
+        let myTile = CGSize(width: max(snap(myTileSize.width * u * f), snap(m.myTileNumber + 4)), height: max(snap(myTileSize.height * u * f), snap(m.lineBody + 7)))
 
         // A seat box shrinks away from the table's middle (its outer edge stays put), so it gives way to its hand and to the other seats.
         func seatBox(_ i: Int, _ k: CGFloat) -> CGRect {
@@ -141,13 +172,17 @@ struct PlazaChipTableLayout: Equatable {
         // A hand shrinks toward its seat (the point of its full-size box nearest the seat's centre stays put), so it gives way to the middle.
         var hands = (0..<n).map { i -> CGRect in
             let a = PlazaTableStage.angle(seat: i, of: n)
-            let full = i == 0 ? centred(CGPoint(x: stage.x(50), y: stage.y(69.8)), size(myHandSize))
+            var full = i == 0 ? centred(CGPoint(x: stage.x(50), y: stage.y(69.8)), size(myHandSize))
                 : centred(CGPoint(x: stage.x(50 + 27.7 * cos(a)), y: stage.y(49.3 + 26.0 * sin(a))), size(handSize))
+            if i == 0 {   // right above my seat's box when that has shrunk to 0.62 (the seat boxes' usual factor at the smallest window)
+                let seat = seatBox(0, 0.62)
+                full.origin.y = max(full.minY, seat.minY - 1 - full.height)
+            }
             let seat = seatBox(i, 1)
             let anchor = CGPoint(x: min(max(seat.midX, full.minX), full.maxX), y: min(max(seat.midY, full.minY), full.maxY))
             return rect(CGRect(x: anchor.x + (full.minX - anchor.x) * f, y: anchor.y + (full.minY - anchor.y) * f, width: full.width * f, height: full.height * f))
         }
-        let mineSize = CGSize(width: snap(mineWidth * u * f), height: snap(max(mineHeight * u, 2 * m.lineBody + 4) * f))
+        let mineSize = CGSize(width: snap(max(mineWidth * u * f, m.mineMin.width)), height: snap(max(max(mineHeight * u, 2 * m.lineBody + 4) * f, m.mineMin.height)))
         var mine = rect(CGRect(x: stage.x(50) + (seatSize.width / 2 + 1) * u, y: stage.origin.y + stageH - 0.5 * u - mineSize.height,
                                width: mineSize.width, height: mineSize.height))
         if let corner {
@@ -157,7 +192,8 @@ struct PlazaChipTableLayout: Equatable {
         }
         let layout = PlazaChipTableLayout(
             stage: stage, felt: rect(CGRect(x: stage.x(12), y: stage.y(11), width: 76 * u, height: 0.76 * stageH)),
-            card: card, deck: deck, pot: pot, bar: bar, guide: guide, result: result, mine: mine, tile: tile, myTile: myTile,
+            card: card, deck: deck, pot: pot, bar: bar, guide: guide, guideEvent: guideEvent, guideTurn: guideTurn,
+            take: takeRect, pass: passRect, result: result, mine: mine, tile: tile, myTile: myTile,
             seats: zip(boxes, hands).map { Seat(box: $0, hand: $1) }, handShrink: f, seatShrink: fs, badge: badge, corner: corner,
             rowsHeight: 2 * m.lineSmall + 2)
         return layout

@@ -184,14 +184,14 @@ final class PlazaChipTableLayoutTests: XCTestCase {
     }
 
     private var expectedFit: String {
-        ["600x372 @1.0 real: 2",
+        ["600x372 @1.0 real: 1",
          "600x372 @1.0 1.5x: 0",
-         "600x372 @2.0 real: 2",
+         "600x372 @2.0 real: 1",
          "600x372 @2.0 1.5x: 0",
          "760x480 @1.0 real: 3",
-         "760x480 @1.0 1.5x: 2",
+         "760x480 @1.0 1.5x: 0",
          "760x480 @2.0 real: 3",
-         "760x480 @2.0 1.5x: 2",
+         "760x480 @2.0 1.5x: 0",
          "960x640 @1.0 real: 3",
          "960x640 @1.0 1.5x: 3",
          "960x640 @2.0 real: 3",

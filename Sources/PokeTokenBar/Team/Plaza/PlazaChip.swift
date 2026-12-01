@@ -5,6 +5,11 @@ import Foundation
 /// This file holds the pure rules, the shared state and the bounds on what arrives from other Macs. The code name is chip.
 enum PlazaChip {
     static let maxPlayers = 7, lowestCard = 3, highestCard = 35
+    /// A pass flies the chip over `passAnimation`; a take slides the card and its chips to the taker's hand over `takeAnimation`, and the next card
+    /// unfolds over what is left of `restSeconds` (`PlazaChipLocal.swift`).
+    static let passAnimation: TimeInterval = 0.25, takeAnimation: TimeInterval = 0.4
+    /// How the chip is drawn. A PLACEHOLDER until the owner picks from a rendered sheet of candidates.
+    static let art: PlazaChipArt = .disc(1)
     /// The turn bar: one segment per second of `turnSeconds`, red (with the seconds as a number) from `lowSegments` lit.
     static let turnSegments = 15, lowSegments = 5
 
