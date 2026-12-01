@@ -152,6 +152,9 @@ struct PlazaChipBoard: Equatable {
         var cardShowsPicture = false
         /// The countdown or result plate, as big as its content.
         var plate: CGRect?
+        /// The settled card's top band's lower edge and its number's box (nil while it flies).
+        var cardBandBottom: CGFloat?
+        var cardNumber: CGRect?
     }
     private(set) var placed = Placed()
     /// Where the last render drew the chat badge (nil: none).
@@ -538,39 +541,39 @@ struct PlazaChipBoard: Equatable {
         let name = face == nil ? nil : model.names[n]
         let margin: CGFloat = 3
         let outer = frame.insetBy(dx: -margin, dy: -margin)
+        // The geometry first (it is the same for every picture of this card size): border, bands, the number and the room left for the Pokémon.
+        let size = frame.size
+        let r = CGRect(x: margin, y: margin, width: size.width, height: size.height)
+        let border = max(1, (size.width * 0.04).rounded()), radius = size.width * 0.12
+        let inner = r.insetBy(dx: border, dy: border)
+        let topBand = max(4, (inner.height * 0.1).rounded()), bottomBand = name == nil ? topBand : s.lineS + 2
+        let number = s.line("\(n)", s.body)
+        let room = inner.height - topBand - bottomBand - 2
+        // With the picture the number, the picture and the name band are evenly spaced: `air` above the number, below it and below the picture.
+        var k: CGFloat = 1
+        for candidate: CGFloat in [3, 2, 1] where number.width * candidate <= inner.width - 4
+            && s.lineB * candidate * (1 + 3 * PlazaChipTableLayout.cardNumberAir) <= (face == nil ? room : room * 0.5) { k = candidate; break }
+        let numberH = s.lineB * k
+        let air = face == nil ? 0 : max(2, (numberH * PlazaChipTableLayout.cardNumberAir).rounded())
+        let numberY = face == nil ? inner.minY + topBand + 1 + (room - numberH) / 2 : inner.minY + topBand + air
         s.part("card \(n) \(identity(face)) \(name ?? "") \(widthScale)", outer) { ink in
-            let size = frame.size
             ink.canvas.saveState()
             ink.canvas.translate(x: outer.width / 2, y: 0)
             ink.canvas.scale(x: widthScale, y: 1)
             ink.canvas.translate(x: -outer.width / 2, y: 0)
-            let r = CGRect(x: margin, y: margin, width: size.width, height: size.height)
-            let border = max(1, (size.width * 0.04).rounded()), radius = size.width * 0.12
             ink.canvas.setShadow(PlazaShadow(offset: CGSize(width: 0, height: -0.25 * s.u * s.scale), blur: 0.6 * s.u * s.scale, color: PlazaColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.45)))
             ink.fill(r, .white, radius: radius)
             ink.canvas.setShadow(nil)
-            let inner = r.insetBy(dx: border, dy: border)
             ink.fill(inner, PlazaColor(hex: 0xFBF8EF), radius: max(0, radius - border))
             ink.stroke(inner.insetBy(dx: 0.5, dy: 0.5), PlazaColor(hex: 0xD9D2BF), radius: max(0, radius - border), width: 1)
             let band = PlazaChip.bandColor(n)
-            let topBand = max(4, (inner.height * 0.1).rounded()), bottomBand = name == nil ? topBand : s.lineS + 2
             ink.canvas.saveState()
             ink.canvas.clip(toRoundedRect: ink.flip(inner), radius: max(0, radius - border))
             ink.fill(CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: topBand), band)
             ink.fill(CGRect(x: inner.minX, y: inner.maxY - bottomBand, width: inner.width, height: bottomBand), band)
             ink.canvas.restoreState()
-            // The number: as big as fits (3, 2 or 1 times the body font); with the picture it takes the upper part and the Pokémon the rest.
-            let number = s.line("\(n)", s.body)
-            let room = inner.height - topBand - bottomBand - 2
-            var k: CGFloat = 1
-            for candidate: CGFloat in [3, 2, 1] where number.width * candidate <= inner.width - 4 && s.lineB * candidate <= (face == nil ? room : room * 0.4) {
-                k = candidate
-                break
-            }
-            let numberH = s.lineB * k
-            let numberY = face == nil ? inner.minY + topBand + 1 + (room - numberH) / 2 : inner.minY + topBand + 1
             if let face {
-                let top = numberY + numberH + 1, bottom = inner.maxY - bottomBand - 1
+                let top = numberY + numberH + air, bottom = inner.maxY - bottomBand - air
                 if bottom - top > 4 { PlazaTableArt.drawFitted(face, in: ink.flip(CGRect(x: inner.minX + 1, y: top, width: inner.width - 2, height: bottom - top)), on: ink.canvas, scale: s.scale) }
             }
             ink.text(number, s.mb, x: inner.midX - number.width * k / 2, y: numberY, color: Self.ink, magnify: k)
@@ -579,6 +582,10 @@ struct PlazaChipBoard: Equatable {
                 ink.text(fitted.line, s.ms, x: inner.midX - fitted.line.width / 2, y: inner.maxY - bottomBand + (bottomBand - s.lineS) / 2, color: .white)
             }
             ink.canvas.restoreState()
+        }
+        if widthScale == 1 {   // the settled card (not one flying or unfolding): what the tests read
+            s.placed.cardBandBottom = frame.minY + (inner.minY - margin) + topBand
+            s.placed.cardNumber = CGRect(x: frame.midX - number.width * k / 2, y: frame.minY + (numberY - margin), width: number.width * k, height: numberH)
         }
     }
 

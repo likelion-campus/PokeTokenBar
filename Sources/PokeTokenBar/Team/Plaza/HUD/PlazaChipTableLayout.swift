@@ -59,6 +59,8 @@ struct PlazaChipTableLayout: Equatable {
     /// The turn bar's segments, gaps and the gap before the seconds; the card, deck and pot keep `centreGap` between them.
     static let segmentSize = CGSize(width: 1.5, height: 1.3), segmentGap: CGFloat = 0.3, secondsGap: CGFloat = 0.6, centreGap: CGFloat = 1.9
     /// The guide's least width; it grows until my two buttons and a short turn text share the turn row.
+    /// On a card with a picture: the air above the number, between it and the picture and below the picture, as a fraction of the number's height.
+    static let cardNumberAir: CGFloat = 0.35
     static let guideWidth: CGFloat = 36, guideWidest: CGFloat = 50
     /// The guide's inner margin, the gap between its rows and between its buttons, a button's side padding and its height over a text line.
     static let guidePad: CGFloat = 3, guideRowGap: CGFloat = 1, buttonPad: CGFloat = 5, buttonExtra: CGFloat = 4

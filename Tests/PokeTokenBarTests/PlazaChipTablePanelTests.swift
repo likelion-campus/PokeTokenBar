@@ -222,6 +222,18 @@ final class PlazaChipTablePanelTests: XCTestCase {
         XCTAssertTrue(full.panel.placed.cardShowsPicture)
         drawing = try XCTUnwrap(full.host.drawings[.chipTable])
         XCTAssertEqual(drawing.accessibility.first { $0.label.hasPrefix("가운데 카드") }?.label, l.plazaChipCardLabel(card: 21, name: "깨비참", chips: 3))
+        // The number has air below the top band on a picture card, at both sizes; the number stays the largest thing on the card.
+        for viewport in [narrow, wide] {
+            let sized = Rig(viewport: viewport, board: Self.board(card: 21), pictures: true)
+            sized.panel.prefetch(cards: [21])
+            await Self.settle()
+            await Self.settle()
+            let placed = sized.panel.placed
+            let band = try XCTUnwrap(placed.cardBandBottom), number = try XCTUnwrap(placed.cardNumber)
+            XCTAssertTrue(placed.cardShowsPicture)
+            XCTAssertGreaterThanOrEqual(number.minY - band + 0.5, number.height * PlazaChipTableLayout.cardNumberAir - 1, "\(Int(viewport.width)): the number hugs the band")
+            XCTAssertGreaterThanOrEqual(number.height, PlatformPlaza.graphics.text.metrics(.plaza(.body)).ascender - PlatformPlaza.graphics.text.metrics(.plaza(.body)).descender - 1)
+        }
         XCTAssertEqual(full.icons.asked.compactMap { $0 }.filter { $0 == 21 }.count, 1, "the Pokémon of card 21 is asked for once")
         let again = Rig(viewport: wide)
         again.panel.prefetch(cards: [4, 5, 4, 6])
