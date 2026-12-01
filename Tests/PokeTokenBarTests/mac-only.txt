@@ -266,3 +266,5 @@ AuditStabilityMacTests.swift
 PlazaBerryTableRenderTests+Mac.swift
 # PlazaTableChatRenderTests+Mac: the chat corner candidate sheet (CoreGraphics, CoreText, AppKit fonts, the Mac sprite store)
 PlazaTableChatRenderTests+Mac.swift
+# PlazaChipTableRenderTests+Mac: the chip pass table sheet and chip candidates (CoreGraphics, CoreText, AppKit fonts, the Mac sprite store)
+PlazaChipTableRenderTests+Mac.swift

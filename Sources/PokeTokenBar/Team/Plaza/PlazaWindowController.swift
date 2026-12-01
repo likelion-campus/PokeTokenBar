@@ -1998,6 +1998,8 @@ import Observation
     }
     /// The chip pass table has no way to open yet (it is not joinable); a test or a selftest puts a board on it directly.
     func setChipBoardForTesting(_ board: PlazaChipBoard?) { chipModel.board = board }
+    /// The invitation under the pills, put there directly by a selftest (no game is running); the next game change overwrites it.
+    func setGameCardForTesting(_ card: PlazaGameView.Card?) { gameModel.card = card }
     var berryBoard: PlazaBerryBoard? { berryModel.board }
     var isBerryTableOpen: Bool { overlayModel.content == .berryTable }
     /// Space presses that reached the table.

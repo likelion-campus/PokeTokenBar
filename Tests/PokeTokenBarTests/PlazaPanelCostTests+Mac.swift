@@ -109,6 +109,61 @@ import XCTest
         print("COST berry table: render after a flip \(String(format: "%.3f", flipMean)) ms, render on an animation beat \(String(format: "%.3f", ms(spent) / 200)) ms (mean of 200 each, 8 seats, 960x640 at 2x)")
     }
 
+    /// What the chip pass table costs at its worst size: 7 seats at the default window on a 2x screen, after a step +1 (a take: the seat's hand
+    /// and the pot change) and on the beats of the take's animation. The beat mean above 4 ms would put the clock at 20 a second.
+    func testChipTableRenderCost() async throws {
+        @MainActor final class Pictures: PlazaIconSource {
+            let image = PlazaImage(bitmap: PlazaBitmap(width: 96, height: 96, fill: PlazaRGBA(r: 240, g: 200, b: 60, a: 255)))
+            func cachedIcon(speciesID: Int?) -> PlazaImage? { image }
+            func icon(speciesID: Int?) async -> PlazaImage? { image }
+            func sprite(speciesID: Int?, shiny: Bool, form: PokemonForm?) async -> PlazaImage? { image }
+        }
+        let model = PlazaChipModel()
+        for n in 3...35 { model.names[n] = "포켓몬\(n)" }
+        let clock = PlazaAnimationClock(interval: 1.0 / 30, schedule: { _, _ in {} })
+        let panel = PlazaChipTablePanel(model: model, chat: PlazaTableChatModel(), icons: Pictures(), reduceMotion: { false }, clock: clock)
+        func board(step: Int) -> PlazaChipBoard {
+            var hands = PlazaChipTablePanelTests.hands("late", seats: 7)
+            let seat = step % 7
+            hands[seat].append(100 + step)
+            var b = PlazaChipTablePanelTests.board(seats: 7, hands: hands, card: 3 + step % 33, pot: step % 5, step: step,
+                                                   last: PlazaChipBoard.Last(seat: seat, take: step % 2 == 0, chips: step % 5, step: step))
+            b.seats[seat].chips = 1 + step % 9
+            return b
+        }
+        let g = PlatformPlaza.graphics, viewport = CGSize(width: 960, height: 640)
+        let clockNow = ContinuousClock()
+        func ms(_ d: Duration) -> Double { Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000 }
+        model.board = board(step: 0)
+        for _ in 0..<20 { await Task.yield() }
+        _ = panel.render(scale: 2, viewport: viewport, graphics: g)   // warm: the table is drawn once
+        var spent = Duration.zero
+        for k in 1...200 {
+            model.board = board(step: k)
+            for _ in 0..<20 { await Task.yield() }
+            let t0 = clockNow.now
+            _ = panel.render(scale: 2, viewport: viewport, graphics: g)
+            spent += clockNow.now - t0
+        }
+        let stepMean = ms(spent) / 200
+        spent = .zero
+        var beats = 0
+        var next = 1000
+        while beats < 200 {
+            if !panel.isAnimating {
+                next += 1
+                model.board = board(step: next)
+                for _ in 0..<20 { await Task.yield() }
+            }
+            clock.driveForTesting()
+            let t0 = clockNow.now
+            _ = panel.render(scale: 2, viewport: viewport, graphics: g)
+            spent += clockNow.now - t0
+            beats += 1
+        }
+        print("COST chip table: render after a step \(String(format: "%.3f", stepMean)) ms, render on an animation beat \(String(format: "%.3f", ms(spent) / 200)) ms (mean of 200 each, 7 seats, 960x640 at 2x)")
+    }
+
     /// The drawing quiz panel while a stroke is under way: one render after each canvas change at the default window on a 2x screen. The
     /// panel caps its change reports at 30 a second; this is what each of them costs.
     func testDrawBoardRenderCost() async throws {

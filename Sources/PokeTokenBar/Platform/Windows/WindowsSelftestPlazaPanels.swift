@@ -190,6 +190,86 @@ extension WindowsSelftest {
         }
         c.setBerryBoardForTesting(nil)
         await pumpPanels(0.3)
+        // The chip pass table over a 7-seat FIXTURE board (the capture shows the hands, the pot, my block and the guide's buttons); `plaza.chipCost`
+        // reports (it is not a budget) the mean render after a step +1 (a take: one seat's hand, its chips and the pot change).
+        func chipBoard(step: Int, center: PlazaChipBoard.Center? = nil) -> PlazaChipBoard {
+            let l = L(.ko)
+            var hands: [[Int]] = [[12, 13, 14, 27], [4, 30], [8, 19], [5, 22, 23], [9, 31], [16], [24]]
+            let taker = step % 7
+            if step > 0 { hands[taker].append(100 + step) }
+            let seats = (0..<7).map { i in
+                PlazaChipBoard.Seat(id: "chip\(i)", name: i == 6 ? "Fixture with a long name" : "Fixture \(i)", nameColor: PlazaColor(hex: 0xFF8A80),
+                                    mon: TeamMonSummary(speciesID: 25 + i, isShiny: false, form: nil, speciesName: nil, gender: nil), chips: 7 - i % 3,
+                                    cards: hands[i], score: PlazaChip.score(cards: hands[i], chips: 7 - i % 3), state: .playing)
+            }
+            let pot = 3 + step % 3
+            return PlazaChipBoard(seats: seats, center: center ?? .playing(card: 21, pot: pot, deckLeft: 11, guide: l.plazaChipMyTurn, event: nil), turn: 0, bar: PlazaChipTurnBar.make(left: 11),
+                                  mine: PlazaChipBoard.Mine(canPass: true, pot: pot, scoreIfTaken: PlazaChip.score(cards: hands[0] + [21], chips: 7 + pot)), chatOpen: false, note: nil,
+                                  step: step, last: step > 0 ? PlazaChipBoard.Last(seat: taker, take: true, chips: pot, step: step) : nil)
+        }
+        c.setChipBoardForTesting(chipBoard(step: 0))
+        await expect("chip pass table with 7 seats", present: [.chipTable], png: "plaza-chip-pass.png")
+        if let table = hud.panels.first(where: { $0.id == .chipTable }) {
+            var spent = 0.0
+            for k in 0..<100 {
+                c.setChipBoardForTesting(chipBoard(step: 1 + k))
+                let t0 = Date()
+                _ = table.render(scale: hud.scale, viewport: hud.viewport, graphics: hud.graphics)
+                spent += Date().timeIntervalSince(t0)
+                for _ in 0..<20 { await Task.yield() }
+            }
+            r.add("plaza.chipCost", true, "FIXTURE 7-seat board, mean of 100 renders after a step +1: \(pText(spent * 10)) ms (a report, not a budget)")
+        } else {
+            r.add("plaza.chipCost", false, "the controller's HUD has no chip table panel")
+        }
+        // The game's name in its places at 600x372 (a report with two captures): the invitation, the roster line and the result banner come together in
+        // `plaza-chip-name.png`; the table's own head (the countdown plate) in `plaza-chip-name-table.png`. A piece is cut when the invitation leaves the
+        // window, a one-line pill is shorter than its text, or the banner has a line wider than its pill.
+        do {
+            let l = L(.ko)
+            let name = l.plazaChipGameName
+            var original = RECT()
+            _ = GetWindowRect(hwnd, &original)
+            let f = WinPlazaWindow.frame(shell.dpiForTesting, Int32((600.0 * Double(shell.dpiForTesting) / 96).rounded()), Int32((372.0 * Double(shell.dpiForTesting) / 96).rounded()))
+            _ = SetWindowPos(hwnd, nil, 0, 0, f.width, f.height, UINT(SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE))
+            let savedBanner = model.banner, savedStatus = model.gameStatus
+            c.setChipBoardForTesting(nil)
+            c.setGameCardForTesting(PlazaGameView.Card(title: l.plazaGameCardTitle(host: "Fixture 1", game: name),
+                                                       lines: l.plazaGameRules(.chip) + [l.plazaRecruitingOf(players: 3, of: PlazaGameKind.chip.maxPlayers, seconds: 24)],
+                                                       buttons: [PlazaGameView.Button(label: l.plazaGameButtonJoin, action: "join"), PlazaGameView.Button(label: l.plazaGameButtonDecline, action: "decline")]))
+            model.gameStatus = "\(name) · \(l.plazaChipDeckLeft(11))"
+            model.banner = "\u{1F3C6} \(name) · Fixture 1 · Fixture 2"
+            await pumpPanels(0.6)
+            let viewport = hud.viewport
+            var cut: [String] = []
+            if let card = panels.entries[.gameCard], card.frame.minX < -1 || card.frame.maxX > viewport.width + 1 { cut.append("invitation \(card.frame)") }
+            if let pills = hud.panels.first(where: { $0.id == .pills }) as? PlazaPillsPanel {
+                for pill in pills.stack(in: viewport, scale: hud.scale, text: hud.graphics.text).pills {
+                    let full = hud.graphics.text.line(pill.text, font: pill.style.font).width
+                    let widest = pill.lines.map(\.line.width).max() ?? 0
+                    if pill.lines.count == 1, widest + 0.5 < full { cut.append("one-line pill (\(Int(widest)) of \(Int(full)))") }
+                    if pill.lines.count > 1, widest > PlazaPanelStyle.bannerWidth - 2 * pill.style.padding.width + 0.5 { cut.append("banner line (\(Int(widest)))") }
+                }
+            }
+            let piecesShot = shot("plaza-chip-name.png")
+            model.gameStatus = savedStatus
+            model.banner = savedBanner
+            c.setGameCardForTesting(nil)
+            c.setChipBoardForTesting(chipBoard(step: 0, center: .countdown(3)))
+            await pumpPanels(0.6)
+            var head = "no head drawn"
+            if let table = hud.panels.first(where: { $0.id == .chipTable }) as? PlazaChipTablePanel, let item = table.placed.items.first(where: { $0.kind == .plateHead }) {
+                head = "head \"\(item.text == name ? "whole" : "shortened")\" (text \(Int(item.textWidth)), frame \(item.frame))"
+                if item.text != name { cut.append("table head") }
+            }
+            let headShot = shot("plaza-chip-name-table.png")
+            c.setChipBoardForTesting(nil)
+            _ = SetWindowPos(hwnd, nil, original.left, original.top, original.right - original.left, original.bottom - original.top, UINT(SWP_NOZORDER | SWP_NOACTIVATE))
+            await pumpPanels(0.5)
+            r.add("plaza.chipName", true, "viewport \(Int(viewport.width))x\(Int(viewport.height)); cut pieces \(cut.count) \(cut); \(head); \(piecesShot); \(headShot) (a report, not a budget)")
+        }
+        c.setChipBoardForTesting(nil)
+        await pumpPanels(0.3)
         r.add("plaza.panels", ok, "FIXTURE data; \(lines.joined(separator: "; ")); panel bitmaps \(panels.bitmapBytes / 1024) KB in \(panels.entries.count) panels; "
               + "board panel present: \(boardPanel != nil)")
 
