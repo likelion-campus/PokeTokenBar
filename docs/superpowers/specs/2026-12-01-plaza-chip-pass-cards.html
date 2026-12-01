@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>칩 넘기기 카드 앞면 후보</title>
+<!-- Card face candidates and the turn progress bar for the fourth plaza minigame. Sample data only.
+     Open from a checkout: the font loads from this repository by relative path; Pokémon sprites load at view time from
+     PokeAPI's sprite repository (never committed). Cards and tiles are plain shapes, not final art. -->
+<style>
+  @font-face { font-family: Galmuri11; src: url('../../../Sources/PokeTokenBar/Resources/Plaza/Galmuri11.ttf'); }
+  body { margin: 0; padding: 22px 30px 26px; width: 940px; font-family: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; background: #f5f5f7; color: #1d1d1f; }
+  h1 { font-size: 21px; margin: 0 0 4px; }
+  h2 { font-size: 18px; margin: 18px 0 6px; }
+  .sub, .note { color: #444; font-size: 13px; line-height: 1.55; margin: 0 0 12px; }
+  .note { margin: 7px 0 0; }
+  .felt { border-radius: 10px; padding: 18px 22px; background: radial-gradient(ellipse at 50% 45%, #2f7a55 0%, #23603f 60%, #1b4a31 100%); font-family: Galmuri11, sans-serif; color: #f8f8f0; display: flex; align-items: center; gap: 20px; }
+  .card { position: relative; width: 104px; height: 142px; background: #fbf8ef; border: 3px solid #fff; border-radius: 10px; box-shadow: 0 3px 7px rgba(0,0,0,.45), inset 0 0 0 1px #d9d2bf; color: #2a2a2a; overflow: hidden; flex: none; }
+  .card .n { position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%); text-align: center; font-size: 58px; }
+  .card .band { position: absolute; left: 0; right: 0; height: 16px; }
+  .card .band.t { top: 0; } .card .band.b { bottom: 0; }
+  .card.mon .n { top: 44px; font-size: 40px; }
+  .card.mon img { position: absolute; left: 50%; bottom: 8px; width: 92px; height: 92px; transform: translateX(-50%); image-rendering: pixelated; }
+  .card.mon .nm { position: absolute; left: 0; right: 0; bottom: 0; height: 16px; line-height: 16px; font-size: 11px; color: #fff; text-align: center; }
+  .hand { margin-left: auto; text-align: right; line-height: 2.1; }
+  .hand .lab { font-size: 12px; color: #cfe0e6; }
+  .tile { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 36px; background: #fbf8ef; color: #2a2a2a; border-radius: 4px; font-size: 15px; box-shadow: 0 1px 3px rgba(0,0,0,.5); position: relative; overflow: hidden; vertical-align: middle; }
+  .tile .band { position: absolute; left: 0; right: 0; bottom: 0; height: 6px; }
+  .tile.free { background: #cfd3cf; color: #6b6f6b; }
+  .tile.free .band { filter: grayscale(1) brightness(1.1); }
+  .tile.near { box-shadow: 0 0 0 3px #ffd76a, 0 1px 3px rgba(0,0,0,.5); }
+  .run { display: inline-flex; margin-left: 7px; }
+  .run .tile + .tile { margin-left: -4px; }
+  .bars { display: flex; gap: 40px; align-items: center; }
+  .bar { display: inline-flex; gap: 3px; align-items: center; }
+  .seg { width: 14px; height: 12px; border-radius: 2px; background: rgba(0,0,0,.35); }
+  .seg.on { background: #f8f8f0; }
+  .bar.low .seg.on { background: #ff6b57; }
+  .bar .sec { margin-left: 8px; font-size: 15px; color: #ff9d8f; }
+</style>
+</head>
+<body>
+<h1>카드 앞면 후보 3가지와 남은 시간 막대</h1>
+<p class="sub">같은 카드(4, 21, 25, 35)와 같은 손패를 세 가지 꾸밈으로 그렸습니다. 손패의 회색은 이어진 숫자라 점수에 들어가지 않는 카드,
+노란 테는 지금 카드(21)와 이어지는 카드입니다. 포켓몬 그림은 볼 때 받아 오는 것이고, 카드와 조각은 자리 표시용 도형입니다.</p>
+
+<h2>(가) 숫자만</h2>
+<div class="felt" id="a"></div>
+<p class="note">가장 단순하고 숫자가 가장 큽니다. 큰 수와 작은 수가 똑같아 보여서 "이 카드가 얼마나 아픈지"는 숫자를 읽어야 압니다.</p>
+
+<h2>(나) 숫자 + 크기 색 띠 (작은 수 초록 → 큰 수 빨강)</h2>
+<div class="felt" id="b"></div>
+<p class="note">띠 색으로 벌점의 크기가 먼저 보이고, 손패에서도 누가 큰 카드를 떠안았는지 색으로 보입니다. 색은 보조이고 숫자는 그대로입니다.</p>
+
+<h2>(다) 숫자 + 색 띠 + 도감 번호가 그 숫자인 포켓몬</h2>
+<div class="felt" id="c"></div>
+<p class="note">25는 피카츄, 4는 파이리입니다. 진화하는 포켓몬은 도감 번호가 이어져 있어서(4·5·6 파이리 계열) 이어진 숫자가 대개 한 가족이 됩니다.
+그림을 받기 전이나 받지 못했을 때는 (나)로 보입니다. 숫자가 (가)·(나)보다 조금 작아집니다. 작은 조각에는 그림을 넣지 않습니다.</p>
+
+<h2>남은 시간 막대 (15칸, 1초에 한 칸)</h2>
+<div class="felt bars" id="bars"></div>
+<p class="note">지금 카드 바로 아래에 둡니다. 남은 5칸부터 빨간색이 되고 오른쪽에 남은 초가 숫자로 붙습니다. 1초에 한 번만 다시 그립니다.</p>
+
+<script>
+const sprite = id => `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${id}.png`;
+const names = { 4: '파이리', 21: '깨비참', 25: '피카츄', 35: '삐삐' };
+const colour = n => `hsl(${Math.round(140 - (n - 3) / 32 * 140)}, 62%, 42%)`;
+const shown = [4, 21, 25, 35], hand = [[4, 5, 6], [20], [22], [33]], current = 21;
+const card = (n, kind) => kind === 'a' ? `<div class="card"><div class="n">${n}</div></div>`
+  : kind === 'b' ? `<div class="card"><div class="band t" style="background:${colour(n)}"></div><div class="n">${n}</div><div class="band b" style="background:${colour(n)}"></div></div>`
+  : `<div class="card mon"><div class="band t" style="background:${colour(n)}"></div><div class="n">${n}</div><img src="${sprite(n)}"><div class="nm" style="background:${colour(n)}">${names[n]}</div></div>`;
+const tile = (n, i, kind) => `<span class="tile${i ? ' free' : ''}${Math.abs(n - current) === 1 ? ' near' : ''}">${n}${kind === 'a' ? '' : `<span class="band" style="background:${colour(n)}"></span>`}</span>`;
+for (const kind of ['a', 'b', 'c']) {
+  document.getElementById(kind).innerHTML = shown.map(n => card(n, kind)).join('') +
+    `<div class="hand"><div class="lab">손패(상대 자리의 작은 조각)</div>${hand.map(r => `<span class="run">${r.map((n, i) => tile(n, i, kind)).join('')}</span>`).join('')}</div>`;
+}
+const bar = left => `<span class="bar${left <= 5 ? ' low' : ''}">${Array.from({ length: 15 }, (_, i) => `<span class="seg${i < left ? ' on' : ''}"></span>`).join('')}${left <= 5 ? `<span class="sec">${left}</span>` : ''}</span>`;
+document.getElementById('bars').innerHTML = `<span>남은 11초 ${bar(11)}</span><span>남은 4초 ${bar(4)}</span>`;
+</script>
+</body>
+</html>
