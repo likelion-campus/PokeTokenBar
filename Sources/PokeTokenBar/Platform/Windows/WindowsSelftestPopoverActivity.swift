@@ -415,8 +415,13 @@ enum ActivityFixtures {
 
     // MARK: home.activityKeyboard: the arrow keys select a day, the accessible name follows
 
+    /// The fixture's own "today", the same every day: this month's bars hold no day before the 1st, so "a second Left selects the day
+    /// before" cannot be asked of the real date (the check failed on every run of 2026-12-01, its first 1st).
+    private static let keyboardToday = Date(timeIntervalSince1970: 1_784_116_800)  // 2026-07-15 12:00 UTC
+
     private static func keyboardCheck(_ r: WindowsSelftest.Recorder) async {
-        let input = ActivityFixtures.input(.three)
+        let input = ActivityFixtures.input(.three, now: keyboardToday)
+        let dayBefore = input.series.dropLast().last?.date
         guard let h = ActivityHarness(input: input), let bars = h.section.bars, let view = h.section.panelView, let item = view.items.last else {
             r.add("home.activityKeyboard", false, "no panel")
             return
@@ -454,8 +459,8 @@ enum ActivityFixtures {
         await wait(0.2)
         let cleared = bars.keyboardDate == nil && h.section.card?.isShown == false
         let leaves = withUnsafeMutablePointer(to: &esc) { Int(SendMessageW(item.hwnd, 0x0087, WPARAM(VK_ESCAPE), LPARAM(Int(bitPattern: $0)))) } & 0x0004 == 0
-        r.add("home.activityKeyboard", arrows && first == input.today && second != nil && second != first && renamed && inPlace && card && home && claims && cleared && leaves,
-              "the item takes the arrow keys=\(arrows); first Left selects today=\(first == input.today) (\(first ?? "-")), the second the day before (\(second ?? "-")); the accessible name changed in place "
+        r.add("home.activityKeyboard", arrows && first == input.today && dayBefore != nil && second == dayBefore && renamed && inPlace && card && home && claims && cleared && leaves,
+              "the item takes the arrow keys=\(arrows); first Left selects the fixture's today=\(first == input.today) (\(first ?? "-")), the second the day before=\(dayBefore != nil && second == dayBefore) (\(second ?? "-")); the accessible name changed in place "
               + "(renames +\(after.itemRenames - before.itemRenames), rebuilds +\(after.itemBuilds - before.itemBuilds))=\(renamed && inPlace): '\(nameAfter)'; card shown=\(card); Home selects the first day=\(home); "
               + "Escape claimed while selected=\(claims), cleared=\(cleared), left to the popover with nothing selected=\(leaves)")
     }

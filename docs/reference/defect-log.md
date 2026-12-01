@@ -3873,3 +3873,15 @@ Found before release by three independent read-only reviews (correctness, policy
 - **부류 스윕:** 실행 중에 안내 글을 바꾸는 입력칸은 이것 하나다(`rg "placeholder.*="`). Windows 입력줄은 자체 EDIT 의 cue 라 해당 없다(빈 줄 Tab 은 `testClearEmptiesTheLineAndKeepsTheField` 가 밟는다).
 - **영구 캡처:** `PlazaChatInputTests.testTabOnAnEmptyLineKeepsTheLineOpen`, `testLeavingTheFieldStillClosesIt`, 위 실제 창 테스트의 빈 줄 Tab. 가드를 지우면 실패하는 것을 확인했다.
 - **규칙:** 입력창 테스트는 빈 칸과 글이 있는 칸을 둘 다 밟는다.
+
+## 윈도 셀프테스트 `home.activityKeyboard` 가 매월 1일에 실패한다: "이번 달" 표본에서 "왼쪽 두 번이면 전날" 을 실제 날짜로 물었다 (windows-app 46550228082·46557851789·46568199986, 2026-12-01, fix/activity-keyboard-first-day)
+- **증상:** 2026-12-01 01:03Z 의 문서만 바꾼 머지부터 main 과 PR 의 `windows-app` 이 번들·설치본 셀프테스트 모두에서 같은 줄로 실패했다: "first Left selects today=true (2026-12-01), the second the day before (2026-12-01)". 그날 원한 릴리스가 막혔다(전체 Windows run 이 초록이어야 배포한다).
+- **직접 원인:** 검사의 표본(`ActivityFixtures.input(.three)`)은 `now: Date()` 로 "이번 달 1일부터 오늘까지" 를 만든다. 1일에는 열이 오늘 하나뿐이라 두 번째 왼쪽 화살표가 오늘에 머문다. 검사는 `second != first` 를 요구했다. 실패 줄의 나머지 항은 모두 true 였다.
+- **앱은 맞다:** 이번 달 막대는 1일에서 멈춘다. 공유 코드의 `PopoverActivityTests.testArrowKeysWalkTheSelectableDaysAndEscapeClears` 가 고정 날짜(2026-07-15)로 "stops at the first day" 를 이미 단언한다. 제품 코드는 바꾸지 않았다.
+- **왜 못 걸렀나:** 검사는 2026-11-16(5bdebb90)에 들어왔고 2026-12-01 이 처음 맞은 1일이다. 그 전의 모든 run 은 "이번 달에 전날이 있는 날" 이라는 한 경로로만 통과했다. 단위 테스트는 날짜를 고정했는데 셀프테스트 표본만 벽시계를 썼고, 리뷰는 "표본이 오늘에 따라 다른 모양이 된다" 를 묻지 않았다.
+- **부류:** 기대값이 달력의 오늘에 달린 검사. 같은 문서의 자정 가드(2026-11-17), 픽스처 `caughtAt` 위상(2026-11-26), 증기 풀 벽시계(2026-11-25)와 같은 뿌리다: 시계를 고정하지 않은 검사는 특정 시각에만 다른 경로를 탄다.
+- **고침:** 검사가 자기 "오늘" 을 2026-07-15 12:00 UTC 로 고정하고(`keyboardToday`), 기대를 "다르다" 에서 "표본의 바로 전날과 같다" 로 좁혔다. 매일 같은 일을 한다.
+- **부류 스윕:** `WindowsSelftest*.swift` 와 `scripts/windows/*.ps1` 에서 달력 계산(`thisMonth`, `byAdding: .day`, `prefix(7|8)`, `startOfDay`, 요일)을 찾아 기대값을 읽었다. 같은 파일의 `home.activityHover`·`activityOpenClose`(토큰이 가장 많은 날: 어느 날에도 있다), `activityCapture`·`heatmapWeekStart`(이웃 날을 묻지 않는다), `activityCycle`·`activityStreakLine`(실제 스토어라 실제 날짜가 필요하고 이웃 날을 묻지 않는다)와 `WindowsSelftestPopoverRecap`(주 단위로 "앞으로 가면 제목이 달라진다" 만 묻는다)은 1일인 2026-12-01 의 run 에서 통과했다. 1일 말고 다른 날(윤일, 1월 1일, 31일)에 다른 경로를 타는 기대는 읽어서는 찾지 못했다 — 돌려서 증명한 것은 아니다.
+  봐 두고 그대로 둔 것: `.quiet` 표본은 1일에 같은 날짜("…-01")를 두 번 담는다(0 토큰과 12,345). `bars-quiet` 캡처는 그날도 통과했고 기대가 날짜를 묻지 않는다.
+- **영구 캡처:** 검사 자체(이제 날짜와 무관). 실패 조건의 재현은 2026-12-01 의 세 run 이고, 고친 검사가 같은 날 통과한 run 을 PR 에 적었다. 새 가드 테스트는 만들지 않았다: 고친 뒤에는 "1일에 실제 날짜로 묻는" 입력이 이 검사에 없다.
+- **규칙:** 셀프테스트·테스트의 표본이 `Date()` 로 만들어지면 기대값이 1일·월말·주 첫날에도 성립하는지 적거나, 표본의 날짜를 고정한다. 이웃 날("전날", "지난주")을 묻는 검사는 날짜를 고정한다.
