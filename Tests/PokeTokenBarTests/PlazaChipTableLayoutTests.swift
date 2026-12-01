@@ -75,16 +75,16 @@ final class PlazaChipTableLayoutTests: XCTestCase {
                             }
                             XCTAssertTrue(layout.isClear(in: viewport, limits: Set(Layout.Limit.allCases)), tag)
                             let window = CGRect(origin: .zero, size: viewport)
-                            XCTAssertTrue(window.contains(layout.mine), "\(tag): mine \(layout.mine) leaves the window")
-                            for s in layout.seats { XCTAssertTrue(window.contains(s.hand), "\(tag): hand \(s.hand) leaves the window") }
+                            XCTAssertTrue(PlazaTestGeometry.inside(layout.mine, window), "\(tag): mine \(layout.mine) leaves the window")
+                            for s in layout.seats { XCTAssertTrue(PlazaTestGeometry.inside(s.hand, window), "\(tag): hand \(s.hand) leaves the window") }
                             XCTAssertEqual(layout.seats.map(\.box.midY).max(), layout.seats[0].box.midY, "\(tag): seat 0 is the lowest")
-                            XCTAssertTrue(layout.result.contains(layout.guide) && layout.result.contains(layout.pot), tag)
+                            XCTAssertTrue(PlazaTestGeometry.inside(layout.guide, layout.result) && PlazaTestGeometry.inside(layout.pot, layout.result), tag)
                             XCTAssertGreaterThanOrEqual(layout.tile.width, measure(text, mine: false)("35") + 4, tag)
                             XCTAssertGreaterThanOrEqual(layout.myTile.width, measure(text, mine: true)("35") + 4, tag)
                             XCTAssertEqual(layout.centre.count, 3)
                             if let corner {
                                 for r in [layout.mine, layout.seats[0].hand] {
-                                    XCTAssertFalse(r.intersects(corner), "\(tag): the corner \(corner) covers \(r)")
+                                    XCTAssertFalse(PlazaTestGeometry.overlaps(r, corner), "\(tag): the corner \(corner) covers \(r)")
                                 }
                             }
                             // What the tiles do in every hand.
@@ -99,11 +99,11 @@ final class PlazaChipTableLayoutTests: XCTestCase {
                                 for i in 0..<n {
                                     let area = layout.seats[i].hand
                                     let pieces = PlazaChipHand.arrange(hands[i], current: 20, in: area, tile: i == 0 ? layout.myTile : layout.tile, mine: i == 0,
-                                                                       measure: measure(text, mine: i == 0))
+                                                                       minHeight: i == 0 ? layout.myTileMinHeight : layout.tileMinHeight, measure: measure(text, mine: i == 0))
                                     for (k, p) in pieces.enumerated() {
-                                        XCTAssertTrue(area.insetBy(dx: -0.01, dy: -0.01).contains(p.frame), "\(tag) \(what) seat \(i): \(p.label) \(p.frame) leaves \(area)")
+                                        XCTAssertTrue(PlazaTestGeometry.inside(p.frame, area), "\(tag) \(what) seat \(i): \(p.label) \(p.frame) leaves \(area)")
                                         XCTAssertLessThanOrEqual(measure(text, mine: i == 0)(p.label), p.frame.width - 2, "\(tag) \(what): \(p.label) is cut")
-                                        for q in pieces[(k + 1)...] { XCTAssertFalse(p.frame.intersects(q.frame), "\(tag) \(what): \(p.label) and \(q.label) overlap") }
+                                        for q in pieces[(k + 1)...] { XCTAssertFalse(PlazaTestGeometry.overlaps(p.frame, q.frame), "\(tag) \(what): \(p.label) and \(q.label) overlap") }
                                     }
                                     XCTAssertEqual(pieces.isEmpty, hands[i].isEmpty, "\(tag) \(what)")
                                     // Every card is shown once: the tiles' cards, with the cards a "+n" tile stands for, are the hand, and n counts them.
@@ -151,11 +151,11 @@ final class PlazaChipTableLayoutTests: XCTestCase {
                                 if corner == nil { others.append(layout.badge) } else if let corner { others.append(corner) }
                                 others.append(layout.seats[0].box)
                                 for (k, p) in pieces.enumerated() {
-                                    XCTAssertTrue(window.insetBy(dx: -0.01, dy: -0.01).contains(p.frame), "\(tag): \(p.label) leaves the window")
+                                    XCTAssertTrue(PlazaTestGeometry.inside(p.frame, window), "\(tag): \(p.label) leaves the window")
                                     XCTAssertGreaterThanOrEqual(p.frame.width + 0.01, measure(text, mine: true)(p.label) + 4, "\(tag): \(p.label) is narrower than its number plus 4")
                                     XCTAssertGreaterThanOrEqual(p.frame.height + 0.01, line + 4, "\(tag): \(p.label) is shorter than its number plus 4")
-                                    for o in others { XCTAssertFalse(p.frame.insetBy(dx: 0.01, dy: 0.01).intersects(o), "\(tag): \(p.label) meets \(o)") }
-                                    for q in pieces[(k + 1)...] { XCTAssertFalse(p.frame.intersects(q.frame), "\(tag): tiles overlap") }
+                                    for o in others { XCTAssertFalse(PlazaTestGeometry.overlaps(p.frame, o), "\(tag): \(p.label) meets \(o)") }
+                                    for q in pieces[(k + 1)...] { XCTAssertFalse(PlazaTestGeometry.overlaps(p.frame, q.frame), "\(tag): tiles overlap") }
                                 }
                             }
                         }
@@ -183,13 +183,13 @@ final class PlazaChipTableLayoutTests: XCTestCase {
         let viewport = CGSize(width: 600, height: 372)
         let corner = CGRect(x: 16, y: 300, width: 360, height: 56)
         let hand = CGRect(x: 100, y: 310, width: 100, height: 40), mine = CGRect(x: 80, y: 262, width: 50, height: 30)
-        XCTAssertFalse(mine.intersects(corner), "mine alone clears the corner")
+        XCTAssertFalse(PlazaTestGeometry.overlaps(mine, corner), "mine alone clears the corner")
         let placed = Layout.placeMyBlock(hand: hand, mine: mine, corner: corner, viewport: viewport, pad: 1, avoid: [], soft: [])
         let r = try? XCTUnwrap(placed)
         XCTAssertEqual(r?.hand, CGRect(x: 0, y: 259, width: 100, height: 40), "the hand takes its nearest place, above the corner")
         if let r {
-            XCTAssertFalse(r.mine.intersects(r.hand), "mine moved aside the hand")
-            XCTAssertFalse(r.mine.intersects(corner))
+            XCTAssertFalse(PlazaTestGeometry.overlaps(r.mine, r.hand), "mine moved aside the hand")
+            XCTAssertFalse(PlazaTestGeometry.overlaps(r.mine, corner))
             XCTAssertEqual(r.mine.size, mine.size)
         }
     }

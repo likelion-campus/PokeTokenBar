@@ -659,6 +659,18 @@ final class PlazaBerryControllerTests: XCTestCase {
         withExtendedLifetime(host) {}
     }
 
+    /// A selftest's fixture invitation (no game is running) survives the game loop until the test clears it.
+    func testAFixtureInvitationSurvivesTheGameLoop() async {
+        let w = await world()
+        let card = PlazaGameView.Card(title: "Fixture", lines: ["a"], buttons: [PlazaGameView.Button(label: "b", action: "join")])
+        w.c.setGameCardForTesting(card)
+        await run(w, seconds: 2)
+        XCTAssertEqual(w.c.gameCard?.title, "Fixture", "the loop left the fixture alone")
+        w.c.setGameCardForTesting(nil)
+        await run(w, seconds: 1)
+        XCTAssertNil(w.c.gameCard, "cleared, the loop owns the card again")
+    }
+
     func testOpeningTheTableTwiceStillRestoresTheLog() async {
         let w = await world()
         XCTAssertFalse(w.c.isChatLogReduced, "test precondition")

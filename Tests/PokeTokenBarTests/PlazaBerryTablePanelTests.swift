@@ -109,7 +109,7 @@ final class PlazaBerryTablePanelTests: XCTestCase {
                     shrinks.append("\(tag): cards \(layout.shrink) seats \(layout.seatShrink)")
                     var shapes: [(String, [CGPoint])] = []
                     for (i, s) in layout.seats.enumerated() {
-                        XCTAssertTrue(CGRect(origin: .zero, size: viewport).contains(s.box), "\(tag) seat \(i) box \(s.box) leaves the window")
+                        XCTAssertTrue(PlazaTestGeometry.inside(s.box, CGRect(origin: .zero, size: viewport)), "\(tag) seat \(i) box \(s.box) leaves the window")
                         shapes.append(("pile \(i)", corners(s.pile, layout.card, s.rotation)))
                         shapes.append(("deck \(i)", corners(s.deck, layout.deckCard, s.rotation)))
                         for j in layout.seats.indices where j > i {
@@ -127,7 +127,7 @@ final class PlazaBerryTablePanelTests: XCTestCase {
                             XCTAssertLessThanOrEqual(dx * dx + dy * dy, 1, "\(tag) \(shape.0) leaves the rim")
                         }
                     }
-                    XCTAssertTrue(layout.center.contains(layout.bell), "\(tag) the bell is on the plate")
+                    XCTAssertTrue(PlazaTestGeometry.inside(layout.bell, layout.center), "\(tag) the bell is on the plate")
                     // Seat 0 is at the bottom, then clockwise: the angle about the window's middle grows from seat to seat.
                     let angles = layout.seats.map { atan2($0.box.midY - viewport.height / 2, $0.box.midX - viewport.width / 2) }
                     XCTAssertEqual(layout.seats.map(\.box.midY).max(), layout.seats[0].box.midY, "\(tag) seat 0 is the lowest")
@@ -185,13 +185,13 @@ final class PlazaBerryTablePanelTests: XCTestCase {
             XCTAssertEqual(r.panel.placedNames.count, 8)
             for (i, placed) in r.panel.placedNames.enumerated() {
                 let seat = r.panel.placedFrames[i]
-                XCTAssertTrue(seat.contains(placed.frame), "seat \(i): the name's frame \(placed.frame) is inside the box \(seat)")
+                XCTAssertTrue(PlazaTestGeometry.inside(placed.frame, seat), "seat \(i): the name's frame \(placed.frame) is inside the box \(seat)")
                 XCTAssertTrue(placed.text.hasSuffix("…"), "seat \(i): \(placed.text)")
                 XCTAssertLessThan(placed.text.count, names[i].count + 1)
             }
             let seatItems = drawing.accessibility.prefix(8)
             for (i, item) in seatItems.enumerated() {
-                XCTAssertTrue(r.panel.placedFrames[i].contains(item.frame), "seat \(i)'s accessibility frame is inside its box")
+                XCTAssertTrue(PlazaTestGeometry.inside(item.frame, r.panel.placedFrames[i]), "seat \(i)'s accessibility frame is inside its box")
                 XCTAssertEqual(item.label, L(.ko).plazaBerrySeatLabel(name: names[i], score: i % 4), "VoiceOver reads the whole name")
             }
         }
@@ -385,13 +385,6 @@ final class PlazaBerryTablePanelTests: XCTestCase {
                 ("result", .result(lines: [l.plazaBerryTie(names: Self.names.prefix(n).map { $0 })] + ranks + [l.plazaBerryCloseHint]))]
     }
 
-    /// `inner` lies within `outer`, compared edge by edge: swift-corelibs's `CGRect.contains` is `union == self`, which a recomputed width
-    /// breaks by a rounding bit (every row "left the plate" on the Windows CI while the Mac's exact `contains` passed).
-    private static func inside(_ inner: CGRect, _ outer: CGRect, tolerance: CGFloat = 0.01) -> Bool {
-        inner.minX >= outer.minX - tolerance && inner.minY >= outer.minY - tolerance
-            && inner.maxX <= outer.maxX + tolerance && inner.maxY <= outer.maxY + tolerance
-    }
-
     func testPlateRowsNeverOverlapAndStayInsideThePlate() async throws {
         for viewport in [narrow, wide] {
             for scale in [CGFloat(1), 2] {
@@ -402,9 +395,9 @@ final class PlazaBerryTablePanelTests: XCTestCase {
                         let plate = try XCTUnwrap(r.panel.plate)
                         let ctx = "\(name) \(Int(viewport.width)) x\(scale) \(n) seats"
                         for (i, a) in plate.rows.enumerated() {
-                            XCTAssertTrue(Self.inside(a.frame, plate.frame), "\(a.kind) \(a.text) leaves the plate: \(a.frame) not in \(plate.frame): \(ctx)")
+                            XCTAssertTrue(PlazaTestGeometry.inside(a.frame, plate.frame), "\(a.kind) \(a.text) leaves the plate: \(a.frame) not in \(plate.frame): \(ctx)")
                             for b in plate.rows[(i + 1)...] {
-                                XCTAssertFalse(a.frame.insetBy(dx: 0.01, dy: 0.01).intersects(b.frame.insetBy(dx: 0.01, dy: 0.01)),
+                                XCTAssertFalse(PlazaTestGeometry.overlaps(a.frame, b.frame),
                                                "\(a.kind) \(a.text) overlaps \(b.kind) \(b.text): \(ctx)")
                             }
                         }
@@ -469,9 +462,9 @@ final class PlazaBerryTablePanelTests: XCTestCase {
                         let plate = try XCTUnwrap(r.panel.plate)
                         let ctx = "\(name) \(Int(viewport.width)) x\(scale) \(n) seats"
                         for (i, a) in plate.rows.enumerated() {
-                            XCTAssertTrue(Self.inside(a.frame, plate.frame), "\(a.kind) \(a.text) leaves the plate: \(a.frame) not in \(plate.frame): \(ctx)")
+                            XCTAssertTrue(PlazaTestGeometry.inside(a.frame, plate.frame), "\(a.kind) \(a.text) leaves the plate: \(a.frame) not in \(plate.frame): \(ctx)")
                             for b in plate.rows[(i + 1)...] {
-                                XCTAssertFalse(a.frame.insetBy(dx: 0.01, dy: 0.01).intersects(b.frame.insetBy(dx: 0.01, dy: 0.01)),
+                                XCTAssertFalse(PlazaTestGeometry.overlaps(a.frame, b.frame),
                                                "\(a.kind) \(a.text) overlaps \(b.kind) \(b.text): \(a.frame) \(b.frame): \(ctx)")
                             }
                         }

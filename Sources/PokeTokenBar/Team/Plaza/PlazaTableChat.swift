@@ -170,7 +170,7 @@ enum PlazaTableBubbles {
     }
 
     private var pictures: [String: PlazaImage] = [:]
-    private var cached: (key: String, outcome: Outcome)?
+    private var cached: (key: Int, outcome: Outcome)?
     /// How many times the bubbles were really placed (tests): placing is the costly part, and a beat of an animation changes none of its inputs,
     /// so the last placement is reused until the window, the seats, the bubbles (id, text, `until`), what they keep clear of or the centre change.
     private(set) var runs = 0
@@ -184,8 +184,20 @@ enum PlazaTableBubbles {
         let speaking = seats.indices.compactMap { i in chat.bubbles[seats[i].id].map { (seat: i, until: $0.until) } }
             .sorted { $0.until != $1.until ? $0.until > $1.until : $0.seat < $1.seat }
         let avoids = speaking.map { avoid($0.seat) }
-        let key = "\(viewport) \(scale) \(centre) \(seats.map { "\($0.id)|\($0.box)" }) "
-            + speaking.map { "\(seats[$0.seat].id)|\(chat.bubbles[seats[$0.seat].id]?.text ?? "")|\($0.until)" }.joined(separator: ";") + " \(avoids)"
+        // The key is a hash of the inputs, built without making a string of every shape.
+        var hasher = Hasher()
+        hasher.combine(viewport.width); hasher.combine(viewport.height); hasher.combine(scale); hasher.combine(centre.x); hasher.combine(centre.y)
+        for seat in seats {
+            hasher.combine(seat.id)
+            hasher.combine(seat.box.minX); hasher.combine(seat.box.minY); hasher.combine(seat.box.width); hasher.combine(seat.box.height)
+        }
+        for (entry, shapes) in zip(speaking, avoids) {
+            hasher.combine(seats[entry.seat].id)
+            hasher.combine(chat.bubbles[seats[entry.seat].id]?.text ?? "")
+            hasher.combine(entry.until)
+            for shape in shapes { for point in shape { hasher.combine(point.x); hasher.combine(point.y) } }
+        }
+        let key = hasher.finalize()
         if let cached, cached.key == key { return cached.outcome }
         runs += 1
         var outcome = Outcome()

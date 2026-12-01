@@ -30,7 +30,8 @@ struct PlazaChipBoard: Equatable {
         case result(lines: [String])
     }
 
-    /// My turn: the two buttons.
+    /// My turn: the two buttons. The controller leaves `mine` nil until the turn has started, after the rest that follows a take: the buttons then
+    /// never offer a choice on a card that is not shown yet (the panel also ignores clicks on them while its own take motion runs).
     struct Mine: Equatable {
         var canPass: Bool
         var pot: Int
@@ -155,6 +156,8 @@ struct PlazaChipBoard: Equatable {
         /// The settled card's top band's lower edge and its number's box (nil while it flies).
         var cardBandBottom: CGFloat?
         var cardNumber: CGRect?
+        /// The seats drawn faded (away or left).
+        var dimmed: Set<Int> = []
     }
     private(set) var placed = Placed()
     /// Where the last render drew the chat badge (nil: none).
@@ -242,10 +245,20 @@ struct PlazaChipBoard: Equatable {
 
     private struct LayoutKey: Equatable { let viewport: CGSize, scale: CGFloat, seats: Int, corner: CGRect?, metrics: PlazaChipTableLayout.Metrics }
     private var laidOut: (key: LayoutKey, layout: PlazaChipTableLayout)?
+    /// The measured sizes the layout is built from: measured again only when the engine's own font metrics change (another engine or text size),
+    /// not on every render.
+    private var measured: (small: PlazaFontMetrics, body: PlazaFontMetrics, metrics: PlazaChipTableLayout.Metrics)?
+    private func metrics(_ text: any PlazaTextEngine) -> PlazaChipTableLayout.Metrics {
+        let small = text.metrics(.plaza(.small)), body = text.metrics(.plaza(.body))
+        if let measured, measured.small == small, measured.body == body { return measured.metrics }
+        let made = PlazaChipTableLayout.Metrics(text)
+        measured = (small, body, made)
+        return made
+    }
 
     private func layout(viewport: CGSize, scale: CGFloat, text: any PlazaTextEngine) -> PlazaChipTableLayout {
         let corner = PlazaTableChat.corner(viewport: viewport, barHeight: chat.barHeight, fieldOpen: chat.fieldOpen, logHeight: chat.logHeight)
-        let key = LayoutKey(viewport: viewport, scale: scale, seats: max(1, model.board?.seats.count ?? 0), corner: corner, metrics: PlazaChipTableLayout.Metrics(text))
+        let key = LayoutKey(viewport: viewport, scale: scale, seats: max(1, model.board?.seats.count ?? 0), corner: corner, metrics: metrics(text))
         if let laidOut, laidOut.key == key { return laidOut.layout }
         let made = PlazaChipTableLayout.make(viewport: viewport, seats: key.seats, scale: scale, text: text, corner: corner)
         laidOut = (key, made)
@@ -261,6 +274,10 @@ struct PlazaChipBoard: Equatable {
     func hit(_ point: CGPoint) -> PlazaPanelHit? {
         guard let board = model.board else { return nil }
         if let badge = placedBadge, badge.contains(point) { return PlazaPanelHit(action: "chat", index: nil) }
+        // While any seat's take flies and the rest lasts the next card is not shown yet. When the take is mine I play first on it: a second click
+        // (or Y) would carry the new step and the dealer would accept it unseen; after a teammate's take the card is just as unseen. So neither
+        // button answers until the motion is over (under Reduce Motion there is none: the controller leaves `mine` nil until the turn has started).
+        if let m = motion, m.take { return PlazaPanelHit(action: "table", index: nil) }
         if case .playing = board.center, let mine = board.mine, let layout = placed.layout {
             if layout.take.contains(point) { return PlazaPanelHit(action: "take", index: nil) }
             if mine.canPass, layout.pass.contains(point) { return PlazaPanelHit(action: "pass", index: nil) }
@@ -593,11 +610,12 @@ struct PlazaChipBoard: Equatable {
     /// The pot: the label, up to five chips overlapped and their count, which shows at 0 too.
     private func drawPot(_ s: Scene, _ pot: CGRect, chips: Int) {
         let label = s.fit(s.l.plazaChipOnCard, width: pot.width - 2)
-        let countText = s.l.plazaChipCount(chips)
+        // The count shows at 0 as well while `Shows.emptyPot` says so (the one place that decides it).
+        let countText = chips > 0 || PlazaChip.Shows.emptyPot ? s.l.plazaChipCount(chips) : ""
         let count = s.line(countText, s.small)
         var d = max(8, s.lineS + 2)
         var shown = min(chips, 5)
-        func rowWidth(_ c: Int, _ d: CGFloat) -> CGFloat { chipsWidth(c, d: d) + (c > 0 ? 4 : 0) + count.width }
+        func rowWidth(_ c: Int, _ d: CGFloat) -> CGFloat { chipsWidth(c, d: d) + (c > 0 && !countText.isEmpty ? 4 : 0) + count.width }
         while rowWidth(shown, d) > pot.width {   // the chips get smaller first, then go; the count stays whole
             if d > 6 { d -= 1 } else if shown > 0 { shown -= 1 } else { break }
         }
@@ -609,8 +627,8 @@ struct PlazaChipBoard: Equatable {
             var x = (pot.width - rowW) / 2
             let y = top + s.lineS + 2
             for k in 0..<shown { drawChip(ink, CGRect(x: x + CGFloat(k) * 0.55 * chipD, y: y + (rowH - chipD) / 2, width: chipD, height: chipD), scale: s.scale) }
-            x += chipsWidth(shown, d: chipD) + (shown > 0 ? 4 : 0)
-            ink.text(count, s.ms, x: x, y: y + (rowH - s.lineS) / 2, color: Self.gold, outline: true)
+            x += chipsWidth(shown, d: chipD) + (shown > 0 && !countText.isEmpty ? 4 : 0)
+            if !countText.isEmpty { ink.text(count, s.ms, x: x, y: y + (rowH - s.lineS) / 2, color: Self.gold, outline: true) }
         }
         s.place(.pot, countText, pot, width: max(label.line.width, rowW))
     }
@@ -794,10 +812,13 @@ struct PlazaChipBoard: Equatable {
 
     private func drawSeat(_ s: Scene, _ i: Int, board: PlazaChipBoard, layout: PlazaChipTableLayout, sprite: PlazaImage?, playing: Bool) {
         let l = s.l, seat = board.seats[i], box = layout.seats[i].box
+        if seat.state != .playing { s.placed.dimmed.insert(i) }
         // What fits under the name: two rows (chips, points) while the sprite keeps a useful size, else one row with both, else only the name.
         let spriteMin = max(16, s.lineS + 2)
         let below = box.height - s.lineS
-        let rowCount: Int = i == 0 ? 0 : (below - 2 * s.lineS >= spriteMin ? 2 : (below >= s.lineS ? 1 : 0))
+        // An away or left seat keeps its words and its count on two rows whenever the box has the height (its sprite is faded anyway).
+        let words = i > 0 && seat.state != .playing
+        let rowCount: Int = i == 0 ? 0 : (below - 2 * s.lineS >= (words ? 0 : spriteMin) ? 2 : (below >= s.lineS ? 1 : 0))
         let rowsH = CGFloat(rowCount) * s.lineS
         let nameY = max(0, box.height - rowsH - s.lineS)
         // The turn mark follows the name when both fit, else only the name is gold.
@@ -813,26 +834,25 @@ struct PlazaChipBoard: Equatable {
         let spriteRect = CGRect(x: (box.width - side) / 2, y: max(0, nameY - 1 - side), width: side, height: side)
         // Chips: up to three overlapped discs and the count; points, or "away" / "left", on the next row (or after the count when there is one row).
         let countText = l.plazaChipCount(seat.chips)
-        let statusText: String? = i == 0 ? nil : seat.state == .away ? l.plazaChipAway : seat.state == .left ? l.plazaChipLeft : (PlazaChip.Shows.seatScore ? l.plazaChipPoints(seat.score) : nil)
+        // What the second thing says: the points, or for an away or left seat its words (the long form first, then a shorter one).
+        let candidates: [String] = i == 0 ? [] : seat.state == .away ? [l.plazaChipAway, l.plazaChipAwayShort] : seat.state == .left ? [l.plazaChipLeft]
+            : (PlazaChip.Shows.seatScore ? [l.plazaChipPoints(seat.score)] : [])
         let showChips = rowCount > 0 && (seat.chips > 0 || PlazaChip.Shows.emptyPot)
         let countLine = s.line(countText, s.small)
-        // Only the name may end with "…": the chip count is always whole, the points (or the state) show only when they fit whole.
-        let status: (text: String, line: PlazaTextLine)? = {
-            guard rowCount > 0, let statusText else { return nil }
-            let line = s.line(statusText, s.small)
-            let used = rowCount == 1 && showChips ? countLine.width + s.line(" ", s.small).width : 0
-            return line.width <= box.width - used ? (statusText, line) : nil
-        }()
         let gap = s.line(" ", s.small).width
+        // Only the name may end with "…": the chip count is always whole, the points show only when they fit whole, the words in their longest
+        // form that fits (beside the count when there is one row).
+        let used = rowCount == 1 && showChips ? countLine.width + gap : 0
+        let status: (text: String, line: PlazaTextLine)? = rowCount == 0 ? nil : candidates.lazy.map { ($0, s.line($0, s.small)) }.first { $0.1.width <= box.width - used }
         var d = max(4, s.lineS - 2), discs = min(3, max(0, seat.chips))
-        func chipsRow(_ c: Int, _ d: CGFloat) -> CGFloat {
-            (c > 0 ? d + CGFloat(c - 1) * 0.6 * d + 3 : 0) + countLine.width + (rowCount == 1 && status != nil ? gap + status!.line.width : 0)
-        }
-        while chipsRow(discs, d) > box.width {   // the discs get smaller first, then go
+        func chipsRow(_ c: Int, _ d: CGFloat) -> CGFloat { (c > 0 ? d + CGFloat(c - 1) * 0.6 * d + 3 : 0) + countLine.width }
+        func total(_ c: Int, _ d: CGFloat) -> CGFloat { chipsRow(c, d) + (rowCount == 1 && status != nil ? gap + status!.line.width : 0) }
+        while total(discs, d) > box.width {   // the discs get smaller first, then go
             if d > 6 { d -= 1 } else if discs > 0 { discs -= 1 } else { break }
         }
         let chipD = d
         let chipsW = chipsRow(discs, chipD)
+        let rowW = total(discs, chipD)
         let key = "seat \(seat.name) \(seat.nameColor) \(nameText) \(canMark) \(turn) \(identity(sprite)) \(seat.chips) \(seat.score) \(seat.state) \(rowCount) \(chipKey)"
         let rowY = box.height - rowsH
         s.part(key, box) { ink in
@@ -847,30 +867,31 @@ struct PlazaChipBoard: Equatable {
             ink.text(nameLine, s.ms, x: nameX, y: nameY, color: turn ? Self.gold : seat.nameColor, outline: true)
             guard rowCount > 0 else { return }
             let statusColor = seat.state == .playing ? PlazaColor(hex: 0xCFE0E6) : PlazaColor.white
-            if showChips || rowCount == 1 {
-                var x = (box.width - chipsW) / 2
-                for k in 0..<discs { drawChip(ink, CGRect(x: x + CGFloat(k) * 0.6 * chipD, y: rowY + (s.lineS - chipD) / 2, width: chipD, height: chipD), scale: s.scale) }
-                if discs > 0 { x += chipD + CGFloat(discs - 1) * 0.6 * chipD + 3 }
-                if showChips {
-                    ink.text(countLine, s.ms, x: x, y: rowY, color: Self.gold, outline: true)
-                    x += countLine.width + s.line(" ", s.small).width
-                }
-                if rowCount == 1, let status { ink.text(status.line, s.ms, x: x, y: rowY, color: statusColor, outline: true) }
+            var x = (box.width - rowW) / 2
+            for k in 0..<discs { drawChip(ink, CGRect(x: x + CGFloat(k) * 0.6 * chipD, y: rowY + (s.lineS - chipD) / 2, width: chipD, height: chipD), scale: s.scale) }
+            if discs > 0 { x += chipD + CGFloat(discs - 1) * 0.6 * chipD + 3 }
+            if showChips {
+                ink.text(countLine, s.ms, x: x, y: rowY, color: Self.gold, outline: true)
+                x += countLine.width + gap
             }
+            if rowCount == 1, let status { ink.text(status.line, s.ms, x: x, y: rowY, color: statusColor, outline: true) }
             if rowCount == 2, let status {
                 ink.text(status.line, s.ms, x: (box.width - status.line.width) / 2, y: rowY + s.lineS, color: statusColor, outline: true)
             }
         }
         s.place(.sprite, seat: i, "", spriteRect.offsetBy(dx: box.minX, dy: box.minY))
         s.place(.name, seat: i, nameText, CGRect(x: box.minX + nameX, y: box.minY + nameY, width: nameLine.width, height: s.lineS), width: nameLine.width)
-        if rowCount > 0, showChips || (rowCount == 1 && status != nil) {
-            let text = showChips ? countText : (status?.text ?? "")
-            s.place(.chips, seat: i, text + (rowCount == 1 && showChips ? (status.map { " " + $0.text } ?? "") : ""),
-                    CGRect(x: box.minX + (box.width - chipsW) / 2, y: box.minY + rowY, width: chipsW, height: s.lineS), width: chipsW)
-        }
-        if rowCount == 2, let status {
-            s.place(seat.state == .playing ? .score : .state, seat: i, status.text,
-                    CGRect(x: box.minX + (box.width - status.line.width) / 2, y: box.minY + rowY + s.lineS, width: status.line.width, height: s.lineS), width: status.line.width)
+        let statusKind: Placed.Kind = seat.state == .playing ? .score : .state
+        if rowCount > 0 {
+            let left = box.minX + (box.width - (rowCount == 1 ? rowW : chipsW)) / 2
+            if showChips { s.place(.chips, seat: i, countText, CGRect(x: left, y: box.minY + rowY, width: chipsW, height: s.lineS), width: chipsW) }
+            if let status {
+                if rowCount == 1 {
+                    s.place(statusKind, seat: i, status.text, CGRect(x: left + (showChips ? chipsW + gap : 0), y: box.minY + rowY, width: status.line.width, height: s.lineS), width: status.line.width)
+                } else {
+                    s.place(statusKind, seat: i, status.text, CGRect(x: box.minX + (box.width - status.line.width) / 2, y: box.minY + rowY + s.lineS, width: status.line.width, height: s.lineS), width: status.line.width)
+                }
+            }
         }
         s.access.append(PlazaAccessibilityItem(frame: box, role: .staticText, label: l.plazaChipSeatLabel(name: seat.name, chips: seat.chips, score: seat.score), key: seat.id))
     }
