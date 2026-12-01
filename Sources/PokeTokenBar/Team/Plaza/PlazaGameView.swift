@@ -91,6 +91,15 @@ struct PlazaGameView: Equatable {
         if kind == .berry, phase != .recruiting {
             return berryView(engine: engine, state: s, playing: playing, name: nick)
         }
+        if kind == .chip, phase != .recruiting {
+            // The table shows a player everything; the plaza view holds the rings and the roster line a teammate who is not at the table reads. The
+            // bomb's countdown title and "who holds it" text are never this game's, whether or not the copy has its payload.
+            var view = PlazaGameView()
+            guard s.endedAt == nil else { return view }
+            view.alive = playing.map { p in s.players.filter(p.contains) } ?? s.players
+            view.status = l.plazaChipStatus(cardsLeft: s.chip.map { max(0, PlazaChip.cardsInPlay - $0.takers.count - 1) })
+            return view
+        }
         switch phase {
         case .recruiting:
             guard engine.declined != s.id else { break }

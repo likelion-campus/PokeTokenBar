@@ -1002,6 +1002,13 @@ extension PlazaGameEngine {
         return max(0, PlazaChip.turnSeconds - max(0, now.timeIntervalSince1970 - start))
     }
 
+    /// Whether the turn on screen has started on this machine's own clock: the countdown is over and the rest after a take is spent. The screen
+    /// shows my buttons, and the bar, only then (`chooseChip` ignores a key before it).
+    func chipTurnStarted(now: Date) -> Bool {
+        guard chipPhase(now: now) == .playing, let start = chipLocal?.turnStart else { return false }
+        return now.timeIntervalSince1970 >= start - 1e-5
+    }
+
     /// Remembers when this machine first saw the lock, each step and each take; forgets everything of another game.
     fileprivate mutating func observeChip(now: Date) {
         guard isChipGame, let s = state, let chip = s.chip else {

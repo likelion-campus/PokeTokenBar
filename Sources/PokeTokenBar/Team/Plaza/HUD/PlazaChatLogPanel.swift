@@ -60,7 +60,7 @@ enum PlazaChatLogStyle {
     init(log: PlazaChatLog) {
         self.log = log
         scrollIndicator.onChange = { [weak self] in self?.onChange?() }
-        observer = PlazaChangeObserver(track: { _ = log.lines; _ = log.showsExpanded; _ = log.isReduced }, changed: { [weak self] in self?.modelChanged() })
+        observer = PlazaChangeObserver(track: { _ = log.lines; _ = log.showsExpanded; _ = log.isReduced; _ = log.reducedLines }, changed: { [weak self] in self?.modelChanged() })
     }
 
     private func modelChanged() {
