@@ -10,7 +10,7 @@ import Foundation
 ///
 /// The chat takes the window's bottom left: a small badge while the field is closed (`badge`), the input bar and a 3-line log while it is open
 /// (`corner`). The rule at this table (spec §5.7): while the field is open `mine` and my hand are never covered by the corner (other seats
-/// and part of the middle may be); while it is closed the badge is apart from every hand, `mine` and every
+/// may be, the middle may not: `cornerClearsCentre`); while it is closed the badge is apart from every hand, `mine` and every
 /// seat's chips and score rows. When the corner would cover `mine` or my hand they move to the nearest free place (`placeMyBlock`).
 struct PlazaChipTableLayout: Equatable {
     struct Seat: Equatable {
@@ -76,7 +76,7 @@ struct PlazaChipTableLayout: Equatable {
         }
     }
 
-    enum Limit: CaseIterable { case seatSeat, seatWindow, seatHand, handHand, handCentre, handFelt, chatCorner, barKeepsMine }
+    enum Limit: CaseIterable { case seatSeat, seatWindow, seatHand, handHand, handCentre, handFelt, chatCorner, barKeepsMine, cornerCentre }
 
     /// The layout for `n` seats. `corner` is what the open chat field and log take (`PlazaTableChat.corner`; nil while the field is closed):
     /// the caller knows the log's height, so this stays a function of its inputs. Text widths come only through `text`.
@@ -206,14 +206,19 @@ struct PlazaChipTableLayout: Equatable {
         return CGRect(x: box.minX, y: box.maxY - h, width: box.width, height: h)
     }
 
+    /// Whether a corner (the open field and its log) leaves the card, the bar and the guide with its buttons alone: the player clicks them
+    /// while typing. Shrinking cannot help, so the controller asks this for the log's three, two, one and no lines in turn and keeps the
+    /// tallest that does.
+    func cornerClearsCentre(_ corner: CGRect) -> Bool { [card, bar, guide].allSatisfy { Self.apart(corner, $0) } }
+
     /// The card, the bar and the guide: what a bubble never covers.
     var centre: [[CGPoint]] { [card, bar, guide].map { PlazaTableGeometry.corners(of: $0) } }
 
     /// Whether the given limits hold. Seat boxes: inside the window and clear of each other and of every hand and `mine`. Hands (and `mine`,
     /// my hand's neighbour): clear of each other and of the card, deck, pot, bar and guide, and every hand inside the felt and its rim (mine
     /// only while the field is closed: the corner may push it out). `chatCorner`: while closed the badge is clear of every hand, `mine`, the
-    /// middle and every seat's chips and score rows; while open the corner is clear of my hand and `mine` (it may cover other seats and part of the middle, which the user accepted at berry five's table). `barKeepsMine`: while
-    /// open the corner is clear of `mine` and my hand.
+    /// middle and every seat's chips and score rows; while open the corner is clear of my hand and `mine` (it may cover other seats; the middle is `cornerCentre`). `barKeepsMine`: while
+    /// open the corner is clear of `mine` and my hand. `cornerCentre`: while open the corner is clear of the card, the bar and the guide.
     func isClear(in viewport: CGSize, limits: Set<Limit>) -> Bool { check(limits, in: viewport, rows: true) }
 
     fileprivate func check(_ limits: Set<Limit>, in viewport: CGSize, rows withRows: Bool) -> Bool {
@@ -249,6 +254,7 @@ struct PlazaChipTableLayout: Equatable {
                 if withRows { for i in seats.indices.dropFirst() where !Self.apart(badge, self.rows(i)) { return false } }
             }
         }
+        if limits.contains(.cornerCentre), let corner, !cornerClearsCentre(corner) { return false }
         if limits.contains(.barKeepsMine), let corner {
             for r in [mine, hands[0]] where !Self.apart(corner, r) { return false }
         }

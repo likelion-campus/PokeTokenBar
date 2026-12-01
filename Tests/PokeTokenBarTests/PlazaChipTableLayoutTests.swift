@@ -32,16 +32,28 @@ final class PlazaChipTableLayoutTests: XCTestCase {
         [("real", PlatformPlaza.graphics.text), ("1.5x", PlazaBerryTablePanelTests.EnlargedGraphics(factor: 1.5).text)]
     }
 
-    /// The corner the open field and a three-line log take, as the controller computes it.
-    private func openCorner(_ viewport: CGSize, scale: CGFloat, text: any PlazaTextEngine) -> CGRect? {
-        let log = PlazaChatLog()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-        for i in 0..<3 { log.append(time: now, name: "나", text: "줄 \(i)", color: PlazaNameColor.palette[0]) }
-        log.isReduced = true
-        let panel = PlazaChatLogPanel(log: log)
-        panel.scrollIndicator.isDisabled = true
-        panel.inputHeight = PlazaTableChat.barHeight(text)
-        return PlazaTableChat.corner(viewport: viewport, text: text, fieldOpen: true, logHeight: panel.size(in: viewport, scale: scale, text: text).height)
+    /// The corner the open field and a log of `lines` lines (0 to 3) take, as the controller computes it: the log's real size at that many lines.
+    private func openCorner(_ viewport: CGSize, scale: CGFloat, text: any PlazaTextEngine, lines: Int) -> CGRect? {
+        var height: CGFloat = 0
+        if lines > 0 {
+            let log = PlazaChatLog()
+            let now = Date(timeIntervalSince1970: 1_700_000_000)
+            for i in 0..<lines { log.append(time: now, name: "나", text: "줄 \(i)", color: PlazaNameColor.palette[0]) }
+            log.isReduced = true
+            let panel = PlazaChatLogPanel(log: log)
+            panel.scrollIndicator.isDisabled = true
+            panel.inputHeight = PlazaTableChat.barHeight(text)
+            height = panel.size(in: viewport, scale: scale, text: text).height
+        }
+        return PlazaTableChat.corner(viewport: viewport, text: text, fieldOpen: true, logHeight: height)
+    }
+
+    /// How many log lines (3, 2, 1, 0) the table lets the open field show before its corner covers the middle.
+    private func linesThatFit(_ viewport: CGSize, scale: CGFloat, text: any PlazaTextEngine, seats n: Int = 2) -> Int {
+        let closed = Layout.make(viewport: viewport, seats: n, scale: scale, text: text, corner: nil)
+        return [3, 2, 1, 0].first { lines in
+            openCorner(viewport, scale: scale, text: text, lines: lines).map(closed.cornerClearsCentre) ?? false
+        } ?? -1
     }
 
     private func measure(_ text: any PlazaTextEngine, mine: Bool) -> (String) -> CGFloat {
@@ -53,7 +65,7 @@ final class PlazaChipTableLayoutTests: XCTestCase {
             for scale: CGFloat in [1, 2] {
                 for (name, text) in engines() {
                     for open in [false, true] {
-                        let corner = open ? openCorner(viewport, scale: scale, text: text) : nil
+                        let corner = open ? openCorner(viewport, scale: scale, text: text, lines: max(0, linesThatFit(viewport, scale: scale, text: text))) : nil
                         for n in 2...7 {
                             let tag = "\(Int(viewport.width))x\(Int(viewport.height)) @\(scale) \(name) \(open ? "open" : "closed") n=\(n)"
                             let layout = Layout.make(viewport: viewport, seats: n, scale: scale, text: text, corner: corner)
@@ -141,5 +153,48 @@ final class PlazaChipTableLayoutTests: XCTestCase {
         XCTAssertEqual(rims([3, 4, 5, 6, 7, 12, 13, 14], 11, wide), ["12–14"])
         XCTAssertEqual(rims([3, 4, 5, 6, 7, 12, 13, 14], 15, wide), ["12–14"])
         XCTAssertEqual(rims([3, 4, 5, 6, 7, 12, 13, 14], 20, wide), [])
+    }
+
+    // MARK: the chat corner and the middle
+
+    func testTheBarAloneNeverCoversTheMiddleAndTallerLogsAreCounted() async {
+        var table: [String] = []
+        for viewport in viewports {
+            for scale: CGFloat in [1, 2] {
+                for (name, text) in engines() {
+                    let fit = linesThatFit(viewport, scale: scale, text: text)
+                    table.append("\(Int(viewport.width))x\(Int(viewport.height)) @\(scale) \(name): \(fit)")
+                    XCTAssertGreaterThanOrEqual(fit, 0, "\(table.last!): the bar alone covers the middle")
+                    for n in 2...7 {
+                        XCTAssertEqual(linesThatFit(viewport, scale: scale, text: text, seats: n), fit, "the centre does not depend on the seats")
+                        // Every height keeps my block clear; only the middle may be covered by a tall log.
+                        for lines in 0...3 {
+                            let corner = openCorner(viewport, scale: scale, text: text, lines: lines)
+                            let layout = Layout.make(viewport: viewport, seats: n, scale: scale, text: text, corner: corner)
+                            let tag = "\(table.last!) n=\(n) lines=\(lines)"
+                            XCTAssertTrue(layout.isClear(in: viewport, limits: Set(Layout.Limit.allCases).subtracting([.cornerCentre])), tag)
+                            XCTAssertEqual(layout.isClear(in: viewport, limits: [.cornerCentre]), lines <= fit, tag)
+                        }
+                    }
+                }
+            }
+        }
+        // How many log lines the table lets the field show; the next task chooses the log's height from these.
+        XCTAssertEqual(table.joined(separator: "\n"), expectedFit)
+    }
+
+    private var expectedFit: String {
+        ["600x372 @1.0 real: 2",
+         "600x372 @1.0 1.5x: 0",
+         "600x372 @2.0 real: 2",
+         "600x372 @2.0 1.5x: 0",
+         "760x480 @1.0 real: 3",
+         "760x480 @1.0 1.5x: 2",
+         "760x480 @2.0 real: 3",
+         "760x480 @2.0 1.5x: 2",
+         "960x640 @1.0 real: 3",
+         "960x640 @1.0 1.5x: 3",
+         "960x640 @2.0 real: 3",
+         "960x640 @2.0 1.5x: 3"].joined(separator: "\n")
     }
 }
