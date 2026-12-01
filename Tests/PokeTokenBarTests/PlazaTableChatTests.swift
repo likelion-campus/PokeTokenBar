@@ -58,7 +58,7 @@ final class PlazaTableChatTests: XCTestCase {
             let window = CGRect(origin: .zero, size: viewport)
             for n in 2...8 {
                 let layout = PlazaBerryTableLayout.make(viewport: viewport, seats: n, scale: 2)
-                let avoid = layout.bubbleAvoid(scoreRow: 20)
+                let avoid = layout.bubbleAvoid(scoreRow: PlazaBerryTablePanel.scoreRowHeight(seatWidth: layout.seats[0].box.width, text: PlatformPlaza.graphics.text))
                 let centre = CGPoint(x: layout.felt.midX, y: layout.felt.midY)
                 var none = 0
                 var used: [CGFloat: Int] = [:]

@@ -27,7 +27,9 @@ enum PlazaChatBubble {
     static func image(text: String, scale: CGFloat, graphics: any PlazaGraphics = PlatformPlaza.graphics, maxLines: Int = Self.maxLines,
                       maxTextWidth: CGFloat = Self.maxTextWidth, tail: Bool = true) -> PlazaImage? {
         let scale = max(scale, 1)
-        let paragraph = paragraph(shown(text, graphics: graphics, maxLines: maxLines, maxTextWidth: maxTextWidth), graphics)
+        // The plaza's own bubble keeps its picture as it was: a text past the limit is cut by the frame, with no "…".
+        let isDefault = maxLines == Self.maxLines && maxTextWidth == Self.maxTextWidth
+        let paragraph = paragraph(isDefault ? text : shown(text, graphics: graphics, maxLines: maxLines, maxTextWidth: maxTextWidth), graphics)
         let textSize = textSize(paragraph, graphics, maxLines: maxLines, maxTextWidth: maxTextWidth)
         let width = textSize.width + 2 * (dot + pad)
         let tailRows = tail ? tailHeight : 0

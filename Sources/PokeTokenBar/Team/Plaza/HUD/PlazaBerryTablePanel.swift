@@ -564,8 +564,7 @@ struct PlazaBerryBoard: Equatable {
         // The chat bubbles at their seats: the plaza's bubble, one picture per text, above the sprite where there is room.
         placedBubbles = []
         var bubblesUsed: Set<String> = []
-        let dotsRow = min(max((layout.seats[0].box.width / 6.5).rounded(), 3), 8) + 2
-        let avoid = layout.bubbleAvoid(scoreRow: lineH + dotsRow, scoreAbove: candidateScoreAbove)
+        let avoid = layout.bubbleAvoid(scoreRow: Self.scoreRowHeight(seatWidth: layout.seats[0].box.width, text: text), scoreAbove: candidateScoreAbove)
         let centre = CGPoint(x: layout.felt.midX, y: layout.felt.midY)
         for (i, seat) in layout.seats.enumerated() {
             guard let bubble = chat.bubbles[board.seats[i].id] else { continue }
@@ -589,6 +588,12 @@ struct PlazaBerryBoard: Equatable {
         var accessibility = seatItems + plateItems
         if let bellItem { accessibility.append(bellItem) }
         return PlazaPanelDrawing(layers: layers, accessibility: accessibility)
+    }
+
+    /// The height of a seat's name and score row: the name's line and the score circles' row (what a bubble keeps clear of).
+    static func scoreRowHeight(seatWidth: CGFloat, text: any PlazaTextEngine) -> CGFloat {
+        let metrics = text.metrics(.plaza(.small))
+        return (metrics.ascender - metrics.descender).rounded() + min(max((seatWidth / 6.5).rounded(), 3), 8) + 2
     }
 
     /// How many seats showed their sprite in the last render, and the seat boxes (tests).
