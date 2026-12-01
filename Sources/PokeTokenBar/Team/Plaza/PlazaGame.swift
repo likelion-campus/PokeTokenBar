@@ -837,22 +837,18 @@ extension PlazaGameEngine {
         return ring
     }
 
-    fileprivate mutating func tickBerry(now: Date, joins: Set<String>, connected: Bool, heard: Set<String>?, bells: [String: PlazaBerryBell]) {
-        guard let s = state, let b = s.berry, var c = berryLocal, c.game == s.id else { return }
-        let t = now.timeIntervalSince1970
+    /// The dealer: the host while it plays or has been gone less than `PlazaBomb.absenceGrace`, else the first of the players by id.
+    fileprivate static func dealer(host: String, playing: Set<String>, hostAbsentSince: Double?, at t: Double) -> String? {
+        let hostHolds = playing.contains(host) || !reached(hostAbsentSince, PlazaBomb.absenceGrace, t)
+        return hostHolds ? host : playing.min()
+    }
+
+    /// True: write nothing this tick. Cut off from everyone I cannot tell who is still here: after `isolationLimit` I step out myself.
+    fileprivate mutating func isolated(_ s: PlazaGameState, playing: Set<String>, connected: Bool, heard: Set<String>?, at t: Double) -> Bool {
         let others = Set(s.players).subtracting([me])
-        let playing = joins.intersection(s.players).union(joined == s.id && s.players.contains(me) ? [me] : [])
-        c.playing = playing
-        berryLocal = c
-        guard s.endedAt == nil, s.players.contains(me), joined == s.id else { return }
-        // Cut off from everyone I cannot tell who is still here: I write nothing, and after a while I step out myself.
         let heardAPlayer = heard.map { !$0.isDisjoint(with: others) } ?? true
         let unheardWhileAlone = playing.count < PlazaGame.minPlayers && !(heard.map { others.isSubset(of: $0) } ?? true)
         guard connected, heardAPlayer, !unheardWhileAlone else {
-            berryLocal?.lackSince = nil
-            berryLocal?.hostAbsentSince = nil
-            berryLocal?.dealer = nil
-            berryLocal?.windowSeen = nil
             let since = isolatedSince ?? t
             isolatedSince = since
             if t - since >= PlazaGame.isolationLimit {
@@ -860,13 +856,30 @@ extension PlazaGameEngine {
                 lostWithTeammates = connected && heard?.isEmpty != true
                 joined = nil
             }
-            return
+            return true
         }
         isolatedSince = nil
+        return false
+    }
+
+    fileprivate mutating func tickBerry(now: Date, joins: Set<String>, connected: Bool, heard: Set<String>?, bells: [String: PlazaBerryBell]) {
+        guard let s = state, let b = s.berry, var c = berryLocal, c.game == s.id else { return }
+        let t = now.timeIntervalSince1970
+        let playing = joins.intersection(s.players).union(joined == s.id && s.players.contains(me) ? [me] : [])
+        c.playing = playing
+        berryLocal = c
+        guard s.endedAt == nil, s.players.contains(me), joined == s.id else { return }
+        // Cut off from everyone I cannot tell who is still here: I write nothing, and after a while I step out myself.
+        guard !isolated(s, playing: playing, connected: connected, heard: heard, at: t) else {
+            berryLocal?.lackSince = nil
+            berryLocal?.hostAbsentSince = nil
+            berryLocal?.dealer = nil
+            berryLocal?.windowSeen = nil
+            return
+        }
         c.hostAbsentSince = playing.contains(s.host) ? nil : (c.hostAbsentSince ?? t)
         c.lackSince = playing.count < PlazaGame.minPlayers ? (c.lackSince ?? t) : nil
-        let hostHolds = playing.contains(s.host) || !Self.reached(c.hostAbsentSince, PlazaBomb.absenceGrace, t)
-        c.dealer = hostHolds ? s.host : playing.min()
+        c.dealer = Self.dealer(host: s.host, playing: playing, hostAbsentSince: c.hostAbsentSince, at: t)
         berryLocal = c
         // A window opened under an earlier turn as dealer must not outlive it.
         if c.dealer != me { berryLocal?.windowSeen = nil }
