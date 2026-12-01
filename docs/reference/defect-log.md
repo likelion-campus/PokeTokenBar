@@ -3906,3 +3906,13 @@ Found before release by three independent read-only reviews (correctness, policy
 - **부류 스윕:** `rg "^import (AppKit|SwiftUI|SpriteKit|CoreGraphics|CoreText|QuartzCore|ImageIO|Combine|os)\b" Tests/PokeTokenBarTests` 에서 나온 파일은 모두 `mac-only.txt` 에 있거나(하나, `PlazaDrawControllerTests`) `#if os(macOS)` 안의 import 다.
 - **영구 캡처:** `SharedSourcesScanTests.testSharedTestFilesImportNothingAppleOnly`: `mac-only.txt` 에 없는 모든 테스트 파일에 검사를 건다(`SharedSources.testImportViolations`, `Sources` 검사와 같은 `appleOnly` 목록을 쓰지만 `importViolations` 를 다시 쓰지는 않는다). `#if os(macOS)` 와 `#if canImport(…)` 가지 안의 import 는 맥 전용이라 허용하고(`PlazaDrawControllerTests` 에 하나 있다), `#else`/`#elseif` 가지는 보호받지 않아 걸린다. `testTheTestImportScanCatchesAnInjectedImport` 가 세 경우(맨 import, 맥 가지, else 가지)를 지키고, 실제 공유 테스트 파일에 `import CoreGraphics` 를 한 줄 넣었을 때 그 파일 이름과 줄로 실패하는 것을 한 번 확인했다. 한계: `#if` 가 `os(macOS)`/`canImport(` 로 시작하지 않는 조건(`#if DEBUG` 등)은 보호로 세지 않아 그 안의 Apple import 도 걸린다.
 - **규칙:** 윈도우가 빌드하는 파일에는 Apple 전용 모듈을 쓰지 않는다. 테스트 파일도 같다.
+
+## 릴리스 게이트가 맥 전용 스윕 하나로 멈췄다: 탁자 패널 분기에 `default: nil` 을 넣었는데 맥 CI 가 끝나기 전에 머지했다 (v2.5.647 릴리스 중, 2026-12-01)
+- **증상:** `team-release.sh` 의 맥 테스트 게이트가 6333 건 중 1 건 실패로 멈췄다(만들어진 것 없음). `PlazaPondSweepTests.testEveryPondOrHotSpringTileDecisionIsClassified` 가 `Team/Plaza/PlazaInteraction.swift|default: nil` 을 분류되지 않은 줄로 잡았다.
+- **직접 원인:** #409 가 `PlazaOverlayContent.tablePanel` 을 `default: nil` 로 끝나는 `switch` 로 썼다. 그 파일은 타일을 다루므로(`.tile(at`) 스윕은 모든 `default:` 를 "새 타일 종류를 옛 답으로 보낼 수 있는 곳"으로 보고 분류를 요구한다. 타일 결정은 아니었지만 분류 없이 들어갔다.
+- **왜 못 걸렀나:** 이 스윕은 맥 전용 파일(`+Mac`)이라 윈도우 실행에는 없다. 작업 내내 쓴 광장 필터(`PlazaChip|PlazaBerry|…|SpriteKit|Mirror|ScanTests|…`)에 `PlazaPondSweep` 가 들어 있지 않았다. 유일하게 이 테스트를 돌리는 맥 CI(`build-test`)는 #409 에서 실패했는데, 윈도우 검사만 읽고 맥 CI 가 "진행 중"일 때 머지했다(#411 도 같다).
+- **부류:** 필터에 걸리지 않는 맥 전용 가드 묶음 + 끝나지 않은 검사를 초록으로 친 머지.
+- **고침:** `switch` 를 `default` 없이 모든 경우를 적게 바꿨다(새 오버레이 종류가 생기면 컴파일러가 답을 요구한다). 허용 목록에 줄을 더하지 않았다.
+- **부류 스윕:** 게이트가 전체를 돌렸고 실패는 이 하나였다. 싫어요, 아니 좋아요 작업이 더한 다른 `default:` 는 타일을 다루지 않는 파일에 있거나 이미 분류된 줄과 같다.
+- **영구 캡처:** 기존 스윕이 가드다(게이트에서 빨강, 고친 뒤 초록: `swift test --filter PlazaPondSweep`). 새 테스트는 만들지 않았다.
+- **규칙:** 광장 소스를 건드린 PR 은 필터에 `Sweep` 을 넣어 돌린다. 맥 CI 가 끝나지 않은 PR 은 그 결과를 읽고 머지한다: 윈도우 검사가 초록이어도 맥 전용 묶음은 거기에 없다.
