@@ -33,7 +33,6 @@ struct PlazaBerryTableLayout: Equatable {
     var deckCard: CGSize
     var seats: [Seat]
 
-    static let stageAspect: CGFloat = 1.6
     static let shrinkStep: CGFloat = 0.02
     static let minimumShrink: CGFloat = 0.3
     /// The plate's and a seat box's size in `u` before shrinking; the seat box holds the sprite, the name and the five score circles.
@@ -63,12 +62,11 @@ struct PlazaBerryTableLayout: Equatable {
     }
 
     private static func build(viewport: CGSize, seats n: Int, scale: CGFloat, shrink f: CGFloat, seatShrink fs: CGFloat) -> PlazaBerryTableLayout {
-        let u = min(viewport.width, viewport.height * stageAspect) / 100
-        let stageH = 100 * u / stageAspect
-        let ox = (viewport.width - 100 * u) / 2, oy = (viewport.height - stageH) / 2
+        let stage = PlazaTableStage(viewport: viewport)
+        let u = stage.unit, stageH = stage.height
         func snap(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
-        func x(_ percent: CGFloat) -> CGFloat { ox + percent * u }
-        func y(_ percent: CGFloat) -> CGFloat { oy + percent * stageH / 100 }
+        func x(_ percent: CGFloat) -> CGFloat { stage.x(percent) }
+        func y(_ percent: CGFloat) -> CGFloat { stage.y(percent) }
         func rect(_ r: CGRect) -> CGRect { CGRect(x: snap(r.minX), y: snap(r.minY), width: snap(r.width), height: snap(r.height)) }
         func centred(_ c: CGPoint, _ size: CGSize) -> CGRect {
             rect(CGRect(x: c.x - size.width / 2, y: c.y - size.height / 2, width: size.width, height: size.height))
@@ -81,7 +79,7 @@ struct PlazaBerryTableLayout: Equatable {
         let side = bellSide * u
         var seats: [Seat] = []
         for i in 0..<n {
-            let a = .pi / 2 + 2 * .pi * CGFloat(i) / CGFloat(n)
+            let a = PlazaTableStage.angle(seat: i, of: n)
             var seatBox = centred(CGPoint(x: x(50 + 44.5 * cos(a)), y: y(50 + 41.5 * sin(a))), box)
             // A seat the stage's edge would cut off stays in the window.
             seatBox.origin.x = min(max(seatBox.minX, 0), viewport.width - seatBox.width)
@@ -98,37 +96,9 @@ struct PlazaBerryTableLayout: Equatable {
 
     // MARK: overlap
 
-    /// The four corners of a rectangle of `size` turned by `rotation` about `centre`.
-    static func corners(centre: CGPoint, size: CGSize, rotation: CGFloat) -> [CGPoint] {
-        let c = cos(rotation), s = sin(rotation)
-        return [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)].map { (fx, fy) -> CGPoint in
-            let px = fx * size.width, py = fy * size.height
-            return CGPoint(x: centre.x + px * c - py * s, y: centre.y + px * s + py * c)
-        }
-    }
-
     /// The shapes as rotated rectangles: each seat's pile and deck.
-    func pileCorners(_ i: Int) -> [CGPoint] { Self.corners(centre: seats[i].pile, size: card, rotation: seats[i].rotation) }
-    func deckCorners(_ i: Int) -> [CGPoint] { Self.corners(centre: seats[i].deck, size: deckCard, rotation: seats[i].rotation) }
-
-    private static func corners(of r: CGRect) -> [CGPoint] {
-        [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.maxX, y: r.minY), CGPoint(x: r.maxX, y: r.maxY), CGPoint(x: r.minX, y: r.maxY)]
-    }
-
-    /// Two convex quadrilaterals keep at least `gap` apart on some edge normal (the separating-axis test).
-    private static func apart(_ a: [CGPoint], _ b: [CGPoint], gap: CGFloat) -> Bool {
-        for poly in [a, b] {
-            for k in 0..<4 {
-                let p = poly[k], q = poly[(k + 1) % 4]
-                let nx = p.y - q.y, ny = q.x - p.x
-                let length = (nx * nx + ny * ny).squareRoot()
-                guard length > 0 else { continue }
-                let pa = a.map { ($0.x * nx + $0.y * ny) / length }, pb = b.map { ($0.x * nx + $0.y * ny) / length }
-                if pa.max()! + gap <= pb.min()! || pb.max()! + gap <= pa.min()! { return true }
-            }
-        }
-        return false
-    }
+    func pileCorners(_ i: Int) -> [CGPoint] { PlazaTableGeometry.corners(centre: seats[i].pile, size: card, rotation: seats[i].rotation) }
+    func deckCorners(_ i: Int) -> [CGPoint] { PlazaTableGeometry.corners(centre: seats[i].deck, size: deckCard, rotation: seats[i].rotation) }
 
     /// Whether the given limits hold: seat boxes inside the window and clear of each other, every pile and deck clear of each other, of the
     /// centre plate and of the seat boxes, and every pile and deck corner inside the rim's outer edge.
@@ -136,11 +106,11 @@ struct PlazaBerryTableLayout: Equatable {
         let gap = Self.clearance
         var shapes: [(corners: [CGPoint], seat: Int)] = []
         for i in seats.indices { shapes.append((pileCorners(i), i)); shapes.append((deckCorners(i), i)) }
-        let plate = Self.corners(of: center)
+        let plate = PlazaTableGeometry.corners(of: center)
         if limits.contains(.seatWindow) { for seat in seats where !CGRect(origin: .zero, size: viewport).contains(seat.box) { return false } }
         if limits.contains(.seatSeat) {
             for i in seats.indices {
-                for j in seats.indices where j > i && !Self.apart(Self.corners(of: seats[i].box), Self.corners(of: seats[j].box), gap: gap) { return false }
+                for j in seats.indices where j > i && !PlazaTableGeometry.apart(PlazaTableGeometry.corners(of: seats[i].box), PlazaTableGeometry.corners(of: seats[j].box), gap: gap) { return false }
             }
         }
         let rim = Self.rimWidth * unit
@@ -152,9 +122,9 @@ struct PlazaBerryTableLayout: Equatable {
                     if dx * dx + dy * dy > 1 { return false }
                 }
             }
-            if limits.contains(.cardPlate), !Self.apart(shape.corners, plate, gap: gap) { return false }
-            if limits.contains(.seatCard) { for seat in seats where !Self.apart(shape.corners, Self.corners(of: seat.box), gap: gap) { return false } }
-            if limits.contains(.cardCard) { for other in shapes[(k + 1)...] where !Self.apart(shape.corners, other.corners, gap: gap) { return false } }
+            if limits.contains(.cardPlate), !PlazaTableGeometry.apart(shape.corners, plate, gap: gap) { return false }
+            if limits.contains(.seatCard) { for seat in seats where !PlazaTableGeometry.apart(shape.corners, PlazaTableGeometry.corners(of: seat.box), gap: gap) { return false } }
+            if limits.contains(.cardCard) { for other in shapes[(k + 1)...] where !PlazaTableGeometry.apart(shape.corners, other.corners, gap: gap) { return false } }
         }
         return true
     }

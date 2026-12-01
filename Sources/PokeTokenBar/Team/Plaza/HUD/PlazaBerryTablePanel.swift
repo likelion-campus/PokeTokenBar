@@ -235,64 +235,19 @@ struct PlazaBerryBoard: Equatable {
 
     // MARK: drawing
 
-    private var cache: [String: PlazaImage] = [:]
-    private var used: Set<String> = []
-
-    /// The picture for `key`, drawn into a canvas of `size` points the first time and kept while renders keep asking for it.
-    private func picture(_ key: String, size: CGSize, scale: CGFloat, graphics: any PlazaGraphics, _ draw: (any PlazaCanvas) -> Void) -> PlazaImage? {
-        used.insert(key)
-        if let image = cache[key] { return image }
-        guard let image = PlazaPanelSpace(content: size, room: 0).image(scale: scale, graphics: graphics, draw) else { return nil }
-        cache[key] = image
-        return image
-    }
+    private let tablePictures = PlazaPanelPictures()
 
     private func snap(_ v: CGFloat, _ scale: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
 
     private func identity(_ image: PlazaImage?) -> Int { image.map { ObjectIdentifier($0).hashValue } ?? 0 }
-
-    /// A picture fitted into `box` (canvas coordinates) without distortion; nearest sampling where it is enlarged.
-    private func drawFitted(_ image: PlazaImage, in box: CGRect, on canvas: any PlazaCanvas, scale: CGFloat) {
-        let w = CGFloat(image.width), h = CGFloat(image.height)
-        guard w > 0, h > 0 else { return }
-        let k = min(box.width / w, box.height / h)
-        let target = CGRect(x: box.midX - w * k / 2, y: box.midY - h * k / 2, width: w * k, height: h * k)
-        canvas.saveState()
-        if k * scale >= 1 { canvas.setInterpolationNone() }
-        canvas.draw(image, in: target)
-        canvas.restoreState()
-    }
-
-    private func drawText(_ line: PlazaTextLine, at p: CGPoint, color: PlazaColor, outline: Bool, on canvas: any PlazaCanvas) {
-        if outline {
-            canvas.setFillColor(PlazaColor(hex: 0x16242B))
-            for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] as [(CGFloat, CGFloat)] { canvas.draw(line, at: CGPoint(x: p.x + dx, y: p.y + dy)) }
-        }
-        canvas.setFillColor(color)
-        canvas.draw(line, at: p)
-    }
-
-    /// `name` cut with "…" so that it is at most `width` wide; its drawn text and width.
-    private func fitName(_ name: String, width: CGFloat, text: any PlazaTextEngine, font: PlazaFont) -> (text: String, line: PlazaTextLine) {
-        let whole = text.line(name, font: font)
-        if whole.width <= width { return (name, whole) }
-        let chars = Array(name)
-        var lo = 0, hi = chars.count
-        while lo < hi {   // the longest prefix that still fits with the ellipsis
-            let mid = (lo + hi + 1) / 2
-            if text.line(String(chars[..<mid]) + "…", font: font).width <= width { lo = mid } else { hi = mid - 1 }
-        }
-        let cut = String(chars[..<lo]) + "…"
-        return (cut, text.line(cut, font: font))
-    }
 
     func render(scale: CGFloat, viewport: CGSize, graphics: any PlazaGraphics) -> PlazaPanelDrawing {
         guard let board = model.board else { return PlazaPanelDrawing() }
         drewSinceBeat = true
         lastViewport = viewport
         placedScale = scale
-        used = []
-        defer { cache = cache.filter { used.contains($0.key) } }
+        tablePictures.begin()
+        defer { tablePictures.end() }
         let l = L(.ko)
         let layout = layout(viewport: viewport, scale: scale)
         let u = layout.unit, f = layout.shrink
@@ -308,18 +263,18 @@ struct PlazaBerryBoard: Equatable {
         // The table.
         let pad = ceil(5 * u)
         let tableFrame = layout.felt.insetBy(dx: -pad, dy: -pad)
-        if let image = picture("table \(tableFrame.size) \(scale)", size: tableFrame.size, scale: scale, graphics: graphics, { canvas in
-            Self.drawTable(on: canvas, felt: CGRect(x: pad, y: pad, width: layout.felt.width, height: layout.felt.height), size: tableFrame.size, u: u, scale: scale)
+        if let image = tablePictures.picture("table \(tableFrame.size) \(scale)", size: tableFrame.size, scale: scale, graphics: graphics, { canvas in
+            PlazaTableArt.drawTable(on: canvas, felt: CGRect(x: pad, y: pad, width: layout.felt.width, height: layout.felt.height), size: tableFrame.size, u: u, scale: scale)
         }) { layers.append(.image(image, frame: tableFrame)) }
 
         // Cards: a card's image is its rotated bounding box on whole device pixels about its snapped centre.
         func cardLayer(_ key: String, centre: CGPoint, size: CGSize, rotation: CGFloat, _ draw: @MainActor (any PlazaCanvas) -> Void) {
             let c = CGPoint(x: snap(centre.x, scale), y: snap(centre.y, scale))
-            let corners = PlazaBerryTableLayout.corners(centre: .zero, size: size, rotation: rotation)
+            let corners = PlazaTableGeometry.corners(centre: .zero, size: size, rotation: rotation)
             let reach = max(corners.map { abs($0.x) }.max() ?? 0, corners.map { abs($0.y) }.max() ?? 0) + ceil(0.15 * size.width) + 3
             let half = (reach * scale).rounded(.up) / scale
             let frame = CGRect(x: c.x - half, y: c.y - half, width: 2 * half, height: 2 * half)
-            if let image = picture("\(key) \(size) \(rotation) \(half) \(scale)", size: frame.size, scale: scale, graphics: graphics, { canvas in
+            if let image = tablePictures.picture("\(key) \(size) \(rotation) \(half) \(scale)", size: frame.size, scale: scale, graphics: graphics, { canvas in
                 canvas.translate(x: half, y: half)
                 draw(canvas)
             }) { layers.append(.image(image, frame: frame)) }
@@ -457,7 +412,7 @@ struct PlazaBerryBoard: Equatable {
             rowFrames.append(CGRect(x: platePad + (inner - r.line.width * r.magnify) / 2, y: ry, width: r.line.width * r.magnify, height: h))
             ry += h
         }
-        if let image = picture(plateKey, size: plateFrame.size, scale: scale, graphics: graphics, { canvas in
+        if let image = tablePictures.picture(plateKey, size: plateFrame.size, scale: scale, graphics: graphics, { canvas in
             canvas.setShadow(PlazaShadow(offset: CGSize(width: 0, height: -0.6 * u * scale), blur: 1.6 * u * scale, color: PlazaColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.45)))
             canvas.setFillColor(PlazaColor(srgbRed: 41 / 255, green: 88 / 255, blue: 104 / 255, alpha: 0.94))
             let r = CGRect(origin: .zero, size: plateFrame.size).insetBy(dx: 2 * u * 0.3, dy: 2 * u * 0.3)
@@ -498,13 +453,13 @@ struct PlazaBerryBoard: Equatable {
             let rockStep = (rock * 20).rounded() / 20
             let bell = layout.bell
             let b = bell.size
-            if let image = picture("bell \(identity(bellImage)) \(rockStep) \(board.wrong) \(b) \(scale)", size: bell.size, scale: scale, graphics: graphics, { canvas in
+            if let image = tablePictures.picture("bell \(identity(bellImage)) \(rockStep) \(board.wrong) \(b) \(scale)", size: bell.size, scale: scale, graphics: graphics, { canvas in
                 canvas.translate(x: b.width / 2, y: b.height / 2)
                 canvas.rotate(by: -rockStep)
                 canvas.translate(x: -b.width / 2, y: -b.height / 2)
                 if board.wrong { canvas.setAlpha(0.4) }
                 if let bellImage {
-                    self.drawFitted(bellImage, in: CGRect(origin: .zero, size: b), on: canvas, scale: scale)
+                    PlazaTableArt.drawFitted(bellImage, in: CGRect(origin: .zero, size: b), on: canvas, scale: scale)
                 } else {
                     let word = text.line(l.plazaBerryBellFallback, font: body)
                     canvas.setFillColor(Self.gold)
@@ -517,7 +472,7 @@ struct PlazaBerryBoard: Equatable {
                     canvas.translate(x: b.width / 2, y: b.height / 2)
                     canvas.scale(x: 2, y: 2)
                     canvas.setShouldAntialias(false)
-                    self.drawText(mark, at: CGPoint(x: -mark.width / 2, y: -(metricsBody.ascender + metricsBody.descender) / 2), color: PlazaColor(hex: 0xFF6B5A), outline: true, on: canvas)
+                    PlazaTableArt.drawText(mark, at: CGPoint(x: -mark.width / 2, y: -(metricsBody.ascender + metricsBody.descender) / 2), color: PlazaColor(hex: 0xFF6B5A), outline: true, on: canvas)
                     canvas.restoreState()
                 }
             }) { layers.append(.image(image, frame: bell)) }
@@ -526,7 +481,7 @@ struct PlazaBerryBoard: Equatable {
                 let rest = text.line(l.plazaBerryWrongRest, font: small)
                 let w = rest.width + 8, h = lineH + 2
                 let fr = CGRect(x: snap(bell.midX - w / 2, scale), y: snap(bell.maxY - h * 0.8, scale), width: ceil(w * scale) / scale, height: ceil(h * scale) / scale)
-                if let image = picture("rest \(fr.size) \(scale)", size: fr.size, scale: scale, graphics: graphics, { canvas in
+                if let image = tablePictures.picture("rest \(fr.size) \(scale)", size: fr.size, scale: scale, graphics: graphics, { canvas in
                     canvas.setFillColor(PlazaColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.7))
                     canvas.fillRoundedRect(CGRect(origin: .zero, size: fr.size), radius: 4)
                     canvas.setFillColor(PlazaColor(hex: 0xFF6B5A))
@@ -546,7 +501,7 @@ struct PlazaBerryBoard: Equatable {
             let hop: CGFloat = hopT.map { $0 < 1 ? snap(1.2 * u * ($0 < 0.4 ? $0 / 0.4 : (1 - $0) / 0.6), scale) : 0 } ?? 0
             let gold = ringer && ringT != nil && (ringT ?? 0) < Self.ringTotal
             let room = ceil(1.3 * u * scale) / scale
-            let name = fitName(s.name, width: box.width, text: text, font: small)
+            let name = PlazaTableArt.fitName(s.name, width: box.width, text: text, font: small)
             let sprite = pictures.sprite(s.mon)
             if sprite != nil { spritesLoaded += 1 }
             let dot = min(max((box.width / 6.5).rounded(), 3), 8)
@@ -556,20 +511,20 @@ struct PlazaBerryBoard: Equatable {
             placedNames.append((name.text, nameRect))
             let frame = CGRect(x: box.minX, y: box.minY - room, width: box.width, height: box.height + room)
             let key = "seat \(s.name) \(s.nameColor) \(s.score) \(s.isPlaying) \(identity(sprite)) \(box.size) \(hop) \(gold) \(scale)"
-            if let image = picture(key, size: frame.size, scale: scale, graphics: graphics, { canvas in
+            if let image = tablePictures.picture(key, size: frame.size, scale: scale, graphics: graphics, { canvas in
                 if !s.isPlaying { canvas.setAlpha(0.45) }
                 let side = max(0, min(box.width, box.height - dotsRow - 2))
                 let spriteBox = CGRect(x: (box.width - side) / 2, y: dotsRow + 2 + hop, width: side, height: side)
                 if let sprite {
                     canvas.saveState()
                     if gold { canvas.setShadow(PlazaShadow(offset: .zero, blur: 0.8 * u * scale, color: Self.gold)) }
-                    self.drawFitted(sprite, in: spriteBox, on: canvas, scale: scale)
+                    PlazaTableArt.drawFitted(sprite, in: spriteBox, on: canvas, scale: scale)
                     canvas.restoreState()
                 } else {
                     canvas.setFillColor(PlazaColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.2))
                     canvas.fillEllipse(in: spriteBox.insetBy(dx: side * 0.15, dy: side * 0.15))
                 }
-                self.drawText(name.line, at: CGPoint(x: (box.width - name.line.width) / 2, y: dotsRow - metricsSmall.descender), color: gold ? Self.gold : s.nameColor, outline: true, on: canvas)
+                PlazaTableArt.drawText(name.line, at: CGPoint(x: (box.width - name.line.width) / 2, y: dotsRow - metricsSmall.descender), color: gold ? Self.gold : s.nameColor, outline: true, on: canvas)
                 let span = 5 * dot + 4 * dot * 0.4
                 var x = (box.width - span) / 2
                 for k in 0..<5 {
@@ -589,7 +544,7 @@ struct PlazaBerryBoard: Equatable {
                 let mark = text.line(l.plazaBerryBellMark, font: .emoji(size: size))
                 let fr = CGRect(x: snap(box.minX + box.width * 0.62, scale), y: snap(box.minY - 0.1 * box.height - hop, scale),
                                 width: ceil((mark.width + 2) * scale) / scale, height: ceil((mark.ascent + mark.descent + 2) * scale) / scale)
-                if let image = picture("mark \(fr.size) \(scale)", size: fr.size, scale: scale, graphics: graphics, { canvas in
+                if let image = tablePictures.picture("mark \(fr.size) \(scale)", size: fr.size, scale: scale, graphics: graphics, { canvas in
                     canvas.setFillColor(.white)
                     canvas.draw(mark, at: CGPoint(x: 1, y: 1 + mark.descent))
                 }) { layers.append(.image(image, frame: fr)) }
@@ -607,23 +562,6 @@ struct PlazaBerryBoard: Equatable {
     private(set) var placedFrames: [CGRect] = []
 
     // MARK: shapes
-
-    /// The felt and its wood rim, flat concentric ellipses with a shadow (the canvas has no gradients). `felt` is the felt's box in the image.
-    private static func drawTable(on canvas: any PlazaCanvas, felt: CGRect, size: CGSize, u: CGFloat, scale: CGFloat) {
-        let rim = felt.insetBy(dx: -1.4 * u, dy: -1.4 * u)
-        canvas.setShadow(PlazaShadow(offset: CGSize(width: 0, height: -1.5 * u * scale), blur: 3 * u * scale, color: PlazaColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.55)))
-        canvas.setFillColor(PlazaColor(hex: 0x4F331D))
-        canvas.fillEllipse(in: canvasRect(rim, size))
-        canvas.setShadow(nil)
-        canvas.setFillColor(PlazaColor(hex: 0x7A5232))
-        canvas.fillEllipse(in: canvasRect(felt.insetBy(dx: -1.1 * u, dy: -1.1 * u), size))
-        for (k, hex) in [(0.0, 0x1B4A31), (0.22, 0x23603F), (0.55, 0x2F7A55)] as [(CGFloat, UInt32)] {
-            canvas.setFillColor(PlazaColor(hex: hex))
-            canvas.fillEllipse(in: canvasRect(felt.insetBy(dx: felt.width * k / 2, dy: felt.height * k / 2), size))
-        }
-    }
-
-    private static func canvasRect(_ r: CGRect, _ size: CGSize) -> CGRect { CGRect(x: r.minX, y: size.height - r.maxY, width: r.width, height: r.height) }
 
     /// A face-up card centred on the origin, unrotated: a white border, the cream face and the berries in dice pips.
     private static func drawFace(_ card: PlazaBerry.Card, size: CGSize, u: CGFloat, rim: Bool, items: [String: PlazaImage], scale: CGFloat, on canvas: any PlazaCanvas) {
