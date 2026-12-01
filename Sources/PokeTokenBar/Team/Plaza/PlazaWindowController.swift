@@ -192,7 +192,8 @@ import Observation
     fileprivate var chipPictureLoading = false
     /// What the log's line count was chosen for, so a step that changed nothing asks the layout nothing.
     fileprivate var chipLogLinesKey: String?
-    /// How many Y and N passed the chat guards at the chip table (Task 15's selftest reads it).
+    /// How many Y and N reached the open chip table past the chat guards (my field is closed and its 1 s grace is over). Counted before the engine is
+    /// asked, so it does not say a choice was made: the Windows selftest proves key routing, focus and the grace on a fixture table with it.
     private(set) var chipTableKeyCount = 0
     /// The chip table's motion clock (a test hands in one whose beats it fires by hand).
     private let chipClock: PlazaAnimationClock

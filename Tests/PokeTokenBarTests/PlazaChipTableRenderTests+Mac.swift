@@ -150,13 +150,13 @@ import CoreText
         let myTurn = phase == .early || phase == .noChips
         let turn: Int? = phase == .countdown || phase == .result ? nil : (myTurn ? 0 : (phase == .awayLeft ? 1 : min(2, n - 1)))
         let guide = turn == 0 ? l.plazaChipMyTurn : "\(names[turn ?? 0])님 차례"
-        let event = phase == .early ? "\(names[min(1, n - 1)])님이 19를 가져갔어요 · 칩 +2" : phase == .noChips ? l.plazaChipNoChipsTook(nickname: names[min(1, n - 1)])
-            : "\(names[min(1, n - 1)])님이 \(card - 1)을 가져갔어요 · 칩 +2"
+        let event = phase == .early ? "\(names[min(1, n - 1)])님이 19 가져갔어요 · 칩 +2" : phase == .noChips ? l.plazaChipNoChipsTook(nickname: names[min(1, n - 1)])
+            : "\(names[min(1, n - 1)])님이 \(card - 1) 가져갔어요 · 칩 +2"
         let center: PlazaChipBoard.Center
         switch phase {
         case .countdown: center = .countdown(3)
         case .result:
-            let ranks = (0..<n).map { i in "\(names[i]) \(Self.people.count * 3 + i) − \(chips[i]) = \(20 + i / 2 + (i > 1 ? 1 : 0))점" }
+            let ranks = (0..<n).map { i in "\(names[i]) 카드 \(Self.people.count * 3 + i) - 칩 \(chips[i]) = \(20 + i / 2 + (i > 1 ? 1 : 0))점" }
             center = .result(lines: ["공동 1등 \(names[1]) · \(names[min(2, n - 1)])"] + ranks + [Self.removedLine, "스페이스나 Esc로 닫기"])
         default: center = .playing(card: card, pot: pot, deckLeft: deckLeft, guide: guide, event: event)
         }
@@ -164,7 +164,7 @@ import CoreText
         if myTurn { mine = PlazaChipBoard.Mine(canPass: phase != .noChips, pot: pot, scoreIfTaken: PlazaChip.score(cards: hands[0] + [card], chips: chips[0] + pot)) }
         let bar: PlazaChipTurnBar? = phase == .early || phase == .noChips ? PlazaChipTurnBar.make(left: 11) : (turn == nil ? nil : PlazaChipTurnBar.make(left: 4))
         return PlazaChipBoard(seats: seats, center: center, turn: turn, bar: bar, mine: mine, chatOpen: chatOpen && myTurn,
-                              note: phase == .noChips ? "칩이 없어 가져가야 해요" : nil, step: 12, last: nil)
+                              note: phase == .noChips ? "칩이 없어요 · 곧 자동으로 가져가요" : nil, step: 12, last: nil)
     }
 
     // MARK: one cell

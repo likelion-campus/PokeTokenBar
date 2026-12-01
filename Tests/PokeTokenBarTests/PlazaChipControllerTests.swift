@@ -283,6 +283,40 @@ final class PlazaChipControllerTests: XCTestCase {
         XCTAssertTrue(w.c.hud.suppressed.isEmpty)
     }
 
+    // MARK: - The selftest's fixture table
+
+    /// `setChipBoardForTesting` opens the table like a game does: the game steps leave it alone, Y and N reach it (the counter counts them past the
+    /// field and the grace, with no engine behind), and clearing it closes the table and restores the HUD.
+    func testAFixtureTableOpensSurvivesTenGameStepsAndClears() async {
+        let w = await world()
+        let seat = { (i: Int) in PlazaChipBoard.Seat(id: "f\(i)", name: "F\(i)", nameColor: PlazaColor(hex: 0xFF8A80), mon: Self.pikachu, chips: 6, cards: [12 + i],
+                                                       score: 12 + i - 6, state: .playing) }
+        let board = PlazaChipBoard(seats: (0..<3).map(seat), center: .playing(card: 21, pot: 3, deckLeft: 11, guide: "g", event: nil), turn: 0, bar: nil,
+                                   mine: PlazaChipBoard.Mine(canPass: true, pot: 3, scoreIfTaken: 20), chatOpen: false, note: nil, step: 0, last: nil)
+        w.c.setChipBoardForTesting(board)
+        XCTAssertTrue(w.c.isChipTableOpen)
+        XCTAssertEqual(w.c.hud.suppressed, suppressedAll(w.c))
+        await run(w, ticks: 10)
+        XCTAssertTrue(w.c.isChipTableOpen, "ten game steps leave the fixture open")
+        XCTAssertEqual(w.c.chipBoard, board, "and as it was")
+        press(w, yKey)
+        press(w, nKey)
+        XCTAssertEqual(w.c.chipTableKeyCount, 2, "Y and N reached the table")
+        XCTAssertNil(lastChoice(w), "with no game behind it nothing was sent")
+        press(w, returnKey)
+        press(w, yKey)
+        XCTAssertEqual(w.c.chipTableKeyCount, 2, "the open field keeps its letters")
+        w.input.close()
+        press(w, yKey)
+        XCTAssertEqual(w.c.chipTableKeyCount, 2, "and so does its 1 s grace")
+        w.c.setChipBoardForTesting(nil)
+        XCTAssertFalse(w.c.isChipTableOpen)
+        XCTAssertNil(w.c.chipBoard)
+        XCTAssertTrue(w.c.hud.suppressed.isEmpty, "the HUD is back")
+        await run(w, ticks: 3)
+        XCTAssertFalse(w.c.isChipTableOpen, "and the game step does not reopen it")
+    }
+
     // MARK: - The whole path
 
     /// The real path with no testing hook: M, down three times, Space opens the game; two teammates join with Y; the lobby locks and counts down; my
@@ -627,12 +661,23 @@ final class PlazaChipControllerTests: XCTestCase {
         XCTAssertEqual(w.c.chipBoard?.turn, 2, "the host's turn: index 2 from me")
     }
 
-    func testTheTookLinePicksItsParticle() async {
+    func testTheEventLinesHaveNoObjectParticle() async {
         let l = L(.ko)
-        XCTAssertEqual(l.plazaChipTook(nickname: "하늘", card: 21, chips: 3), "하늘님이 21을 가져갔어요 · 칩 +3")
-        XCTAssertTrue(l.plazaChipTook(nickname: "하늘", card: 22, chips: 0).contains("22를"))
-        XCTAssertTrue(l.plazaChipTook(nickname: nil, card: 30, chips: 1).contains("30을"))
-        XCTAssertTrue(l.plazaChipTook(nickname: nil, card: 35, chips: 1).contains("35를"))
+        XCTAssertEqual(l.plazaChipTook(nickname: "하늘", card: 21, chips: 3), "하늘님이 21 가져갔어요 · 칩 +3")
+        for card in 20...30 { XCTAssertEqual(l.plazaChipTook(nickname: nil, card: card, chips: 1), "내가 \(card) 가져갔어요 · 칩 +1") }
+        XCTAssertEqual(l.plazaChipTimedOut(nickname: "하늘"), "하늘님 시간 초과 · 대신 넘겼어요")
+        XCTAssertEqual(l.plazaChipTimedOut(nickname: nil), "시간이 지나 대신 넘겼어요")
+    }
+
+    /// The result's rows are drawn in the body font where they fit, and Galmuri14 has no U+2212: a minus there is the ASCII one. The small font's
+    /// buttons keep the real minus sign.
+    func testNoChipTextDrawnInTheBodyFontHasTheTrueMinus() async {
+        let l = L(.ko)
+        XCTAssertEqual(l.plazaChipResultLine(name: "철수", cards: 12, chips: 3, score: 9), "철수 카드 12 - 칩 3 = 9점")
+        for s in [l.plazaChipResultLine(name: "철수", cards: 12, chips: 3, score: 9), l.plazaChipMyScore(now: 33, ifTaken: 51), l.plazaChipTie(names: ["가", "나"]),
+                  l.plazaChipRemoved([3, 4]), l.plazaChipNoChipsNote, l.plazaChipAwayNote, l.plazaChipCountdownNote, l.plazaChipCloseHint] {
+            XCTAssertFalse(s.contains("\u{2212}"), s)
+        }
     }
 
     func testALongNicknameInTheEventKeepsTheNumbers() async throws {
@@ -874,9 +919,9 @@ final class PlazaChipControllerTests: XCTestCase {
         XCTAssertEqual(hand.count, a.takers.count, "test precondition: I took every card dealt")
         let low = PlazaChip.runs(hand).reduce(0) { $0 + $1[0] }, sum = hand.reduce(0, +)
         XCTAssertGreaterThan(sum, low, "test precondition: the hand holds a run")
-        XCTAssertTrue(lines.contains("나 \(low) − 6 = \(low - 6)점"), "\(lines)")
-        XCTAssertTrue(lines.contains("가 0 − 12 = -12점"), "\(lines)")
-        XCTAssertTrue(lines.contains("다 0 − 12 = -12점"), "\(lines)")
+        XCTAssertTrue(lines.contains("나 카드 \(low) - 칩 6 = \(low - 6)점"), "\(lines)")
+        XCTAssertTrue(lines.contains("가 카드 0 - 칩 12 = -12점"), "\(lines)")
+        XCTAssertTrue(lines.contains("다 카드 0 - 칩 12 = -12점"), "\(lines)")
         XCTAssertEqual(lines.first, "공동 1등 가 · 다")
         XCTAssertEqual(lines.last, "스페이스나 Esc로 닫기")
     }
