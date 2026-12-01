@@ -97,7 +97,7 @@ final class PlazaTableChatTests: XCTestCase {
             XCTAssertEqual(fit.frame.width, size(Self.wide, width: fit.width, tail: fit.tail)?.width, "the drawn picture is the narrower one")
             XCTAssertLessThan(fit.frame.width, size(Self.wide, width: 216, tail: false)?.width ?? 0)
             XCTAssertTrue(PlazaChatBubble.shown(Self.wide, maxLines: 2, maxTextWidth: fit.width).hasSuffix("…"))
-            XCTAssertTrue(fit.frame.insetBy(dx: -(PlazaTableBubbles.gap + 1), dy: -(PlazaTableBubbles.gap + 1)).intersects(seat.box), "\(viewport) n=\(n)")
+            XCTAssertTrue(PlazaTestGeometry.overlaps(fit.frame.insetBy(dx: -(PlazaTableBubbles.gap + 1), dy: -(PlazaTableBubbles.gap + 1)), seat.box), "\(viewport) n=\(n)")
             for shape in avoid { XCTAssertTrue(PlazaTableGeometry.apart(PlazaTableGeometry.corners(of: fit.frame), shape, gap: 0)) }
         }
         XCTAssertGreaterThan(narrowed, 0, "some seat needs the fallback")
@@ -107,7 +107,7 @@ final class PlazaTableChatTests: XCTestCase {
         for text in [Self.wide, "안녕"] {
             eachSeat(text) { viewport, n, seat, _, placed in
                 guard let frame = placed?.frame else { return }
-                XCTAssertTrue(frame.insetBy(dx: -(PlazaTableBubbles.gap + 1), dy: -(PlazaTableBubbles.gap + 1)).intersects(seat.box),
+                XCTAssertTrue(PlazaTestGeometry.overlaps(frame.insetBy(dx: -(PlazaTableBubbles.gap + 1), dy: -(PlazaTableBubbles.gap + 1)), seat.box),
                               "\(viewport) n=\(n) \(text.count) characters: \(frame) is away from \(seat.box)")
             }
         }

@@ -53,7 +53,7 @@ import XCTest
             let mine = try XCTUnwrap(frames[.drawBoard], tag)
             XCTAssertTrue(CGRect(origin: .zero, size: narrow).contains(mine), "\(tag): inside the window \(mine)")
             for id in [PlazaPanelID.chatLog, .minimap, .clock, .shortcuts, .backgroundToggle, .nameColorPicker, .pills] {
-                if let f = frames[id] { XCTAssertFalse(mine.intersects(f), "\(tag): \(id) is clear \(mine) \(f)") }
+                if let f = frames[id] { XCTAssertFalse(PlazaTestGeometry.overlaps(mine, f), "\(tag): \(id) is clear \(mine) \(f)") }
             }
             XCTAssertNotNil(frames[.chatLog], tag)
             o.c.drawModel.board = nil
