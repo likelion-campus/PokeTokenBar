@@ -293,6 +293,64 @@ final class PlazaChipTablePanelTests: XCTestCase {
         XCTAssertEqual(r.renders, 0, "a sprite arriving for no board renders nothing")
     }
 
+    // MARK: the chip
+
+    /// Whether any pixel of colour `c` in the drawn layers lies inside `frame` (top-left points).
+    private func draws(_ c: PlazaRGBA, in frame: CGRect, _ drawing: PlazaPanelDrawing?) -> Bool {
+        for layer in drawing?.layers ?? [] {
+            guard case .image(let image, let at) = layer else { continue }
+            let bitmap = image.pixels
+            for y in 0..<bitmap.height {
+                for x in 0..<bitmap.width where bitmap[x, y] == c {
+                    let p = CGPoint(x: at.minX + (CGFloat(x) + 0.5) / CGFloat(bitmap.width) * at.width, y: at.minY + (CGFloat(y) + 0.5) / CGFloat(bitmap.height) * at.height)
+                    if frame.contains(p) { return true }
+                }
+            }
+        }
+        return false
+    }
+
+    func testThePotASeatAndMyBlockDrawTheItemPictureOrTheDiscBefore() async throws {
+        let picture = PlazaRGBA(r: 255, g: 0, b: 255, a: 255), disc = PlazaRGBA(r: 0xF0, g: 0xB4, b: 0x29, a: 255)
+        XCTAssertEqual(PlazaChip.art, .item(PlazaChip.chipItem))
+        for viewport in [narrow, wide] {
+            for fetched in [true, false] {
+                var board = Self.board(seats: 5, pot: 3)
+                board.seats[1].chips = 9
+                board.seats[0].chips = 6
+                let r = Rig(viewport: viewport, board: board)
+                if fetched { r.model.chip = PlazaImage(bitmap: PlazaBitmap(width: 8, height: 8, fill: picture)) }
+                await Self.settle()
+                let drawing = r.host.drawings[.chipTable]
+                let frames: [(String, CGRect)] = [("pot", try XCTUnwrap(r.item(.pot)).frame), ("seat", try XCTUnwrap(r.panel.placed.items.first { $0.kind == .chips && $0.seat == 1 }).frame),
+                                                  ("mine", try XCTUnwrap(r.item(.mineChip)).frame)]
+                for (name, frame) in frames {
+                    let tag = "\(Int(viewport.width)) \(fetched ? "picture" : "no picture") \(name)"
+                    XCTAssertEqual(draws(picture, in: frame, drawing), fetched, tag)
+                    XCTAssertEqual(draws(disc, in: frame, drawing), !fetched, "\(tag): the disc is the fallback only")
+                }
+            }
+        }
+    }
+
+    func testTheChipPictureSwapsExactlyTheOutline() async {
+        XCTAssertEqual(PlazaChip.chipItem, "relic-copper")
+        XCTAssertEqual(PlazaChip.chipOutline.map { [$0.from.r, $0.from.g, $0.from.b, $0.to.r, $0.to.g, $0.to.b] }, [[49, 49, 49, 86, 62, 20]])
+        let outline = PlazaRGBA(r: 49, g: 49, b: 49, a: 255), body = PlazaRGBA(r: 206, g: 148, b: 49, a: 255), other = PlazaRGBA(r: 66, g: 66, b: 66, a: 255)
+        var bitmap = PlazaBitmap(width: 6, height: 6)   // transparent border
+        for y in 1...4 { for x in 1...4 { bitmap[x, y] = (x == 1 || x == 4 || y == 1 || y == 4) ? outline : body } }
+        bitmap[2, 2] = other
+        let made = PlazaChip.chipPicture(PlazaImage(bitmap: bitmap))?.pixels
+        XCTAssertEqual(made?.width, 4, "trimmed to what shows")
+        XCTAssertEqual(made?.height, 4)
+        let swapped = PlazaRGBA(r: 86, g: 62, b: 20, a: 255)
+        for y in 0..<4 { for x in 0..<4 {
+            let edge = x == 0 || x == 3 || y == 0 || y == 3
+            XCTAssertEqual(made?[x, y], edge ? swapped : ((x, y) == (1, 1) ? other : body), "pixel \(x),\(y)")
+        } }
+        XCTAssertNil(PlazaChip.chipPicture(PlazaImage(bitmap: PlazaBitmap(width: 3, height: 3))), "an empty picture makes no chip")
+    }
+
     // MARK: buttons
 
     func testTheButtonsTakeAClickAndPassIsOffAtZeroChips() async throws {

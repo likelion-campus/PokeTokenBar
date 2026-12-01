@@ -11,7 +11,7 @@ import CoreText
 ///   chip-1-layout.png         the boards by window size and player count
 ///   chip-2-small-window.png   the smallest window with 6 and 7 seats beside its 960x640 twin, 1.5x text, edge states, the chat cells
 ///   chip-3-cards-and-name.png the card face (a picture and none), a hand, and the long game name in its four places
-///   chip-4-chip-candidates.png the numbered chip candidates, none marked
+///   chip-4-picked-chip.png the picked chip (picture and disc fallback) in its places
 /// No window is created or shown.
 @MainActor final class PlazaChipTableRenderTests: XCTestCase {
     private typealias K = PlazaPanelRenderTests
@@ -69,6 +69,7 @@ import CoreText
         let none: P.FakeIcons = { let f = P.FakeIcons(); f.answers = false; return f }()
         var map: PlazaImage
         var names: [Int: String] = [:]
+        var chip: PlazaImage?
         var notes: [String] = []
         init(map: PlazaImage) { self.map = map }
     }
@@ -169,8 +170,8 @@ import CoreText
         var board: PlazaChipBoard
         var enlarged = false
         var pictures = true
-        var art: PlazaChipArt = .disc(1)
-        var chip: PlazaImage?
+        /// The picked chip: its picture (`PlazaChip.chipPicture` of the downloaded item) or, `false`, the disc fallback.
+        var pickedPicture = true
         var chat: Chat = .none
         var scale: CGFloat = 2
         enum Chat { case none, closed, open }
@@ -260,10 +261,10 @@ import CoreText
         let n = s.board.seats.count
         let model = PlazaChipModel()
         model.names = env.names
-        model.chip = s.chip
+        model.chip = s.pickedPicture ? env.chip : nil
         let chat = PlazaTableChatModel()
         let clock = PlazaAnimationClock(interval: 1.0 / 30, schedule: { _, _ in {} })
-        let panel = PlazaChipTablePanel(model: model, chat: chat, icons: s.pictures ? env.icons : env.none, art: s.art, reduceMotion: { true }, clock: clock)
+        let panel = PlazaChipTablePanel(model: model, chat: chat, icons: s.pictures ? env.icons : env.none, reduceMotion: { true }, clock: clock)
         var panels: [any PlazaPanel] = [panel]
         var lines = 0
         let hud: PlazaHUD
@@ -587,85 +588,46 @@ import CoreText
 
     // MARK: page 4
 
-    /// The item's picture trimmed to what shows, and the same with its two darkest opaque colours swapped for darker tones of its body.
-    private func variants(_ image: PlazaImage) -> (raw: PlazaImage, swapped: PlazaImage, note: String)? {
-        guard let trimmed = PlazaThrowItems.trimmed(image.pixels) else { return nil }
-        var counts: [PlazaRGBA: Int] = [:]
-        for y in 0..<trimmed.height { for x in 0..<trimmed.width where trimmed[x, y].a == 255 { counts[trimmed[x, y], default: 0] += 1 } }
-        func lum(_ c: PlazaRGBA) -> Double { 0.299 * Double(c.r) + 0.587 * Double(c.g) + 0.114 * Double(c.b) }
-        let byDark = counts.keys.sorted { lum($0) < lum($1) }
-        // The picture's black outline is its grey, dark colours (the plaza's art rule swaps the same two on the balloon); a body shade is never grey.
-        let outline = Array(byDark.filter { lum($0) < 90 && max($0.r, $0.g, $0.b) - min($0.r, $0.g, $0.b) <= 12 }.prefix(2))
-        guard !outline.isEmpty else { return (PlazaImage(bitmap: trimmed), PlazaImage(bitmap: trimmed), "no grey outline colours found: unchanged") }
-        let rest = byDark.filter { !outline.contains($0) && lum($0) > 40 && lum($0) < 235 }
-        guard let body = rest.max(by: { counts[$0]! < counts[$1]! }) else { return (PlazaImage(bitmap: trimmed), PlazaImage(bitmap: trimmed), "no body colour: unchanged") }
-        let darkest = outline
-        func tone(_ f: Double) -> PlazaRGBA { PlazaRGBA(r: UInt8(Double(body.r) * f), g: UInt8(Double(body.g) * f), b: UInt8(Double(body.b) * f), a: 255) }
-        let swapped = PlazaThrowItems.swapped(trimmed, zip(darkest, [tone(0.42), tone(0.58)]).map { (from: $0, to: $1) })
-        return (PlazaImage(bitmap: trimmed), PlazaImage(bitmap: swapped),
-                "outline \(darkest.map { "(\($0.r),\($0.g),\($0.b))" }.joined(separator: " ")) → body (\(body.r),\(body.g),\(body.b)) x0.42 and x0.58")
-    }
-
-    private func pageCandidates(_ env: Env, out: URL) async throws {
+    private func pageChip(_ env: Env, out: URL) async throws {
         let gap = 24
-        let page = Page(width: 2750)
-        header(page, "싫어요, 아니 좋아요 · 칩 후보 (샘플 데이터)", [sampleNote,
-            "번호가 후보다. 표시한 것은 없다. 각 후보를 쓰이는 곳에 놓았다: 카드 위 칩(×3), 자리 옆(×9), 내 큰 칩(×6), 내 손 옆(960×640 · 600×372), 4배.",
-            "그림 후보는 보이는 부분만 잘라 쓴다. '바꾼 테두리'는 검은 테두리 두 색을 몸통색의 어두운 톤으로 바꾼 것(광장 그림 규칙). 받지 못한 그림은 번호만 남긴다."])
-        var items: [(name: String, image: PlazaImage?)] = []
-        for name in ["relic-copper", "relic-silver", "relic-gold", "amulet-coin", "nugget", "big-nugget", "bottle-cap", "gold-bottle-cap"] {
-            items.append((name, await PopoverItemImages.load(name: name)))
-        }
-        var cands: [(label: String, art: PlazaChipArt, chip: PlazaImage?, missing: Bool, note: String)] = [
-            ("도형 .disc(1)", .disc(1), nil, false, "그린 도형: 금빛 원반"), ("도형 .disc(2)", .disc(2), nil, false, "그린 도형: 금빛 원반 + 흰 가장자리 표시 넷"),
-        ]
-        for (name, image) in items {
-            if let image, let v = variants(image) {
-                cands.append(("\(name) · 원본", .item(name), v.raw, false, "받은 그림 그대로(여백만 자름)"))
-                cands.append(("\(name) · 바꾼 테두리", .item(name), v.swapped, false, v.note))
-            } else {
-                cands.append(("\(name) · 원본", .item(name), nil, true, "(받지 못함)"))
-                cands.append(("\(name) · 바꾼 테두리", .item(name), nil, true, "(받지 못함)"))
+        let page = Page(width: 2000)
+        header(page, "싫어요, 아니 좋아요 · 고른 칩: relic-copper, 테두리 바꿈 (샘플 데이터)", [sampleNote,
+            "카드 위(×3), 자리 옆(×9), 내 칩(×6), 내 손 옆, 4배. 그림이 도착하기 전과 받지 못했을 때는 그린 금빛 원반(대체)이다.",
+            "칩 그림은 실행 중에 받아 쓴다(저장소에 없다). 테두리: (49,49,49) → (86,62,20) (몸통 (206,148,49)의 0.42배)."])
+        var board = self.board(5, .early)
+        board.seats[1].chips = 9
+        for (picture, title) in [(true, "고른 그림 (받은 뒤)"), (false, "대체: 그린 원반 (받기 전, 받지 못함)")] {
+            page.text(title, x: gap, y: page.y, size: 30, color: gold)
+            page.y += 46
+            for viewport in [wide, narrow] {
+                let big = try await render(Spec(viewport: viewport, board: board, pickedPicture: picture), env: env)
+                let huge = try await render(Spec(viewport: viewport, board: board, pickedPicture: picture, scale: 4), env: env)
+                var x = gap, rowH = 0
+                func place(_ title: String, _ r: Rendered, _ frame: CGRect?, perPoint: CGFloat) {
+                    guard let frame, let image = crop(r, frame) else { return }
+                    let w = Int(CGFloat(image.width) / r.scale * perPoint), h = Int(CGFloat(image.height) / r.scale * perPoint)
+                    page.text(title, x: x, y: page.y, size: 18, color: grey)
+                    page.image(image, x: x, y: page.y + 26, w: w, h: h)
+                    x += max(w, 150) + gap
+                    rowH = max(rowH, 30 + h)
+                }
+                let label = "\(Int(viewport.width))×\(Int(viewport.height))"
+                page.text(label, x: x, y: page.y, size: 22, color: .white)
+                x += 150
+                place("카드 위 ×3 (\(label))", big, big.placed.items.first { $0.kind == .pot }?.frame.insetBy(dx: -4, dy: 0), perPoint: 3)
+                place("자리 옆 ×9", big, big.placed.items.first { $0.kind == .chips && $0.seat == 1 }?.frame.insetBy(dx: -4, dy: 0), perPoint: 3)
+                place("내 칩 ×6", big, big.placed.items.first { $0.kind == .mineChip }?.frame.insetBy(dx: -4, dy: 0), perPoint: 3)
+                if let l = big.placed.layout { place("내 손 옆", big, l.mine.union(l.seats[0].hand).insetBy(dx: -4, dy: -4), perPoint: 2) }
+                if let mine = huge.placed.items.first(where: { $0.kind == .mineChip }) {
+                    place("칩만 4배", huge, CGRect(x: mine.frame.minX - 1, y: mine.frame.minY - 1, width: mine.frame.height + 2, height: mine.frame.height + 2), perPoint: 4)
+                }
+                if picture, viewport == narrow, let chips = big.placed.items.first(where: { $0.kind == .chips && $0.seat == 1 }) {
+                    notes.append("picked chip by a seat at 600x372: seat chips row \(chips.frame) (point size)")
+                }
+                page.y += rowH + 20
             }
         }
-        for (k, c) in cands.enumerated() {
-            let number = k + 1
-            let y0 = page.y
-            page.text("\(number)", x: gap, y: y0, size: 96, color: gold)
-            page.text(c.label + (c.missing ? " (받지 못함)" : ""), x: 200, y: y0 + 4, size: 26, color: c.missing ? red : .white)
-            page.text(c.note, x: 200, y: y0 + 36, size: 18, color: grey)
-            notes.append("candidate \(number): \(c.label) \(c.missing ? "(받지 못함)" : "downloaded or drawn") — \(c.note)")
-            guard !c.missing else { page.y += 130; continue }
-            func board(_ viewport: CGSize) -> PlazaChipBoard {
-                var b = self.board(5, .early)
-                b.seats[1].chips = 9
-                _ = viewport
-                return b
-            }
-            let big = try await render(Spec(viewport: wide, board: board(wide), art: c.art, chip: c.chip), env: env)
-            let small = try await render(Spec(viewport: narrow, board: board(narrow), art: c.art, chip: c.chip), env: env)
-            let huge = try await render(Spec(viewport: wide, board: board(wide), art: c.art, chip: c.chip, scale: 4), env: env)
-            var x = 200
-            var rowH = 60
-            func place(_ title: String, _ image: CGImage?, perPoint: CGFloat, of r: Rendered) {
-                guard let image else { return }
-                let w = Int(CGFloat(image.width) / r.scale * perPoint), h = Int(CGFloat(image.height) / r.scale * perPoint)
-                page.text(title, x: x, y: y0 + 68, size: 16, color: grey)
-                page.image(image, x: x, y: y0 + 88, w: w, h: h)
-                x += max(w, 130) + gap
-                rowH = max(rowH, 88 + h)
-            }
-            if let pot = big.placed.items.first(where: { $0.kind == .pot }) { place("카드 위 ×3", crop(big, pot.frame.insetBy(dx: -4, dy: 0)), perPoint: 3, of: big) }
-            if let seat = big.placed.items.first(where: { $0.kind == .chips && $0.seat == 1 }) { place("자리 옆 ×9", crop(big, seat.frame.insetBy(dx: -4, dy: 0)), perPoint: 3, of: big) }
-            if let mine = big.placed.items.first(where: { $0.kind == .mineChip }) { place("내 큰 칩 ×6", crop(big, mine.frame.insetBy(dx: -4, dy: 0)), perPoint: 3, of: big) }
-            if let l = big.placed.layout { place("내 손 옆 960×640", crop(big, l.mine.union(l.seats[0].hand).insetBy(dx: -4, dy: -4)), perPoint: 2, of: big) }
-            if let l = small.placed.layout { place("내 손 옆 600×372", crop(small, l.mine.union(l.seats[0].hand).insetBy(dx: -4, dy: -4)), perPoint: 2, of: small) }
-            if let mine = huge.placed.items.first(where: { $0.kind == .mineChip }) {
-                place("칩만 4배", crop(huge, CGRect(x: mine.frame.minX - 1, y: mine.frame.minY - 1, width: mine.frame.height + 2, height: mine.frame.height + 2)), perPoint: 4, of: huge)
-            }
-            page.y = y0 + rowH + 28
-        }
-        try page.finish(to: out.appendingPathComponent("chip-4-chip-candidates.png"))
+        try page.finish(to: out.appendingPathComponent("chip-4-picked-chip.png"))
     }
 
     // MARK: entry
@@ -680,11 +642,15 @@ import CoreText
         for p in Self.people { _ = await icons.sprite(speciesID: p.species, shiny: false, form: nil) }
         for c in [4, 21, 25, 35, 15, 20] { _ = await icons.sprite(speciesID: c, shiny: false, form: nil) }
         for c in [4, 15, 20, 21, 25, 35] { if let name = await koName(c) { env.names[c] = name } }
+        if let item = await PopoverItemImages.load(name: PlazaChip.chipItem), let picture = PlazaChip.chipPicture(item) {
+            env.chip = picture
+            notes.append("chip \(PlazaChip.chipItem) downloaded: \(picture.width)x\(picture.height) after the trim")
+        } else { notes.append("chip \(PlazaChip.chipItem) NOT downloaded: every chip is the disc") }
         notes.append("names fetched: \(env.names.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", "))")
         try await pageLayout(env, out: out)
         try await pageSmallWindow(env, out: out)
         try await pageCardsAndName(env, out: out)
-        try await pageCandidates(env, out: out)
+        try await pageChip(env, out: out)
         try notes.joined(separator: "\n").write(to: out.appendingPathComponent("chip-sheet.txt"), atomically: true, encoding: .utf8)
         print("CHIP sheet written to \(out.path)")
     }

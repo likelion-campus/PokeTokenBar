@@ -1,9 +1,9 @@
 import Foundation
 import Observation
 
-/// How the chip is drawn. `disc` is a shape (flat discs, `disc(2)` with four white edge marks); `item` is a Pokémon item picture by item name,
-/// which shows once it has loaded and is the shape `disc(1)` until then. `PlazaChip.art` is a PLACEHOLDER until the owner picks.
-enum PlazaChipArt: Equatable, Sendable { case disc(Int), item(String) }
+/// How the chip is drawn. `disc` is the drawn gold disc, the fallback; `item` is a Pokémon item picture by item name, which shows once it has
+/// loaded (`PlazaChip.chipPicture`) and is the disc until then, and when it cannot be fetched.
+enum PlazaChipArt: Equatable, Sendable { case disc, item(String) }
 
 /// What the chip pass table shows; the controller derives it after every game step.
 struct PlazaChipBoard: Equatable {
@@ -468,24 +468,15 @@ struct PlazaChipBoard: Equatable {
 
     // MARK: the chip
 
-    /// The chip in `r`: the item picture once loaded when the art is one, else the shape (`.disc(1)` when the art is an item still on its way).
+    /// The chip in `r`: the item picture once loaded when the art is one, else the disc (an item still on its way, or never fetched).
     private func drawChip(_ ink: Ink, _ r: CGRect, scale: CGFloat) {
         if case .item = art, let image = model.chip {
             PlazaTableArt.drawFitted(image, in: ink.flip(r), on: ink.canvas, scale: scale)
             return
         }
-        var variant = 1
-        if case .disc(let k) = art { variant = k }
         ink.ellipse(r, PlazaColor(hex: 0xB97F0C))
         ink.ellipse(r.insetBy(dx: r.width * 0.1, dy: r.height * 0.1), PlazaColor(hex: 0xF0B429))
         ink.ellipse(CGRect(x: r.minX + r.width * 0.27, y: r.minY + r.height * 0.2, width: r.width * 0.28, height: r.height * 0.2), PlazaColor(hex: 0xFFE9A0))
-        if variant == 2 {   // four white marks on the edge
-            let mark = PlazaColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.85), w = max(1, r.width * 0.14), len = max(2, r.width * 0.2)
-            ink.fill(CGRect(x: r.midX - w / 2, y: r.minY + 0.5, width: w, height: len), mark)
-            ink.fill(CGRect(x: r.midX - w / 2, y: r.maxY - len - 0.5, width: w, height: len), mark)
-            ink.fill(CGRect(x: r.minX + 0.5, y: r.midY - w / 2, width: len, height: w), mark)
-            ink.fill(CGRect(x: r.maxX - len - 0.5, y: r.midY - w / 2, width: len, height: w), mark)
-        }
     }
 
     /// `count` chips overlapped from the left, `step` of a chip apart; `width` is what they take.

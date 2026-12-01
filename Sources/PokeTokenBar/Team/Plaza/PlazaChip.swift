@@ -8,8 +8,17 @@ enum PlazaChip {
     /// A pass flies the chip over `passAnimation`; a take slides the card and its chips to the taker's hand over `takeAnimation`, and the next card
     /// unfolds over what is left of `restSeconds` (`PlazaChipLocal.swift`).
     static let passAnimation: TimeInterval = 0.25, takeAnimation: TimeInterval = 0.4
-    /// How the chip is drawn. A PLACEHOLDER until the owner picks from a rendered sheet of candidates.
-    static let art: PlazaChipArt = .disc(1)
+    /// How the chip is drawn: the copper relic's picture (the owner's pick from the rendered sheet, candidate 4), the drawn disc until it has been
+    /// fetched or when it cannot be. The picture comes from the item picture path at runtime, never from the bundle.
+    static let art: PlazaChipArt = .item(chipItem)
+    static let chipItem = "relic-copper"
+    /// The picture's black outline swapped for a darker tone of its body, as `PlazaThrowItems.balloonOutline` does for the balloon (measured from the
+    /// downloaded picture: its only grey outline colour is (49, 49, 49); its body is (206, 148, 49); the tone is the body x 0.42, whole bytes).
+    static let chipOutline: [(from: PlazaRGBA, to: PlazaRGBA)] = [(PlazaRGBA(r: 49, g: 49, b: 49, a: 255), PlazaRGBA(r: 86, g: 62, b: 20, a: 255))]
+    /// The downloaded item picture as the chip draws it: trimmed to what shows, the outline swapped. nil for an empty picture.
+    static func chipPicture(_ item: PlazaImage) -> PlazaImage? {
+        PlazaThrowItems.trimmed(item.pixels).map { PlazaImage(bitmap: PlazaThrowItems.swapped($0, chipOutline)) }
+    }
     /// The turn bar: one segment per second of `turnSeconds`, red (with the seconds as a number) from `lowSegments` lit.
     static let turnSegments = 15, lowSegments = 5
 
