@@ -109,7 +109,7 @@ final class PlazaChipControllerTests: XCTestCase {
         var scene: PlazaScene { c.scene! }
     }
 
-    private func controller(_ me: Node, input: PlazaTypingChatInput, shell: any PlazaWindowShell) -> PlazaWindowController {
+    private func controller(_ me: Node, input: PlazaTypingChatInput, shell: any PlazaWindowShell, text: (any PlazaTextEngine)? = nil) -> PlazaWindowController {
         let prefs = PlazaPreferences(defaults: TestDefaults.make(suite: "plaza.chip.prefs.\(UUID())"))
         prefs.saveLastTile(TilePoint(x: 10, y: 6))
         return PlazaWindowController(preferences: prefs, loader: PlazaCharacterLoader(fetcher: EmptyChipFetcher()),
@@ -122,7 +122,8 @@ final class PlazaChipControllerTests: XCTestCase {
                                      dittoLoopSleep: ParkedDitto.loopSleep, dittoSeed: { ParkedDitto.seed },
                                      shell: shell, chatInput: input, icons: icons,
                                      pokemonName: { [unowned self] dex in names.append(dex); return failing.contains(dex) ? nil : "이름\(dex)" },
-                                     chipClock: PlazaAnimationClock(interval: 1.0 / 30) { _, _ in {} })   // no beat ever fires: motion is not what these tests measure
+                                     chipClock: PlazaAnimationClock(interval: 1.0 / 30) { _, _ in {} },
+                                     tableText: text)   // no beat ever fires: motion is not what these tests measure
     }
 
     private func settle() async { for _ in 0..<30 { await Task.yield() } }
@@ -134,10 +135,11 @@ final class PlazaChipControllerTests: XCTestCase {
     private func click(_ w: World, _ action: String) { w.c.hud.onAction?(.chipTable, PlazaPanelHit(action: action, index: nil)) }
 
     /// Me (id between the teammates', so I sit second) with the host and one more teammate, all standing in the plaza and hearing each other.
-    private func world(shell: any PlazaWindowShell = PlazaHeadlessShell(), hostName: String = "가", size: CGSize? = nil) async -> World {
-        let me = node("나", id: "m-me"), b = node(hostName, id: "a-host"), d = node("다", id: "z-last")
+    private func world(shell: any PlazaWindowShell = PlazaHeadlessShell(), hostName: String = "가", size: CGSize? = nil,
+                       meID: String = "m-me", hostID: String = "a-host", text: (any PlazaTextEngine)? = nil) async -> World {
+        let me = node("나", id: meID), b = node(hostName, id: hostID), d = node("다", id: "z-last")
         let input = PlazaTypingChatInput()
-        let c = controller(me, input: input, shell: shell)
+        let c = controller(me, input: input, shell: shell, text: text)
         c.prepareScene()
         if let size { c.hud.setViewport(size, scale: 2) }
         let links = [hub.connect(me.transport, to: b.transport), hub.connect(me.transport, to: d.transport)]
@@ -237,6 +239,24 @@ final class PlazaChipControllerTests: XCTestCase {
         w.b.engine.learn(s, now: now)
         w.b.tell()
         await run(w, seconds: 0.3)
+    }
+
+    /// The host's plaza closes: it is out of the room for everyone, and its machine stops stepping.
+    private func closeHost(_ w: World) async {
+        w.b.session.updatePlazaPosition(inPlaza: false, tile: nil, facing: nil, isWalking: false, isFlushed: false)
+        await settle()
+    }
+
+    /// Time passes with only the third machine and mine stepping (the host's plaza is closed).
+    private func runWithoutHost(_ w: World, seconds: Double) async {
+        for _ in 0..<Int((seconds * 10).rounded()) {
+            now += 0.1
+            up += 0.1
+            w.d.step(now)
+            await settle()
+            w.c.advanceGame()
+            await settle()
+        }
     }
 
     private func lastChoice(_ w: World) -> PlazaChipChoice? {
@@ -412,22 +432,31 @@ final class PlazaChipControllerTests: XCTestCase {
         XCTAssertNil(w.c.gameView.holder)
     }
 
-    func testACopyWithoutThePayloadNeverOpensTheTable() async {
+    func testACopyWithoutThePayloadNeverOpensTheTable() async throws {
         let w = await world()
-        await lock(w)
-        var s = w.b.engine.state!
+        w.b.engine.makeSeed = { 7 }
+        XCTAssertTrue(w.b.engine.open(.chip, now: now))
+        await sync(w)
+        press(w, yKey)
+        await sync(w)
+        var s = try XCTUnwrap(w.b.engine.state)
+        XCTAssertEqual(w.c.gameJoined, s.id, "test precondition: I said yes")
+        // The lock arrives from an old app's relay: a started chip game, I am in its list, and there is no payload.
+        s.players = [w.b.id, w.me.id].sorted()
+        s.startsAt = s.opensAt + PlazaGame.recruitSeconds
+        s.seed = 7
         s.chip = nil
-        s.id = "chip-bare"
+        now = Date(timeIntervalSince1970: s.startsAt! + 1)
         w.b.session.updateGame(s, join: s.id, bell: nil)
         await settle()
-        // A plaza that holds a chip game without its payload (an old app's relay) is no player of it.
-        let bare = await world()
-        bare.b.session.updateGame(s, join: s.id, bell: nil)
-        await settle()
-        bare.c.advanceGame()
-        XCTAssertFalse(bare.c.isChipTableOpen)
-        XCTAssertNil(bare.c.chipBoard)
-        XCTAssertNil(bare.c.gameTitle)
+        for _ in 0..<5 { w.c.advanceGame(); await settle() }
+        XCTAssertEqual(w.c.gameState?.startsAt, s.startsAt, "test precondition: the started copy is the one I hold")
+        XCTAssertNil(w.c.gameState?.chip)
+        XCTAssertEqual(w.c.gameJoined, s.id)
+        XCTAssertFalse(w.c.isChipTableOpen)
+        XCTAssertNil(w.c.chipBoard)
+        XCTAssertNil(w.c.gameTitle, "no bomb countdown either")
+        XCTAssertNil(w.c.gameCard)
     }
 
     func testTheTableTakesOverAnOverlayOrPhotoModeButKeepsAnOpenLine() async {
@@ -563,18 +592,36 @@ final class PlazaChipControllerTests: XCTestCase {
 
     func testAClickOnTheButtonsActsLikeTheKeys() async throws {
         let w = await world()
-        await play(w)
+        await lock(w, dJoins: false)
+        await run(w, seconds: PlazaGame.countdownSeconds + 0.3)
         await toMyTurn(w)
+        w.c.showChat(memberID: w.d.id, text: "구경 중")   // d only watches: no seat, no bubble
+        XCTAssertEqual(w.c.tableChat.missed, 1, "test precondition: one line showed no bubble")
+        click(w, "chat")
+        XCTAssertTrue(w.input.isOpen, "the badge click opens the field")
+        XCTAssertEqual(w.c.tableChat.missed, 0, "and resets the count")
+        w.input.close()
         click(w, "pass")
         XCTAssertEqual(lastChoice(w)?.take, false)
         XCTAssertEqual(lastChoice(w)?.serial, 1)
-        await until(w) { w.c.gameState?.chip?.turn == 2 }
+        await until(w) { w.c.gameState?.chip?.turn == 0 }
         XCTAssertEqual(w.c.gameState?.chip?.chips[1], 10, "the pass cost a chip")
-        let badge = w.c.tableChat.missed
-        click(w, "chat")
-        XCTAssertTrue(w.input.isOpen, "the badge click opens the field")
-        XCTAssertEqual(w.c.tableChat.missed, 0)
-        _ = badge
+    }
+
+    func testMyButtonsGoWhileMyChoiceWaitsForTheDealer() async throws {
+        let w = await world()
+        await play(w)
+        await toMyTurn(w)
+        XCTAssertNotNil(w.c.chipBoard?.mine, "test precondition")
+        press(w, yKey)
+        XCTAssertNil(w.c.chipBoard?.mine, "my choice for this step is out: no button to press twice")
+        click(w, "pass")
+        XCTAssertEqual(lastChoice(w)?.take, true, "the other button did nothing")
+        XCTAssertEqual(lastChoice(w)?.serial, 1)
+        await until(w) { w.c.gameState?.chip?.takers.count == 1 }
+        XCTAssertNil(w.c.chipBoard?.mine, "the rest")
+        await run(w, seconds: 1)
+        XCTAssertNotNil(w.c.chipBoard?.mine, "the next card: my buttons are back")
     }
 
     func testAtZeroChipsNIsOffAndTheLineSaysWhy() async throws {
@@ -763,13 +810,13 @@ final class PlazaChipControllerTests: XCTestCase {
     }
 
     /// The reduced log's lines while I type are the first of 3, 2, 1, 0 whose corner, built from the real heights, keeps the middle clear.
-    func testTheLogShowsAsManyLinesAsTheMiddleAllows() async throws {
+    private func typingLogLines(engine injected: (any PlazaTextEngine)?) async throws -> [CGFloat: Int] {
         let barHeight: CGFloat = 36
         var chosen: [CGFloat: Int] = [:]
         for size in [CGSize(width: 600, height: 372), CGSize(width: 760, height: 480), CGSize(width: 960, height: 640)] {
             now = Date(timeIntervalSince1970: 1_800_000_000)
             up = 100
-            let w = await world(size: size)
+            let w = await world(size: size, text: injected)
             let chatPanel = try XCTUnwrap(w.c.hud.panels.first { $0.id == .chatLog } as? PlazaChatLogPanel)
             await lock(w)
             await run(w, seconds: 0.3)
@@ -780,7 +827,7 @@ final class PlazaChipControllerTests: XCTestCase {
             let lines = w.c.chatLogVisibleCount
 
             // The expectation, from the same heights built apart: the layout's own rule for each count.
-            let text = PlatformPlaza.graphics.text
+            let text = injected ?? PlatformPlaza.graphics.text
             let layout = PlazaChipTableLayout.make(viewport: size, seats: 3, scale: 2, text: text, corner: nil)
             var expected = 0
             for k in [3, 2, 1] {
@@ -810,7 +857,22 @@ final class PlazaChipControllerTests: XCTestCase {
             XCTAssertTrue(real.isClear(in: size, limits: [.barKeepsMine, .cornerCentre]), "\(size)")
             if let corner { XCTAssertTrue(real.cornerClearsCentre(corner), "\(size)") }
         }
-        XCTAssertLessThan(chosen[600] ?? 3, 3, "at 600 × 372 the log cannot show all three lines")
+        return chosen
+    }
+
+    /// With the platform's own text engine (Mac and Windows measure differently): the controller agrees with the layout's rule, and the smallest window is tighter than the biggest.
+    func testTheLogShowsAsManyLinesAsTheMiddleAllows() async throws {
+        let chosen = try await typingLogLines(engine: nil)
+        XCTAssertLessThan(chosen[600] ?? 3, 3, "at 600 × 372 the log cannot show all three lines (wider text only makes it fewer)")
+        XCTAssertLessThanOrEqual(chosen[600] ?? 0, chosen[960] ?? 0)
+    }
+
+    /// With the fixed-metrics engine the counts are the same on every platform.
+    func testTheLogLinesWithFixedMetrics() async throws {
+        let chosen = try await typingLogLines(engine: PlazaStubTextEngine())
+        XCTAssertEqual(chosen[600], 2)
+        XCTAssertEqual(chosen[760], 3)
+        XCTAssertEqual(chosen[960], 3)
     }
 
     /// The typing log's lines, its height, its suppression and what is drawn must agree, whatever changed the count.
@@ -823,7 +885,7 @@ final class PlazaChipControllerTests: XCTestCase {
 
     func testTheTypingLogFollowsTheWindowAndTheBarWhileTheFieldIsOpen() async throws {
         let big = CGSize(width: 960, height: 640), small = CGSize(width: 600, height: 372)
-        let w = await world(size: big)
+        let w = await world(size: big, text: PlazaStubTextEngine())   // fixed metrics: the same counts on every platform
         let host = RecordingPanelHost()
         w.c.hud.host = host
         let chatPanel = try XCTUnwrap(w.c.hud.panels.first { $0.id == .chatLog } as? PlazaChatLogPanel)
@@ -1330,7 +1392,7 @@ final class PlazaChipControllerTests: XCTestCase {
         let w = await world()
         await play(w)
         let first = try XCTUnwrap(w.c.gameState?.id)
-        await endGame(w, takers: [1, 1, 0], chips: [11, 11, 11])
+        await endGame(w, takers: [], chips: [11, 11, 11])
         w.c.showChat(memberID: w.b.id, text: "안녕")
         w.c.showChat(memberID: w.d.id, text: "다른 말")   // d plays; so both are bubbles
         XCTAssertTrue(w.c.isChipTableOpen)
@@ -1342,6 +1404,7 @@ final class PlazaChipControllerTests: XCTestCase {
         await sync(w)
         XCTAssertNotEqual(w.c.gameState?.id, first)
         XCTAssertFalse(w.c.isChipTableOpen, "I have not said yes to the new game: the old table goes")
+        XCTAssertEqual(w.c.banner, L(.ko).plazaChipTieBanner(names: ["가", "나", "다"]), "the result the plate showed is still told as the banner")
         XCTAssertNil(w.c.chipBoard)
         XCTAssertTrue(w.c.hud.suppressed.isEmpty)
         XCTAssertTrue(w.c.tableChat.bubbles.isEmpty)
@@ -1387,5 +1450,231 @@ final class PlazaChipControllerTests: XCTestCase {
         await run(w, seconds: 7)
         XCTAssertTrue(host.take().filter { if case .show(.chipTable, _, _) = $0 { true } else { false } }.isEmpty, "a covered table draws nothing")
         XCTAssertTrue(w.c.tableChat.bubbles.isEmpty, "the bubble ran out on the game step")
+    }
+
+    // MARK: - Keys after the table closed itself
+
+    func testEscAndSpaceAreDroppedForASecondAfterTheResultClosesByItself() async throws {
+        let shell = RecordingPlazaShell()
+        let w = await world(shell: shell)
+        var interacted = 0
+        w.scene.onInteractKey = { interacted += 1 }
+        await play(w)
+        await endGame(w, takers: [], chips: [11, 11, 11])
+        await run(w, seconds: PlazaChip.resultSeconds + 0.3)
+        XCTAssertFalse(w.c.isChipTableOpen, "test precondition: it closed by itself")
+        _ = shell.take()
+        await run(w, seconds: 0.4)
+        press(w, escKey)
+        press(w, spaceKey)
+        XCTAssertFalse(shell.take().contains(.requestClose), "Esc meant for the plate does not close the window")
+        XCTAssertEqual(interacted, 0, "and Space does not act on what is in front")
+        await run(w, seconds: 0.8)
+        press(w, spaceKey)
+        XCTAssertEqual(interacted, 1, "after the second Space acts")
+        press(w, escKey)
+        XCTAssertTrue(shell.take().contains(.requestClose), "and Esc closes the window again")
+
+        // A close by the player's own key drops nothing.
+        let v = await world(shell: shell)
+        var touched = 0
+        v.scene.onInteractKey = { touched += 1 }
+        await play(v)
+        await endGame(v, takers: [], chips: [11, 11, 11])
+        press(v, spaceKey)
+        XCTAssertFalse(v.c.isChipTableOpen)
+        _ = shell.take()
+        press(v, escKey)
+        XCTAssertTrue(shell.take().contains(.requestClose), "no drop after my own close")
+    }
+
+    func testAChipTableThatOpenedWhileHiddenHasItsBoardWhenShown() async throws {
+        let w = await world(size: viewport)
+        w.c.setRendering(visible: false)
+        await lock(w)
+        await run(w, seconds: 0.5)
+        XCTAssertTrue(w.c.isChipTableOpen)
+        XCTAssertNil(w.c.chipBoard, "hidden: no board is built")
+        w.c.setRendering(visible: true)
+        XCTAssertNotNil(w.c.chipBoard, "shown: the board is there at once, before any step")
+    }
+
+    // MARK: - My controller deals
+
+    private func look(_ id: String) -> (name: String, color: PlazaColor, mon: TeamMonSummary) { (id, PlazaColor(hex: 0x808080), Self.pikachu) }
+
+    /// A game where the host's plaza closes in the middle of d's turn and I (the smallest id) take over.
+    private func dealerWorld() async -> World {
+        let w = await world(meID: "a-me", hostID: "m-host")
+        await play(w)
+        XCTAssertEqual(w.c.gameState?.players, ["a-me", "m-host", "z-last"], "test precondition: seats by id")
+        return w
+    }
+
+    func testMyControllerDealsAfterTheHostClosesAndAppliesAChoiceInFlightOnce() async throws {
+        let w = await dealerWorld()
+        await stage(w) { $0.turn = 2 }
+        await run(w, seconds: 0.5)
+        XCTAssertEqual(w.d.engine.chooseChip(take: false, now: now), .sent, "d passes")
+        w.d.tell()
+        await closeHost(w)
+        let before = try XCTUnwrap(w.c.gameState?.chip)
+        await runWithoutHost(w, seconds: 2.5)
+        XCTAssertEqual(w.c.gameState?.chip?.step, before.step, "inside the grace nobody writes")
+        var takeover = now
+        for _ in 0..<30 where (w.c.gameState?.chip?.step ?? 0) == before.step {
+            await runWithoutHost(w, seconds: 0.1)
+            takeover = now
+        }
+        let after = try XCTUnwrap(w.c.gameState?.chip)
+        XCTAssertEqual(after.step, before.step + 1, "I took over and wrote d's pass once")
+        XCTAssertEqual(after.chips[2], 10)
+        XCTAssertEqual(after.pot, 1)
+        XCTAssertEqual(after.turn, 0, "the host's seat is skipped: the turn is mine")
+        XCTAssertEqual(after.last?.cause, .chose)
+        await runWithoutHost(w, seconds: 5)
+        XCTAssertEqual(w.c.gameState?.chip?.chips[2], 10, "the choice that stays in d's presence is not applied again")
+        XCTAssertEqual(w.c.gameState?.chip?.pot, 1)
+        // The other machine's table shows what I wrote.
+        let theirs = try XCTUnwrap(PlazaChipBoard.make(engine: w.d.engine, now: now, chatOpen: false, seat: look))
+        guard case .playing(_, let pot, _, let guide, _) = theirs.center else { return XCTFail("playing") }
+        XCTAssertEqual(pot, 1)
+        XCTAssertEqual(theirs.turn, 1, "my seat is one clockwise of d's")
+        XCTAssertEqual(guide, L(.ko).plazaChipTurnOf(nickname: "a-me"))
+        // My turn times out 15 s after I first saw it, on my clock.
+        var wrote: Date?
+        for _ in 0..<170 {
+            await runWithoutHost(w, seconds: 0.1)
+            if (w.c.gameState?.chip?.step ?? 0) > after.step { wrote = now; break }
+        }
+        let timed = try XCTUnwrap(w.c.gameState?.chip)
+        XCTAssertEqual(timed.last?.cause, .timeout)
+        XCTAssertEqual(timed.last?.seat, 0)
+        XCTAssertEqual(timed.timeouts[0], 1)
+        await runWithoutHost(w, seconds: 0.2)
+        XCTAssertEqual(w.d.engine.state?.chip?.last?.cause, .timeout, "d's table has it")
+        XCTAssertEqual(try XCTUnwrap(wrote).timeIntervalSince(takeover), PlazaChip.turnSeconds, accuracy: 0.7, "my turn, timed from when I saw it")
+    }
+
+    func testMyKeysAsTheDealerCommitInTheSameStepAndHonourTheRest() async throws {
+        let w = await dealerWorld()
+        await stage(w) { $0.turn = 2 }
+        await run(w, seconds: 0.5)
+        XCTAssertEqual(w.d.engine.chooseChip(take: false, now: now), .sent, "d passes just before the host leaves")
+        w.d.tell()
+        await closeHost(w)
+        await runWithoutHost(w, seconds: 2.5)
+        let before = try XCTUnwrap(w.c.gameState?.chip)
+        for _ in 0..<30 where (w.c.gameState?.chip?.step ?? 0) == before.step { await runWithoutHost(w, seconds: 0.1) }
+        let mineNow = try XCTUnwrap(w.c.gameState?.chip)
+        XCTAssertEqual(mineNow.handled[2], 1, "d's pass was applied once")
+        XCTAssertEqual(mineNow.chips[2], 10)
+        XCTAssertEqual(mineNow.turn, 0, "test precondition: my turn, and I deal")
+        await runWithoutHost(w, seconds: 0.3)
+        XCTAssertNotNil(w.c.chipBoard?.mine)
+
+        press(w, yKey)
+        XCTAssertEqual(w.c.gameState?.chip?.takers, [0], "my take is committed in the same step of my own controller")
+        let afterTake = try XCTUnwrap(w.c.gameState?.chip)
+        XCTAssertNil(w.c.chipBoard?.mine, "the rest: no buttons")
+        XCTAssertNil(w.c.chipBoard?.bar, "and no bar")
+        let serial = lastChoice(w)?.serial
+        press(w, yKey)
+        click(w, "take")
+        click(w, "pass")
+        XCTAssertEqual(lastChoice(w)?.serial, serial, "a second Y and the clicks during the rest add no choice")
+        XCTAssertEqual(w.c.gameState?.chip?.step, afterTake.step, "and change no step")
+        await runWithoutHost(w, seconds: 0.5)
+        press(w, nKey)
+        XCTAssertEqual(w.c.gameState?.chip?.step, afterTake.step, "still resting")
+        await runWithoutHost(w, seconds: 0.5)
+        XCTAssertNotNil(w.c.chipBoard?.mine, "the next card: my buttons are back (I play first again)")
+        XCTAssertNotNil(w.c.chipBoard?.bar)
+        press(w, nKey)
+        XCTAssertEqual(w.c.gameState?.chip?.pot, 1, "N passed the new card")
+        XCTAssertEqual(w.c.gameState?.chip?.chips[0], afterTake.chips[0] - 1)
+    }
+
+    func testAHiddenPlazaStillTellsTheResultWhenANewGameReplacesIt() async throws {
+        let w = await world()
+        await play(w)
+        w.c.setRendering(visible: false)
+        await endGame(w, takers: [], chips: [11, 11, 11])
+        await run(w, seconds: PlazaGame.rematchDelay + 0.3)
+        w.b.engine.makeSeed = { 8 }
+        XCTAssertTrue(w.b.engine.open(.chip, now: now), "test precondition")
+        await sync(w)
+        w.c.setRendering(visible: true)
+        XCTAssertEqual(w.c.banner, L(.ko).plazaChipTieBanner(names: ["가", "나", "다"]))
+    }
+
+    func testMyControllerKeepsTheTurnClockItFirstSawWhenItTakesOver() async throws {
+        let w = await dealerWorld()
+        await stage(w) { $0.turn = 2 }
+        let seen = now   // d's turn, first seen by every machine about now
+        await closeHost(w)
+        var elapsed: Double?
+        let step = try XCTUnwrap(w.c.gameState?.chip?.step)
+        for _ in 0..<200 {
+            await runWithoutHost(w, seconds: 0.1)
+            if (w.c.gameState?.chip?.step ?? 0) > step { elapsed = now.timeIntervalSince(seen); break }
+        }
+        let e = try XCTUnwrap(elapsed)
+        XCTAssertEqual(w.c.gameState?.chip?.last?.cause, .timeout)
+        XCTAssertEqual(w.c.gameState?.chip?.last?.seat, 2, "d's turn timed out")
+        XCTAssertEqual(e, PlazaChip.turnSeconds, accuracy: 0.6, "15 s from the first sight of the turn, not from the takeover: \(e)")
+    }
+
+    func testMyControllerTakesForASeatWithNoChipsAfterOneAndAHalfSeconds() async throws {
+        let w = await dealerWorld()
+        await stage(w) { $0.chips = [0, 16, 17]; $0.pot = 0; $0.turn = 2 }
+        await run(w, seconds: 0.5)
+        XCTAssertEqual(w.d.engine.chooseChip(take: false, now: now), .sent)
+        w.d.tell()
+        await closeHost(w)
+        let step = try XCTUnwrap(w.c.gameState?.chip?.step)
+        var begin: Date?, took: Date?
+        for _ in 0..<80 {
+            await runWithoutHost(w, seconds: 0.1)
+            if begin == nil, (w.c.gameState?.chip?.step ?? 0) > step { begin = now }   // d's pass applied: my turn begins
+            if let b = begin, took == nil {
+                if w.c.gameState?.chip?.takers.isEmpty == false { took = now } else if now.timeIntervalSince(b) < PlazaChip.forcedTakeSeconds - 0.15 {
+                    XCTAssertEqual(w.c.gameState?.chip?.takers, [], "not taken before the 1.5 s")
+                }
+            }
+        }
+        let start = try XCTUnwrap(begin, "I applied d's pass")
+        let delay = try XCTUnwrap(took, "and took for myself").timeIntervalSince(start)
+        XCTAssertGreaterThanOrEqual(delay, PlazaChip.forcedTakeSeconds - 0.15, "not before 1.5 s: \(delay)")
+        XCTAssertLessThanOrEqual(delay, PlazaChip.forcedTakeSeconds + 0.25, "and within a step of it: \(delay)")
+        XCTAssertEqual(w.c.gameState?.chip?.takers, [0], "taken for me, who had no chips")
+        XCTAssertEqual(w.c.gameState?.chip?.last?.cause, .noChips)
+        XCTAssertEqual(w.c.gameState?.chip?.timeouts, [0, 0, 0], "not a timeout")
+        XCTAssertEqual(w.d.engine.state?.chip?.takers, [0], "d's machine has it")
+    }
+
+    func testMyControllerEndsTheGameAtTheLastCardAndBothSeeTheResult() async throws {
+        let w = await dealerWorld()
+        await stage(w) { $0.takers = Array(repeating: 0, count: PlazaChip.cardsInPlay - 1); $0.chips = [11, 11, 11]; $0.pot = 0; $0.turn = 2 }
+        await run(w, seconds: 1)
+        XCTAssertEqual(w.d.engine.chooseChip(take: true, now: now), .sent, "d takes the last card")
+        w.d.tell()
+        await closeHost(w)
+        await runWithoutHost(w, seconds: 4)
+        let s = try XCTUnwrap(w.c.gameState)
+        XCTAssertNotNil(s.endedAt, "my controller wrote the end")
+        XCTAssertEqual(s.chip?.takers.count, PlazaChip.cardsInPlay)
+        XCTAssertEqual(s.chip?.left, [1], "the host's seat left")
+        guard case .result(let mine)? = w.c.chipBoard?.center else { return XCTFail("the result plate on my machine") }
+        XCTAssertEqual(mine.last, L(.ko).plazaChipCloseHint)
+        guard case .result? = PlazaChipBoard.make(engine: w.d.engine, now: now, chatOpen: false, seat: look)?.center else { return XCTFail("and on d's") }
+        XCTAssertEqual(w.d.engine.state?.endedAt, s.endedAt)
+        press(w, spaceKey)
+        XCTAssertFalse(w.c.isChipTableOpen)
+        let name: (String) -> String = { ["a-me": "나", "m-host": "가", "z-last": "다"][$0] ?? "" }
+        let ranked = PlazaChip.standings(s).filter { !$0.left }
+        let expected = s.winner.map { L(.ko).plazaGameWinBanner(nickname: name($0), game: L(.ko).plazaChipGameName) }
+            ?? L(.ko).plazaChipTieBanner(names: ranked.filter { $0.score == ranked[0].score }.map { name($0.id) })
+        XCTAssertEqual(w.c.banner, expected, "the banner comes when the plate closes")
     }
 }
