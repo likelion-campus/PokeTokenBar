@@ -96,7 +96,7 @@ struct PlazaGameView: Equatable {
             guard engine.declined != s.id else { break }
             let left = max(0, Int((s.opensAt + PlazaGame.recruitSeconds - t).rounded(.up)))
             var card = Card(title: l.plazaGameCardTitle(host: s.host == me ? nil : nick(s.host), game: game), lines: [])
-            guard let kind else {
+            guard let kind, engine.joinableKind(s.kind) != nil else {
                 card.lines = [l.plazaGameUpdateNote]
                 card.buttons = [Button(label: l.plazaGameButtonClose, action: "decline")]
                 view.card = card

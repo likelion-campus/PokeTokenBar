@@ -140,7 +140,9 @@ final class TeamHostilePeerTests: XCTestCase {
                     #"{"game":"g","step":100001,"take":true,"serial":1}"#,
                     #"{"game":"g","step":1,"take":true,"serial":1000001}"#,
                     #"{"game":"","step":1,"take":true,"serial":1}"#,
-                    #"{"game":"\#(String(repeating: "x", count: TeamWire.maxFieldBytes + 1))","step":1,"take":true,"serial":1}"#] {
+                    #"{"game":"\#(String(repeating: "x", count: TeamWire.maxFieldBytes + 1))","step":1,"take":true,"serial":1}"#,
+                    // few characters, too many bytes
+                    #"{"game":"\#(String(repeating: "한", count: TeamWire.maxFieldBytes / 3 + 1))","step":1,"take":true,"serial":1}"#] {
             let json = #"{"presence":{"_0":{"nickname":"x","character":{"speciesID":25,"isShiny":false,"speciesName":"P"},"inPlaza":true,"tile":{"x":7,"y":8},"facing":"left","isWalking":true,"gameChoice":\#(bad)}}}"#
             say(try JSONDecoder().decode(TeamMessage.self, from: Data(json.utf8)), from: peer)
             XCTAssertNil(session.members["hostile"]?.gameChoice, bad)
@@ -149,6 +151,33 @@ final class TeamHostilePeerTests: XCTestCase {
         let ok = #"{"presence":{"_0":{"nickname":"x","character":{"speciesID":25,"isShiny":false,"speciesName":"P"},"inPlaza":true,"tile":{"x":7,"y":8},"facing":"left","isWalking":true,"gameChoice":{"game":"g","step":1,"take":true,"serial":1}}}}"#
         say(try JSONDecoder().decode(TeamMessage.self, from: Data(ok.utf8)), from: peer)
         XCTAssertEqual(session.members["hostile"]?.gameChoice?.serial, 1)
+    }
+
+    // MARK: - Chip state
+
+    /// A chip game state in a presence frame, with the chip counts a modified app chooses.
+    func testAChipStateWithOverflowingCountsIsDroppedAndTheFrameLives() async throws {
+        let peer = join("hostile")
+        func frame(_ edit: (inout PlazaChipState) -> Void) throws -> TeamMessage {
+            let at = now.timeIntervalSince1970
+            var state = PlazaGameState(id: "hostile@1", kind: "chip", host: "hostile", opensAt: at - 10, startsAt: at - 5,
+                                       players: ["hostile", "me"], seed: 3)
+            state.chip = PlazaChipState(players: 2)
+            edit(&state.chip!)
+            let json = String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
+            let text = #"{"presence":{"_0":{"nickname":"x","character":{"speciesID":25,"isShiny":false,"speciesName":"P"},"inPlaza":true,"tile":{"x":7,"y":8},"facing":"left","isWalking":true,"game":\#(json)}}}"#
+            return try JSONDecoder().decode(TeamMessage.self, from: Data(text.utf8))
+        }
+        for bad: (inout PlazaChipState) -> Void in [
+            { $0.chips = [Int.max, 1] }, { $0.chips = [Int.max, Int.max] }, { $0.pot = Int.max },
+            { $0.chips = [Int.max, 1]; $0.pot = Int.max }, { $0.chips = [Int.min, 23]; $0.pot = Int.max },
+        ] {
+            say(try frame(bad), from: peer)
+            XCTAssertNil(session.members["hostile"]?.game)
+            XCTAssertEqual(session.members["hostile"]?.tile, TilePoint(x: 7, y: 8), "the rest of the frame is read")
+        }
+        say(try frame { _ in }, from: peer)
+        XCTAssertEqual(session.members["hostile"]?.game?.chip?.chips, [11, 11], "the same frame with sane counts is kept")
     }
 
     // MARK: - Flush

@@ -34,6 +34,7 @@ final class PlazaChipEngineTests: XCTestCase {
             engines = Dictionary(uniqueKeysWithValues: ids.map { id in
                 var e = PlazaGameEngine(me: id)
                 e.makeSeed = { seed }
+                e.joinableKinds = PlazaGameKind.allCases   // the seam: this build does not offer chip yet, these tests play it
                 return (id, e)
             })
             self.skew = skew

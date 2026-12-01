@@ -133,6 +133,36 @@ final class PlazaChipTests: XCTestCase {
         XCTAssertFalse(ok { $0.step = 1; $0.last = event(chips: -1) })
     }
 
+    /// A received chip count or pot is bounded before any sum: a presence frame must never trap the receiver on overflow.
+    func testAnOverflowingChipCountOrPotIsRefusedBeforeItIsSummed() {
+        func ok(_ players: Int = 2, _ edit: (inout State) -> Void) -> Bool {
+            var c = State(players: players)
+            edit(&c)
+            return C.accepted(c, players: players) != nil
+        }
+        XCTAssertFalse(ok { $0.chips = [Int.max, 1] })
+        XCTAssertFalse(ok { $0.chips = [Int.max, Int.max] })
+        XCTAssertFalse(ok { $0.chips = [1, 1]; $0.pot = Int.max })
+        XCTAssertFalse(ok { $0.chips = [Int.max, 1]; $0.pot = Int.max })
+        XCTAssertFalse(ok { $0.chips = [Int.min, 23]; $0.pot = Int.max })
+        XCTAssertFalse(ok { $0.chips = [23, 0]; $0.pot = 0 }, "one chip too many")
+        XCTAssertTrue(ok { $0.chips = [22, 0]; $0.pot = 0 })
+        XCTAssertTrue(ok { $0.chips = [0, 0]; $0.pot = 22 })
+        XCTAssertFalse(ok { $0.chips = [0, 0]; $0.pot = 23 })
+        XCTAssertFalse(ok { $0.step = 1; $0.last = .init(seat: 0, take: true, cause: .chose, card: 10, chips: Int.max, step: 1) })
+    }
+
+    func testAChipStateWithEveryCardTakenIsOnlyAcceptedOnceTheGameEnded() {
+        let now = Date(timeIntervalSince1970: 1_800_000_040)
+        var running = game { $0.takers = (0..<24).map { $0 % 3 } }
+        XCTAssertNil(PlazaGame.accepted(running, now: now), "all 24 taken and still running: nobody can deal it")
+        running.chip!.takers.removeLast()
+        XCTAssertNotNil(PlazaGame.accepted(running, now: now))
+        var over = game { $0.takers = (0..<24).map { $0 % 3 } }
+        over.endedAt = 1_800_000_035
+        XCTAssertNotNil(PlazaGame.accepted(over, now: now))
+    }
+
     func testAChoiceOutOfBoundsIsDropped() {
         func choice(game: String = "g", step: Int = 0, serial: Int = 1) -> PlazaChipChoice? {
             PlazaChipChoice.accepted(PlazaChipChoice(game: game, step: step, take: true, serial: serial))
@@ -155,7 +185,7 @@ final class PlazaChipTests: XCTestCase {
 
     func testAPassMovesOneChipAndTheTurn() {
         let s = game()
-        let next = C.passed(s, seat: 0, serial: 4, playing: all)!
+        let next = C.passed(s, seat: 0, serial: 4, playing: all, at: 1_800_000_110)!
         let c = next.chip!
         XCTAssertEqual(c.chips[0], 10)
         XCTAssertEqual(c.pot, 1)
@@ -163,19 +193,19 @@ final class PlazaChipTests: XCTestCase {
         XCTAssertEqual(c.handled[0], 4)
         XCTAssertEqual(c.step, 1)
         XCTAssertEqual(c.last, State.Event(seat: 0, take: false, cause: .chose, card: C.card(s)!, chips: 0, step: 1))
-        XCTAssertNil(C.passed(s, seat: 1, serial: 1, playing: all), "not the seat's turn")
+        XCTAssertNil(C.passed(s, seat: 1, serial: 1, playing: all, at: 1_800_000_110), "not the seat's turn")
         // seat 1 away, then seat 1 out of the game: the turn goes to 2 either way.
-        XCTAssertEqual(C.passed(game { $0.timeouts[1] = 2 }, seat: 0, serial: 1, playing: all)!.chip!.turn, 2)
-        XCTAssertEqual(C.passed(s, seat: 0, serial: 1, playing: [0, 2])!.chip!.turn, 2)
+        XCTAssertEqual(C.passed(game { $0.timeouts[1] = 2 }, seat: 0, serial: 1, playing: all, at: 1_800_000_110)!.chip!.turn, 2)
+        XCTAssertEqual(C.passed(s, seat: 0, serial: 1, playing: [0, 2], at: 1_800_000_110)!.chip!.turn, 2)
         // a serial already acted on is not acted on again
-        XCTAssertNil(C.passed(game { $0.handled[0] = 4 }, seat: 0, serial: 4, playing: all))
-        XCTAssertNil(C.passed(next.withEnd(), seat: 1, serial: 1, playing: all))
+        XCTAssertNil(C.passed(game { $0.handled[0] = 4 }, seat: 0, serial: 4, playing: all, at: 1_800_000_110))
+        XCTAssertNil(C.passed(next.withEnd(), seat: 1, serial: 1, playing: all, at: 1_800_000_110))
     }
 
     func testAPassAtZeroChipsIsRefused() {
         let s = game { $0.chips = [0, 11, 11]; $0.pot = 11 }
-        XCTAssertNil(C.passed(s, seat: 0, serial: 1, playing: all))
-        XCTAssertNil(C.timedOut(s, playing: all))
+        XCTAssertNil(C.passed(s, seat: 0, serial: 1, playing: all, at: 1_800_000_110))
+        XCTAssertNil(C.timedOut(s, playing: all, at: 1_800_000_110))
     }
 
     func testANoChipsTakeIsNotATimeout() {
@@ -223,7 +253,7 @@ final class PlazaChipTests: XCTestCase {
 
     func testATimeoutPassesAndTwoInARowMakeASeatAway() {
         let s = game()
-        let a = C.timedOut(s, playing: all)!
+        let a = C.timedOut(s, playing: all, at: 1_800_000_110)!
         XCTAssertEqual(a.chip!.timeouts[0], 1)
         XCTAssertEqual(a.chip!.last?.cause, .timeout)
         XCTAssertEqual(a.chip!.turn, 1)
@@ -231,42 +261,42 @@ final class PlazaChipTests: XCTestCase {
         // seat 0 again, after a real move in between: back to 0
         var back = a
         back.chip!.turn = 0
-        let real = C.passed(back, seat: 0, serial: 1, playing: all)!
+        let real = C.passed(back, seat: 0, serial: 1, playing: all, at: 1_800_000_110)!
         XCTAssertEqual(real.chip!.timeouts[0], 0)
         // two in a row
         var b = a
         b.chip!.turn = 0
-        let second = C.timedOut(b, playing: all)!
+        let second = C.timedOut(b, playing: all, at: 1_800_000_110)!
         XCTAssertEqual(second.chip!.timeouts[0], 2)
         XCTAssertEqual(second.chip!.turn, 1)
         XCTAssertEqual(C.active(second.chip!, playing: all), [1, 2])
         // the turn goes past the seat that just went away, even if it is the only other one
         var c = second
         c.chip!.turn = 2
-        XCTAssertEqual(C.timedOut(c, playing: all)!.chip!.turn, 1)
+        XCTAssertEqual(C.timedOut(c, playing: all, at: 1_800_000_110)!.chip!.turn, 1)
     }
 
     func testASkipMovesTheTurnAndNothingElse() {
         let s = game { $0.timeouts[0] = 2; $0.chips = [5, 11, 11]; $0.pot = 6 }
-        let next = C.skipped(s, playing: all)!
+        let next = C.skipped(s, playing: all, at: 1_800_000_110)!
         var expected = s
         expected.chip!.turn = 1
         expected.chip!.step = 1
         XCTAssertEqual(next, expected)
-        XCTAssertNil(C.skipped(game(), playing: all), "an active turn is not skipped")
-        XCTAssertNotNil(C.skipped(game(), playing: [1, 2]), "a seat that left is skipped")
+        XCTAssertNil(C.skipped(game(), playing: all, at: 1_800_000_110), "an active turn is not skipped")
+        XCTAssertNotNil(C.skipped(game(), playing: [1, 2], at: 1_800_000_110), "a seat that left is skipped")
     }
 
     func testAnAwaySeatComesBackOncePerSerial() {
         let s = game { $0.timeouts[1] = 2; $0.handled[1] = 2 }
-        XCTAssertNil(C.returned(s, seat: 1, serial: 2, playing: all))
-        let back = C.returned(s, seat: 1, serial: 3, playing: all)!
+        XCTAssertNil(C.returned(s, seat: 1, serial: 2, playing: all, at: 1_800_000_110))
+        let back = C.returned(s, seat: 1, serial: 3, playing: all, at: 1_800_000_110)!
         XCTAssertEqual(back.chip!.timeouts[1], 0)
         XCTAssertEqual(back.chip!.handled[1], 3)
         XCTAssertEqual(back.chip!.step, 1)
         XCTAssertEqual(back.chip!.turn, 0)
-        XCTAssertNil(C.returned(back, seat: 1, serial: 3, playing: all))
-        XCTAssertNil(C.returned(game(), seat: 1, serial: 1, playing: all), "an active seat has nowhere to return from")
+        XCTAssertNil(C.returned(back, seat: 1, serial: 3, playing: all, at: 1_800_000_110))
+        XCTAssertNil(C.returned(game(), seat: 1, serial: 1, playing: all, at: 1_800_000_110), "an active seat has nowhere to return from")
     }
 
     func testTheEndRanksWithoutLeaversAndLeavesThePotOwnerless() {
@@ -289,25 +319,27 @@ final class PlazaChipTests: XCTestCase {
 
     func testTheStepCapEndsTheGameWithNoWinner() {
         let s = game { $0.chips = [10, 11, 11]; $0.pot = 1; $0.step = C.maxStep }
-        for next in [C.passed(s, seat: 0, serial: 1, playing: all), C.took(s, seat: 0, serial: 1, playing: all, at: 9),
-                     C.timedOut(s, playing: all), C.skipped(game { $0.timeouts[0] = 2; $0.step = C.maxStep }, playing: all),
-                     C.returned(game { $0.timeouts[1] = 2; $0.step = C.maxStep }, seat: 1, serial: 1, playing: all)] {
+        for next in [C.passed(s, seat: 0, serial: 1, playing: all, at: 1_800_000_110), C.took(s, seat: 0, serial: 1, playing: all, at: 1_800_000_110),
+                     C.timedOut(s, playing: all, at: 1_800_000_110), C.skipped(game { $0.timeouts[0] = 2; $0.step = C.maxStep }, playing: all, at: 1_800_000_110),
+                     C.returned(game { $0.timeouts[1] = 2; $0.step = C.maxStep }, seat: 1, serial: 1, playing: all, at: 1_800_000_110)] {
             XCTAssertNotNil(next?.endedAt)
             XCTAssertNil(next?.winner)
             XCTAssertEqual(next?.chip?.step, C.maxStep)
+            // an end written at the step cap is a live end: a receiver 120 s after the lock still keeps it
+            if let next { XCTAssertNotNil(PlazaGame.accepted(next, now: Date(timeIntervalSince1970: 1_800_000_150)), "dead end state") }
         }
     }
 
     func testTheStepCapRanksNoLeaverThroughAReturn() {
         let s = game { $0.timeouts[1] = 2; $0.step = C.maxStep }
-        let end = C.returned(s, seat: 1, serial: 1, playing: [0, 1])
+        let end = C.returned(s, seat: 1, serial: 1, playing: [0, 1], at: 1_800_000_110)
         XCTAssertEqual(end?.chip?.left, [2], "seat 2 left")
         XCTAssertNil(end?.winner)
     }
 
     func testATimeoutOnAnAwaySeatStaysInBounds() {
         let s = game { $0.timeouts[0] = 2; $0.chips = [5, 14, 14] }
-        let next = C.timedOut(s, playing: [0])!
+        let next = C.timedOut(s, playing: [0], at: 1_800_000_110)!
         XCTAssertEqual(next.chip!.timeouts[0], 2)
         XCTAssertNotNil(C.accepted(next.chip!, players: 3))
     }
@@ -319,14 +351,14 @@ final class PlazaChipTests: XCTestCase {
             XCTAssertEqual(c.chips.reduce(0, +) + c.pot, C.startingChips(players: 3) * 3, label)
             XCTAssertNotNil(C.accepted(c, players: 3), label)
         }
-        s = C.passed(s, seat: 0, serial: 1, playing: all)!; check("pass")
+        s = C.passed(s, seat: 0, serial: 1, playing: all, at: 1_800_000_110)!; check("pass")
         s = C.took(s, seat: 1, serial: 1, playing: all, at: 1)!; check("take")
         s.chip!.chips = [0, 22, 11]
         s.chip!.turn = 0
         s.chip!.pot = 0
         s = C.took(s, seat: 0, serial: nil, playing: all, at: 2)!; check("no-chips take")
         s.chip!.turn = 2
-        s = C.skipped(s, playing: [0, 1])!; check("skip a leaver")
+        s = C.skipped(s, playing: [0, 1], at: 1_800_000_110)!; check("skip a leaver")
         XCTAssertEqual(s.chip!.turn, 0)
     }
 
@@ -339,10 +371,48 @@ final class PlazaChipTests: XCTestCase {
 
     func testNextSeatWithOneActiveSeatIsNilAndThePassKeepsTheTurn() {
         XCTAssertNil(C.nextSeat(after: 0, active: [0], seats: 3))
-        XCTAssertEqual(C.passed(game(), seat: 0, serial: 1, playing: [0])!.chip!.turn, 0)
+        XCTAssertEqual(C.passed(game(), seat: 0, serial: 1, playing: [0], at: 1_800_000_110)!.chip!.turn, 0)
     }
 }
 
 private extension PlazaGameState {
     func withEnd() -> PlazaGameState { var s = self; s.endedAt = 1; return s }
+
+    // MARK: A build without the table
+
+    private func invitation(_ kind: PlazaGameKind, joinable: [PlazaGameKind]? = nil) -> (host: PlazaGameEngine, guest: PlazaGameEngine, now: Date) {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var host = PlazaGameEngine(me: "a"), guest = PlazaGameEngine(me: "b")
+        host.joinableKinds = PlazaGameKind.allCases   // the host side may open anything
+        XCTAssertTrue(host.open(kind, now: now))
+        if let joinable { guest.joinableKinds = joinable }
+        guest.learn(host.state, from: "a", now: now)
+        return (host, guest, now)
+    }
+
+    func testAChipInvitationOnABuildWithoutTheTableCannotBeJoined() {
+        var (_, guest, now) = invitation(.chip)
+        XCTAssertNotNil(guest.state, "test precondition: the invitation arrived")
+        guest.answer(join: true, now: now)
+        XCTAssertNil(guest.joined)
+        let view = PlazaGameView.make(engine: guest, now: now, joinedCount: 1, canPlay: true, flash: nil, name: { $0 })
+        XCTAssertEqual(view.card?.lines, [L(.ko).plazaGameUpdateNote])
+        XCTAssertEqual(view.card?.buttons.map(\.action), ["decline"])
+        // the same invitation on a build that offers chip is a normal one
+        var (_, ready, now2) = invitation(.chip, joinable: PlazaGameKind.allCases)
+        ready.answer(join: true, now: now2)
+        XCTAssertEqual(ready.joined, ready.state?.id)
+        let ok = PlazaGameView.make(engine: ready, now: now2, joinedCount: 1, canPlay: true, flash: nil, name: { $0 })
+        XCTAssertNotEqual(ok.card?.lines, [L(.ko).plazaGameUpdateNote])
+    }
+
+    func testBombDrawAndBerryInvitationsAreUnchanged() {
+        for kind in [PlazaGameKind.bomb, .draw, .berry] {
+            var (_, guest, now) = invitation(kind)
+            guest.answer(join: true, now: now)
+            XCTAssertEqual(guest.joined, guest.state?.id, "\(kind)")
+            let view = PlazaGameView.make(engine: guest, now: now, joinedCount: 1, canPlay: true, flash: nil, name: { $0 })
+            XCTAssertNotEqual(view.card?.lines, [L(.ko).plazaGameUpdateNote], "\(kind)")
+        }
+    }
 }

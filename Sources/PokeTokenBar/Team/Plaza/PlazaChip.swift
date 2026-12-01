@@ -155,11 +155,12 @@ extension PlazaChip {
         return (1..<seats).map { (seat + $0) % seats }.first { active.contains($0) }
     }
 
-    /// One write: step + 1. At the step cap the game ends instead, with no winner. `at` only matters then.
-    private static func stepped(_ s: PlazaGameState, playing: Set<Int>, at t: Double? = nil,
+    /// One write: step + 1. At the step cap the game ends instead, with no winner, at `t` (an end stamped in the past would be refused by
+    /// every receiver once it is old enough, and the dealer would write it again).
+    private static func stepped(_ s: PlazaGameState, playing: Set<Int>, at t: Double,
                                 _ edit: (inout PlazaChipState) -> Void) -> PlazaGameState? {
         guard let c = s.chip else { return nil }
-        if c.step >= maxStep { return ended(s, playing: playing, at: t ?? s.startsAt ?? s.opensAt, noWinner: true) }
+        if c.step >= maxStep { return ended(s, playing: playing, at: t, noWinner: true) }
         var next = s
         var n = c
         edit(&n)
@@ -176,9 +177,9 @@ extension PlazaChip {
     }
 
     /// `seat` pays a chip and passes. `serial` nil: the dealer's timeout pass, which counts toward being away.
-    static func passed(_ s: PlazaGameState, seat: Int, serial: Int?, playing: Set<Int>) -> PlazaGameState? {
+    static func passed(_ s: PlazaGameState, seat: Int, serial: Int?, playing: Set<Int>, at t: Double) -> PlazaGameState? {
         guard let c = canMove(s, seat: seat, serial: serial), c.chips[seat] > 0, let card = card(s) else { return nil }
-        return stepped(s, playing: playing) {
+        return stepped(s, playing: playing, at: t) {
             $0.chips[seat] -= 1
             $0.pot += 1
             if let serial { $0.timeouts[seat] = 0; $0.handled[seat] = serial } else { $0.timeouts[seat] = min($0.timeouts[seat] + 1, awayAfter) }
@@ -210,22 +211,22 @@ extension PlazaChip {
     }
 
     /// The turn's time ran out: a pass that counts as a timeout. nil when the holder has no chips (the dealer takes instead).
-    static func timedOut(_ s: PlazaGameState, playing: Set<Int>) -> PlazaGameState? {
+    static func timedOut(_ s: PlazaGameState, playing: Set<Int>, at t: Double) -> PlazaGameState? {
         guard let c = s.chip else { return nil }
-        return passed(s, seat: c.turn, serial: nil, playing: playing)
+        return passed(s, seat: c.turn, serial: nil, playing: playing, at: t)
     }
 
     /// `turn` is not active (away, or left): the next active seat has it, nothing else moves.
-    static func skipped(_ s: PlazaGameState, playing: Set<Int>) -> PlazaGameState? {
+    static func skipped(_ s: PlazaGameState, playing: Set<Int>, at t: Double) -> PlazaGameState? {
         guard let c = s.chip, s.endedAt == nil, !active(c, playing: playing).contains(c.turn),
               let to = nextSeat(after: c.turn, active: active(c, playing: playing), seats: c.chips.count) else { return nil }
-        return stepped(s, playing: playing) { $0.turn = to }
+        return stepped(s, playing: playing, at: t) { $0.turn = to }
     }
 
     /// An away seat pressed a key: it plays again. One return per serial.
-    static func returned(_ s: PlazaGameState, seat: Int, serial: Int, playing: Set<Int>) -> PlazaGameState? {
+    static func returned(_ s: PlazaGameState, seat: Int, serial: Int, playing: Set<Int>, at t: Double) -> PlazaGameState? {
         guard let c = s.chip, s.endedAt == nil, c.timeouts.indices.contains(seat), c.timeouts[seat] >= awayAfter, serial > c.handled[seat] else { return nil }
-        return stepped(s, playing: playing) { $0.timeouts[seat] = 0; $0.handled[seat] = serial }
+        return stepped(s, playing: playing, at: t) { $0.timeouts[seat] = 0; $0.handled[seat] = serial }
     }
 
     /// Ends at `t`. `left` is every seat not in `playing`, written here only; the pot stays ownerless. The winner is the single
@@ -250,7 +251,9 @@ extension PlazaChip {
     static func accepted(_ c: PlazaChipState, players: Int) -> PlazaChipState? {
         guard (1...maxPlayers).contains(players), c.takers.count <= cardsInPlay, c.takers.allSatisfy({ (0..<players).contains($0) }),
               c.chips.count == players, c.timeouts.count == players, c.handled.count == players,
-              c.chips.allSatisfy({ $0 >= 0 }), c.pot >= 0, c.chips.reduce(0, +) + c.pot == startingChips(players: players) * players,
+              case let total = startingChips(players: players) * players,
+              // each count is bounded before any sum: a received Int near the limit would trap the addition
+              c.chips.allSatisfy({ (0...total).contains($0) }), (0...total).contains(c.pot), c.chips.reduce(0, +) + c.pot == total,
               (0..<players).contains(c.turn), c.timeouts.allSatisfy({ (0...awayAfter).contains($0) }),
               c.handled.allSatisfy({ (0...maxSerial).contains($0) }),
               c.left.allSatisfy({ (0..<players).contains($0) }), zip(c.left, c.left.dropFirst()).allSatisfy({ $0 < $1 }),

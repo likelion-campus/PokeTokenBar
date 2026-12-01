@@ -141,6 +141,8 @@ enum PlazaGame {
             guard s.chip == nil else { return nil }
         }
         if let ended = s.endedAt { guard okTime(ended, from: s.opensAt) else { return nil } }
+        // The 24th take ends the game in its own write: a running state with every card gone could never be dealt again.
+        if let c = s.chip, c.takers.count >= PlazaChip.cardsInPlay { guard s.endedAt != nil else { return nil } }
         if let winner = s.winner { guard s.endedAt != nil, s.players.contains(winner) else { return nil } }
         if let b = s.bomb {
             // A round only begins after someone went out, so the round can never run ahead of the out list.
@@ -326,12 +328,18 @@ struct PlazaGameEngine {
     fileprivate var abandonedSince: Double?
     /// Since when fewer than two players of the drawing quiz are playing in my view (my clock), while I hear a player.
     fileprivate var lackSince: Double?
+    /// The kinds this build can be joined in: those the M menu offers. A kind outside it is treated like one this version does not know
+    /// (the invitation says to update), so a game whose table is not in this build is never joined. Tests of an unreleased kind set it.
+    var joinableKinds: [PlazaGameKind] = PlazaGameKind.offered
     /// Draws the seed when I lock a game as its host.
     var makeSeed: () -> UInt64 = { UInt64.random(in: .min ... .max) }
 
     init(me: String) { self.me = me }
 
     func phase(now: Date) -> PlazaGame.Phase? { PlazaGame.phase(state, now: now) }
+
+    /// The invitation's kind, when this build can be joined in it; nil otherwise (unknown, or not offered yet).
+    func joinableKind(_ raw: String) -> PlazaGameKind? { PlazaGameKind(rawValue: raw).flatMap { joinableKinds.contains($0) ? $0 : nil } }
 
     var isHost: Bool { state?.host == me }
 
@@ -417,7 +425,7 @@ struct PlazaGameEngine {
 
     /// Y or N on the invitation. Only while recruiting, and only for a game this version can play.
     mutating func answer(join: Bool, now: Date) {
-        guard let state, phase(now: now) == .recruiting, PlazaGameKind(rawValue: state.kind) != nil, state.host != me else { return }
+        guard let state, phase(now: now) == .recruiting, joinableKind(state.kind) != nil, state.host != me else { return }
         joined = join ? state.id : nil
         declined = join ? nil : state.id
     }
@@ -1063,9 +1071,9 @@ extension PlazaGameEngine {
         // An away seat's key returns it, when it was pressed looking at the present state: an older key (dropped, and still in the
         // presence) must not cancel the away it did not see coming.
         for id in all.keys.sorted() where all[id]!.step == s.chip?.step {
-            if let seat = seats[id], playing.contains(id), let next = PlazaChip.returned(cur, seat: seat, serial: all[id]!.serial, playing: seatSet) { cur = next }
+            if let seat = seats[id], playing.contains(id), let next = PlazaChip.returned(cur, seat: seat, serial: all[id]!.serial, playing: seatSet, at: t) { cur = next }
         }
-        if let next = PlazaChip.skipped(cur, playing: seatSet) {
+        if let next = PlazaChip.skipped(cur, playing: seatSet, at: t) {
             commit(next)
             return
         }
@@ -1076,7 +1084,7 @@ extension PlazaGameEngine {
         // The holder's choice, for the step it saw (the step as this tick found it: a return does not change the card or the turn).
         if let choice = all[s.players[turn]], choice.step == s.chip?.step, t >= start - 1e-5,
            let next = choice.take ? PlazaChip.took(cur, seat: turn, serial: choice.serial, playing: seatSet, at: t)
-                                  : PlazaChip.passed(cur, seat: turn, serial: choice.serial, playing: seatSet) {
+                                  : PlazaChip.passed(cur, seat: turn, serial: choice.serial, playing: seatSet, at: t) {
             commit(next)
             return
         }
@@ -1085,7 +1093,7 @@ extension PlazaGameEngine {
             commit(next)
             return
         }
-        if !broke, Self.reached(start, PlazaChip.turnSeconds, t), let next = PlazaChip.timedOut(cur, playing: seatSet) {
+        if !broke, Self.reached(start, PlazaChip.turnSeconds, t), let next = PlazaChip.timedOut(cur, playing: seatSet, at: t) {
             commit(next)
             return
         }
