@@ -161,19 +161,29 @@ import Observation
     /// What a table shows of the chat: the bubbles at its seats, the badge and the corner the open field and log take.
     let tableChat = PlazaTableChatModel()
     /// The game whose table I closed (it never reopens for it), when I first saw its end, and the picture loads.
-    fileprivate var berryTableClosedGame: String?
-    fileprivate var berryTableOpenFor: String?
+    fileprivate var tableClosedGame: String?
+    fileprivate var tableOpenFor: String?
     /// The log's reduced flag as it was when the table opened.
-    fileprivate var berryTableLogWasReduced: Bool?
+    fileprivate var tableLogWasReduced: Bool?
     /// The unplaced bubbles already counted for the badge (member id and the bubble's `until`).
-    private var berryTableCounted: Set<String> = []
+    private var tableCounted: Set<String> = []
     /// When my chat field last closed (uptime), for the later Y/N grace of the chip game.
     private(set) var chatClosedAt: TimeInterval?
     /// A selftest's fixture board is on the table: the game tick leaves the table as the test set it.
     fileprivate var berryFixtureShown = false
+    /// A selftest's fixture board is on the chip table (`setChipBoardForTesting`): the engine has no game, so the sync leaves the table alone.
+    fileprivate var chipFixtureShown = false
     /// A selftest's fixture invitation is under the pills: the game loop leaves it as the test set it until the test clears it.
     fileprivate var gameCardFixtureShown = false
-    fileprivate var berryResultSeen: (game: String, at: Date)?
+    fileprivate var tableResultSeen: (game: String, at: Date)?
+    /// The ended state the table showed: a newer invitation replaces the engine's state while the plate is up, and the result banner still comes
+    /// from this one when the table closes.
+    fileprivate var tableEnded: PlazaGameState?
+    /// When a table last closed on its own timer (uptime): Esc and Space are dropped for `keysDroppedAfterAutoClose` after it, so a key meant
+    /// for the plate does not close the window or act on what is behind it.
+    fileprivate var tableAutoClosedAt: TimeInterval?
+    static let keysDroppedAfterAutoClose: TimeInterval = 1
+    var dropsEscapeAndSpace: Bool { tableAutoClosedAt.map { uptime() - $0 < Self.keysDroppedAfterAutoClose } ?? false }
     fileprivate var berryPicturesGame: String?
     fileprivate var berryPicturesLoading: Set<String> = []
     private lazy var berryPanel: PlazaBerryTablePanel = {
@@ -182,7 +192,22 @@ import Observation
         return panel
     }()
     private let chipModel = PlazaChipModel()
-    private lazy var chipPanel = PlazaChipTablePanel(model: chipModel, chat: tableChat, icons: iconSource)
+    /// The Korean species name of a dex number (the card's name); tests hand in a stub.
+    private let pokemonName: (Int) async -> String?
+    /// The chip game whose pictures and names I asked for (once per game I join), and the lookups in flight.
+    fileprivate var chipAssetsGame: String?
+    fileprivate var chipNamesLoading: Set<Int> = []
+    fileprivate var chipPictureLoading = false
+    /// What the log's line count was chosen for, so a step that changed nothing asks the layout nothing.
+    fileprivate var chipLogLinesKey: String?
+    /// How many Y and N reached the open chip table past the chat guards (my field is closed and its 1 s grace is over). Counted before the engine is
+    /// asked, so it does not say a choice was made: the Windows selftest proves key routing, focus and the grace on a fixture table with it.
+    private(set) var chipTableKeyCount = 0
+    /// The chip table's motion clock (a test hands in one whose beats it fires by hand).
+    private let chipClock: PlazaAnimationClock
+    /// The text engine the typing log's line count is measured with (nil: the platform's; a test hands in fixed metrics so a count does not depend on the system's fonts).
+    private let tableText: (any PlazaTextEngine)?
+    private lazy var chipPanel = PlazaChipTablePanel(model: chipModel, chat: tableChat, icons: iconSource, clock: chipClock)
     /// The drawing quiz board's model (the game sets `board`; tests read the panel through `hud`).
     let drawModel = PlazaDrawModel()
     /// The log and the guide are held small while the board does not fit with them as they are; see `makeRoomForDrawBoard`.
@@ -354,7 +379,13 @@ import Observation
          isFrontmost: (@MainActor () -> Bool)? = nil,
          shell: (any PlazaWindowShell)? = nil,
          chatInput: (any PlazaChatInputHost)? = nil,
-         icons: (any PlazaIconSource)? = nil) {
+         icons: (any PlazaIconSource)? = nil,
+         pokemonName: @escaping (Int) async -> String? = { await PlazaChip.koreanName(dex: $0) },
+         chipClock: PlazaAnimationClock = PlazaAnimationClock(interval: 1.0 / 30),
+         tableText: (any PlazaTextEngine)? = nil) {
+        self.chipClock = chipClock
+        self.tableText = tableText
+        self.pokemonName = pokemonName
         self.iconSource = icons ?? PlatformPlaza.iconSource()
         self.shell = shell ?? PlatformPlaza.makeShell()
         self.chatInput = chatInput ?? PlatformPlaza.makeChatInput()
@@ -482,6 +513,7 @@ import Observation
         s.onCloseRequest = { [weak self] in self?.shell.requestClose() }
         s.onEmoteKey = { [weak self] in self?.handleEmoteKey($0) }
         s.onInteractKey = { [weak self] in self?.handleInteractKey() }
+        s.dropsEscapeAndSpace = { [weak self] in self?.dropsEscapeAndSpace ?? false }
         s.onPhotoKey = { [weak self] in self?.handlePhotoKey() }
         s.onPhotoModeChange = { [weak self] in self?.photoModeChanged($0) }
         s.onJumpKey = { [weak self] in self?.handleJumpKey() }
@@ -626,7 +658,9 @@ import Observation
             if let r = boardPanel?.reaction(forHit: hit) { session?.react(to: r.eventID, kind: r.kind) }
         case (.drawBoard, _): drawPanel.clicked(hit)
         case (.berryTable, "bell"): ringBerryBell()   // VoiceOver's press; the mouse press rings at `onBell`
-        case (.berryTable, "chat"): openChat()   // the badge of the lines that had no bubble
+        case (.berryTable, "chat"), (.chipTable, "chat"): openChat()   // the badge of the lines that had no bubble
+        case (.chipTable, "take"): chooseChipKey(take: true)   // the buttons act whatever the field and the grace
+        case (.chipTable, "pass"): chooseChipKey(take: false)
         case (.gameCard, _): gameAction(hit.action)   // the plate's own clicks ("card") are taken and do nothing
         case (.chatLog, "toggle"): toggleChatLog()   // the log's own clicks ("log") are taken and do nothing
         case (.shortcuts, "toggle"): toggleShortcuts()
@@ -1206,6 +1240,8 @@ import Observation
                 chooseMenu(menu.selection, memberID: menu.memberID)
             case .escape:
                 closeOverlay()
+            case .yes, .no:
+                break   // Y and N are a table's keys (and an invitation's, outside any overlay); a menu does nothing with them
             }
         case .campfireMenu(var menu):
             switch key {
@@ -1216,6 +1252,8 @@ import Observation
                 chooseCampfire(index: menu.selection)
             case .escape:
                 closeOverlay()
+            case .yes, .no:
+                break   // Y and N are a table's keys (and an invitation's, outside any overlay); a menu does nothing with them
             }
         case .gameMenu(var menu):
             switch key {
@@ -1226,6 +1264,8 @@ import Observation
                 chooseGame(index: menu.selection)
             case .escape:
                 closeOverlay()
+            case .yes, .no:
+                break   // Y and N are a table's keys (and an invitation's, outside any overlay); a menu does nothing with them
             }
         case .berryTable:
             // Enter opens the chat. Space rings, or closes the result; Esc closes only the result. While my field is open
@@ -1234,7 +1274,20 @@ import Observation
             if key == .enter { return openChat() }
             let over = game.berryPhase(now: clock()) == .over
             if key == .space { berryTableSpaces += 1 }
-            if key == .space, !over { ringBerryBell() } else if over, key == .space || key == .escape { closeBerryTable() }
+            if key == .space, !over { ringBerryBell() } else if over, key == .space || key == .escape { closeTable(.berryTable) }
+        case .chipTable:
+            // The field has the keyboard while it is open: Y and N are letters then. Enter opens it. Space does nothing during play; the
+            // result closes at Space or Esc.
+            if chatInput.isOpen { return }
+            switch key {
+            case .yes, .no:
+                if let closed = chatClosedAt, uptime() - closed < PlazaChip.chatGraceSeconds { return }   // the letters that were meant for the line
+                chipTableKeyCount += 1
+                chooseChipKey(take: key == .yes)
+            case .enter: openChat()
+            case .space, .escape: if game.chipPhase(now: clock()) == .over { closeTable(.chipTable) }
+            case .up, .down: break
+            }
         }
     }
 
@@ -1306,13 +1359,15 @@ import Observation
         if game.state != before { gameChanged(from: before, now: now) }
         refreshGame(now: now)
         syncBerryTable(now: now)
+        syncChipTable(now: now)
         if overlayModel.content.isGameTable {
             tableChat.expire(at: uptime())   // the only clock a bubble has
             countUnplacedBubbles()
+            if overlayModel.content == .chipTable { refreshTableChatLogHeight() }   // a resized window moves the corner
         }
         // After the table has closed, which hides every banner. The quiz and berry five keep their state when I step out, so `gameChanged` does not see it.
         if let lost = game.lostConnection, lost != lostBefore, lost == game.state?.id,
-           game.state?.kind == PlazaGameKind.draw.rawValue || game.state?.kind == PlazaGameKind.berry.rawValue {
+           game.state?.kind == PlazaGameKind.draw.rawValue || game.state?.kind == PlazaGameKind.berry.rawValue || game.state?.kind == PlazaGameKind.chip.rawValue {
             showBanner(game.lostWithTeammates ? L(.ko).plazaGameLostPlayersBanner : L(.ko).plazaGameLostConnectionBanner)
         }
     }
@@ -1368,6 +1423,10 @@ import Observation
         if s.endedAt != nil, !(same && old?.endedAt != nil) {
             if game.lostConnection == s.id {
                 // 연결이 끊겨 내가 빠진 판: 누가 이겼는지는 이 Mac이 알 수 없다.
+            } else if s.kind == PlazaGameKind.chip.rawValue, s.startsAt != nil {
+                // A player reads the result on the table and gets the banner when it closes; a watcher gets it now.
+                if let winner = s.winner { scene.showEmote(memberID: winner == me ? nil : winner, kind: .party) }
+                if !iPlay { showBanner(chipResultBanner(s)) }
             } else if s.kind == PlazaGameKind.berry.rawValue, s.startsAt != nil {
                 // A player reads the result on the table and gets the banner when it closes; a watcher gets it now.
                 if let winner = s.winner { scene.showEmote(memberID: winner == me ? nil : winner, kind: .party) }
@@ -1493,7 +1552,7 @@ import Observation
         gameLoop = nil
         game.leave(now: clock(), present: gamePresent)
         session?.updateGame(game.state, join: game.joined, bell: game.berryBell, choice: game.chipChoice)
-        closeBerryTable(restoreFocus: false)
+        closeTable(restoreFocus: false)
         gameFlashes = []
         gameView = PlazaGameView()
         if !gameCardFixtureShown { gameModel.card = nil }
@@ -2000,14 +2059,25 @@ import Observation
     var chatInputForTesting: any PlazaChatInputHost { chatInput }
     func setBerryBoardForTesting(_ board: PlazaBerryBoard?) {
         berryFixtureShown = board != nil
-        guard let board else { return closeBerryTable() }
-        openBerryTable()
+        guard let board else { return closeTable(.berryTable) }
+        openTable(.berryTable)
         berryModel.board = board
     }
     /// Tests give the drawing quiz a fixed word instead of a random pick.
     func setDrawWordForTesting(_ pick: @escaping (Set<String>) -> String) { game.drawWord = pick }
-    /// The chip pass table has no way to open yet (it is not joinable); a test or a selftest puts a board on it directly.
-    func setChipBoardForTesting(_ board: PlazaChipBoard?) { chipModel.board = board }
+    /// A selftest puts a chip board on the table directly, without a game; the table opens as a game's does (so its keys, its chat field and its
+    /// suppressed panels are the real ones), as `setBerryBoardForTesting` does for berry five.
+    func setChipBoardForTesting(_ board: PlazaChipBoard?) {
+        chipFixtureShown = board != nil
+        guard let board else { return closeTable(.chipTable) }
+        openTable(.chipTable)
+        chipModel.board = board
+    }
+    var chipBoard: PlazaChipBoard? { chipModel.board }
+    var isChipTableOpen: Bool { overlayModel.content == .chipTable }
+    /// The chip names the controller has loaded, and the picture of the chip.
+    var chipNamesForTesting: [Int: String] { chipModel.names }
+    var chipPictureForTesting: PlazaImage? { chipModel.chip }
     /// The invitation under the pills, put there directly by a selftest (no game is running). The game loop leaves it alone (as the berry fixture
     /// board) until this is called with nil.
     func setGameCardForTesting(_ card: PlazaGameView.Card?) {
@@ -2944,6 +3014,7 @@ import Observation
         hud.isRendering = visible   // hidden: no panel renders; shown: the panels that changed render once
         game.berrySeen(at: visible ? uptime() : nil)   // a window shown again stamps its five at that moment
         syncBerryTable(now: clock())
+        syncChipTable(now: clock())
         guard let scene else { return }
         if !visible { scene.releaseAllKeys() }
         // 가려진 동안은 장면이 돌지 않아 잠수 제한 시간이 흐르지 않는다. 숨기면 잠수를 끝낸다.
@@ -3263,57 +3334,66 @@ extension PlazaWindowController {
     fileprivate func syncBerryTable(now: Date) {
         if berryFixtureShown { return }
         guard let s = game.state, s.kind == PlazaGameKind.berry.rawValue else {
-            closeBerryTable()
+            closeTable(.berryTable, automatic: tableEnded != nil)   // a result that was showing is closed for the player, not by the player
             return
         }
         loadBerryPictures(for: s.id)
         let phase = game.berryPhase(now: now)
-        if !game.isPlayer || phase == nil { closeBerryTable(); return }
+        if !game.isPlayer || phase == nil { closeTable(.berryTable, automatic: tableEnded != nil); return }
+        if phase == .over, overlayModel.content == .berryTable, tableOpenFor == s.id { tableEnded = s }
         if overlayModel.content != .berryTable {
-            guard berryTableClosedGame != s.id else { return }
-            openBerryTable()
+            guard tableClosedGame != s.id else { return }
+            openTable(.berryTable)
         }
         guard hud.isRendering else { return }   // a hidden window keeps the board it had: a jump of flips is one sudden change when it shows again
         if phase == .over {   // the five seconds count from when the result is on screen
-            let seen = berryResultSeen?.game == s.id ? berryResultSeen!.at : now
-            berryResultSeen = (s.id, seen)
-            if now.timeIntervalSince(seen) >= PlazaBerry.resultSeconds - 1e-6 { return closeBerryTable() }
+            let seen = tableResultSeen?.game == s.id ? tableResultSeen!.at : now
+            tableResultSeen = (s.id, seen)
+            if now.timeIntervalSince(seen) >= PlazaBerry.resultSeconds - 1e-6 { return closeTable(.berryTable, automatic: true) }
         }
-        let me = memberID()
-        let board = PlazaBerryBoard.make(engine: game, now: now, uptime: uptime()) { [self] id in
-            if id == me {
-                let subject = subject()
-                return (nickname(), PlazaNameColor.color(forMemberID: id, chosen: nameColor()),
-                        TeamMonSummary(speciesID: subject.speciesID, isShiny: subject.isShiny, form: subject.form, speciesName: nil, gender: nil))
-            }
-            let m = members[id]
-            return (m?.nickname ?? L(.ko).plazaGroupPhotoSomeone, PlazaNameColor.color(forMemberID: id, chosen: m?.nameColor),
-                    m?.character ?? TeamMonSummary(speciesID: nil, isShiny: false, form: nil, speciesName: nil, gender: nil))
-        }
+        let board = PlazaBerryBoard.make(engine: game, now: now, uptime: uptime()) { [self] in seatLook($0) }
         if berryModel.board != board { berryModel.board = board }
+    }
+
+    /// A seat's name, colour and Pokémon, as every table draws them.
+    private func seatLook(_ id: String) -> (name: String, color: PlazaColor, mon: TeamMonSummary) {
+        if id == memberID() {
+            let subject = subject()
+            return (nickname(), PlazaNameColor.color(forMemberID: id, chosen: nameColor()),
+                    TeamMonSummary(speciesID: subject.speciesID, isShiny: subject.isShiny, form: subject.form, speciesName: nil, gender: nil))
+        }
+        let m = members[id]
+        return (m?.nickname ?? L(.ko).plazaGroupPhotoSomeone, PlazaNameColor.color(forMemberID: id, chosen: m?.nameColor),
+                m?.character ?? TeamMonSummary(speciesID: nil, isShiny: false, form: nil, speciesName: nil, gender: nil))
     }
 
     /// The table takes the window: another overlay is replaced, photo mode ends, every other panel is hidden. An open chat field stays open and
     /// keeps its focus (Enter opens it at the table).
-    fileprivate func openBerryTable() {
+    fileprivate func openTable(_ table: PlazaOverlayContent) {
         if isPhotoMode { scene?.exitPhotoMode() }
         menuLook = nil
-        openOverlay(.berryTable)
-        berryTableOpenFor = game.state?.id
-        if berryTableLogWasReduced == nil { berryTableLogWasReduced = chatLog.isReduced }   // a second open keeps what the first saw
-        chatLog.isReduced = true   // the log shows three lines while it shows at all
+        openOverlay(table)
+        tableEnded = nil
+        tableOpenFor = game.state?.id
+        if tableLogWasReduced == nil { tableLogWasReduced = chatLog.isReduced }   // a second open keeps what the first saw
+        chatLog.isReduced = true   // the log shows three lines while it shows at all (the chip table chooses its own number)
+        chatLog.reducedLines = PlazaChatLog.reducedCount
+        chipLogLinesKey = nil
         tableChatFieldChanged()
     }
 
     /// What the table has of the chat follows my field: the log (and the room bubbles leave for it) shows only while the field is open, and the room is the
     /// field's real height (the window's, which the emoji grid makes taller) under the log's. The "UI 숨기기" modes hide the log: no log height, no badge.
     private func tableChatFieldChanged() {
-        guard overlayModel.content.isGameTable else { return }
+        guard let table = overlayModel.content.tablePanel else { return }
         tableChat.logHidden = backgroundModel.isUIHidden
         tableChat.barHeight = chatInput.isOpen ? chatLogPanel.inputHeight ?? 0 : 0
         tableChat.fieldOpen = chatInput.isOpen
-        hud.suppressed = PlazaTableChat.suppressed(hud.panels.map(\.id), table: .berryTable, fieldOpen: chatInput.isOpen)
         refreshTableChatLogHeight()
+        if var board = chipModel.board, board.chatOpen != chatInput.isOpen {   // the board is rebuilt on the step; the field opens between steps
+            board.chatOpen = chatInput.isOpen
+            chipModel.board = board
+        }
     }
 
     /// A seated line whose bubble the table found no room for counts once for the badge: by member and the bubble's lifetime, so a bubble that
@@ -3324,17 +3404,46 @@ extension PlazaWindowController {
         for (id, bubble) in tableChat.bubbles {
             let key = "\(id) \(bubble.until)"
             live.insert(key)
-            if berryPanel.unplaced[id] == bubble.until, berryTableCounted.insert(key).inserted { tableChat.miss() }
+            let unplaced = overlayModel.content == .chipTable ? chipPanel.unplaced : berryPanel.unplaced
+            if unplaced[id] == bubble.until, tableCounted.insert(key).inserted { tableChat.miss() }
         }
-        berryTableCounted.formIntersection(live)
+        tableCounted.formIntersection(live)
     }
 
+    /// The one place that owns what the typing log shows: its lines, its height and whether its panel is drawn at all (no line: only the bar).
     private func refreshTableChatLogHeight() {
+        chooseTableChatLog()
+        guard let table = overlayModel.content.tablePanel else { return }
+        var hidden = PlazaTableChat.suppressed(hud.panels.map(\.id), table: table, fieldOpen: chatInput.isOpen)
+        if table == .chipTable, chatInput.isOpen, tableChat.logHeight == 0 { hidden.insert(.chatLog) }
+        if hud.suppressed != hidden { hud.suppressed = hidden }
+    }
+
+    private func chooseTableChatLog() {
         guard tableChat.fieldOpen, !tableChat.logHidden else {
             if tableChat.logHeight != 0 { tableChat.logHeight = 0 }
+            chipLogLinesKey = nil
             return
         }
-        let height = chatLogPanel.size(in: hud.viewport, scale: hud.scale, text: PlatformPlaza.graphics.text).height
+        let text = tableText ?? PlatformPlaza.graphics.text
+        if overlayModel.content == .chipTable, let seats = chipModel.board?.seats.count, hud.viewport.width > 0, hud.viewport.height > 0 {
+            // The chip table keeps its middle clear of the corner: the most lines (3, 2, 1, none) whose real log, over the real bar, does.
+            let key = "\(hud.viewport) \(hud.scale) \(text.metrics(PlazaChatLogStyle.rowFont).ascender) \(tableChat.barHeight) \(seats) \(chatLog.lines.last?.id ?? -1) \(chatLog.lines.count)"
+            if chipLogLinesKey == key { return }
+            chipLogLinesKey = key
+            let layout = PlazaChipTableLayout.make(viewport: hud.viewport, seats: seats, scale: hud.scale, text: text, corner: nil)
+            var chosen = 0, height: CGFloat = 0
+            for lines in [PlazaChatLog.reducedCount, 2, 1] {
+                chatLog.reducedLines = lines
+                let h = chatLogPanel.size(in: hud.viewport, scale: hud.scale, text: text).height
+                let corner = PlazaTableChat.corner(viewport: hud.viewport, barHeight: tableChat.barHeight, fieldOpen: true, logHeight: h)
+                if let corner, layout.cornerClearsCentre(corner) { chosen = lines; height = h; break }
+            }
+            chatLog.reducedLines = chosen
+            if tableChat.logHeight != height { tableChat.logHeight = height }
+            return
+        }
+        let height = chatLogPanel.size(in: hud.viewport, scale: hud.scale, text: text).height
         if tableChat.logHeight != height { tableChat.logHeight = height }
     }
 
@@ -3342,7 +3451,8 @@ extension PlazaWindowController {
     /// whose bubble gets no room is counted by the panel, which is what places bubbles.
     private func tableChatSpoke(_ text: String, by id: String) {
         guard overlayModel.content.isGameTable else { return }
-        if berryModel.board?.seats.contains(where: { $0.id == id }) == true {
+        let seated = overlayModel.content == .chipTable ? chipModel.board?.seats.contains(where: { $0.id == id }) : berryModel.board?.seats.contains(where: { $0.id == id })
+        if seated == true {
             tableChat.show(text, by: id, at: uptime())
         } else {
             tableChat.miss()
@@ -3351,19 +3461,28 @@ extension PlazaWindowController {
     }
 
     /// Closes the table and remembers this game, so the table never reopens for it.
-    fileprivate func closeBerryTable(restoreFocus: Bool = true) {
-        guard overlayModel.content == .berryTable else { return }
-        berryTableClosedGame = berryTableOpenFor
+    /// `table`: only that table (nil: whichever shows).
+    fileprivate func closeTable(_ table: PlazaOverlayContent? = nil, restoreFocus: Bool = true, automatic: Bool = false) {
+        guard overlayModel.content.isGameTable, table == nil || overlayModel.content == table else { return }
+        if automatic { tableAutoClosedAt = uptime() }
+        tableClosedGame = tableOpenFor
         berryModel.board = nil
+        chipModel.board = nil
         hud.suppressed = []
         tableChat.clear()
-        berryTableCounted = []
+        tableCounted = []
         berryPanel.forgetUnplaced()
-        if let reduced = berryTableLogWasReduced { chatLog.isReduced = reduced }
-        berryTableLogWasReduced = nil
+        chipPanel.forgetUnplaced()
+        chipLogLinesKey = nil
+        if let reduced = tableLogWasReduced { chatLog.isReduced = reduced }
+        chatLog.reducedLines = PlazaChatLog.reducedCount
+        tableLogWasReduced = nil
         defer {   // the result a player read on the table, now as the banner a watcher got when it ended
-            if let s = game.state, s.id == berryTableOpenFor, s.endedAt != nil, s.startsAt != nil, game.lostConnection != s.id {
-                showBanner(berryResultBanner(s))
+            let shown = game.state?.id == tableOpenFor ? game.state : (tableEnded?.id == tableOpenFor ? tableEnded : nil)   // a newer game may have replaced it
+            tableEnded = nil
+            if let s = shown, s.endedAt != nil, s.startsAt != nil, game.lostConnection != s.id {
+                if s.kind == PlazaGameKind.berry.rawValue { showBanner(berryResultBanner(s)) }
+                if s.kind == PlazaGameKind.chip.rawValue { showBanner(chipResultBanner(s)) }
             }
         }
         if restoreFocus, !chatInput.isOpen {   // an open field keeps its focus
@@ -3387,6 +3506,18 @@ extension PlazaWindowController {
         return l.plazaBerryTieBanner(names: leaders.map { name($0.id) })
     }
 
+    /// The winner; everyone level at the best score among those who stayed; otherwise the plain "game is over" line (no payload, or the step cap).
+    /// A leaver is never named: the engine ranks only the seats that stayed, and so does this.
+    fileprivate func chipResultBanner(_ s: PlazaGameState) -> String {
+        let l = L(.ko), me = memberID()
+        func name(_ id: String) -> String { (id == me ? nickname() : members[id]?.nickname) ?? l.plazaGroupPhotoSomeone }
+        if let winner = s.winner { return l.plazaGameWinBanner(nickname: name(winner), game: l.plazaChipGameName) }
+        let ranked = PlazaChip.standings(s).filter { PlazaChip.ranksLeavers || !$0.left }
+        let leaders = ranked.filter { $0.score == ranked.first?.score }
+        guard leaders.count > 1 else { return l.plazaGameOverBanner(game: l.plazaChipGameName) }
+        return l.plazaChipTieBanner(names: leaders.map { name($0.id) })
+    }
+
     /// The four berries and the bell, once each per game; a failed one is tried again with the next berry game.
     private func loadBerryPictures(for game: String) {
         guard berryPicturesGame != game else { return }
@@ -3399,5 +3530,75 @@ extension PlazaWindowController {
                 if let item { berryModel.items[name] = item }
             }
         }
+    }
+}
+
+// MARK: - 칩 넘기기 탁자
+
+extension PlazaWindowController {
+    /// Y or N (a key or a press on a button): the engine decides whether it counts (my turn, started, not twice for one step; or I am away and it
+    /// brings me back).
+    fileprivate func chooseChipKey(take: Bool) {
+        stepGame { game, now in _ = game.chooseChip(take: take, now: now) }
+    }
+
+    /// Opens the table for a player of a game that has begun, closes it when I stop being one or at the end, and draws it from the engine.
+    fileprivate func syncChipTable(now: Date) {
+        if chipFixtureShown { return }
+        guard let s = game.state, s.kind == PlazaGameKind.chip.rawValue else {
+            closeTable(.chipTable, automatic: tableEnded != nil)   // a result that was showing is closed for the player, not by the player
+            return
+        }
+        if game.joined == s.id { loadChipAssets(for: s.id) }
+        let phase = game.chipPhase(now: now)
+        if !game.isPlayer || phase == nil { closeTable(.chipTable, automatic: tableEnded != nil); return }
+        if phase == .over, overlayModel.content == .chipTable, tableOpenFor == s.id { tableEnded = s }
+        if overlayModel.content == .chipTable, tableOpenFor != s.id { closeTable(.chipTable) }   // another game: the old table goes first
+        if overlayModel.content != .chipTable {
+            guard tableClosedGame != s.id else { return }
+            openTable(.chipTable)
+        }
+        guard hud.isRendering else { return }   // a hidden window keeps the board it had
+        if phase == .over {   // the result's seconds count from when it is on screen
+            let seen = tableResultSeen?.game == s.id ? tableResultSeen!.at : now
+            tableResultSeen = (s.id, seen)
+            if now.timeIntervalSince(seen) >= PlazaChip.resultSeconds - 1e-6 { return closeTable(.chipTable, automatic: true) }
+        }
+        let board = PlazaChipBoard.make(engine: game, now: now, chatOpen: chatInput.isOpen) { [self] in seatLook($0) }
+        if chipModel.board != board { chipModel.board = board }
+        if board != nil, chipLogLinesKey == nil, tableChat.fieldOpen { tableChatFieldChanged() }   // the first board: the layout needs its seat count
+    }
+
+    /// When I join (or open) a chip game: the 33 cards' pictures and Korean names, and the chip's picture. A lookup that failed is asked again the
+    /// next time I join a chip game, not on a timer.
+    fileprivate func loadChipAssets(for gameID: String) {
+        guard chipAssetsGame != gameID else { return }
+        chipAssetsGame = gameID
+        chipPanel.prefetch(cards: Array(PlazaChip.lowestCard...PlazaChip.highestCard))
+        for dex in PlazaChip.lowestCard...PlazaChip.highestCard where chipModel.names[dex] == nil && chipNamesLoading.insert(dex).inserted {
+            Task { [weak self] in
+                guard let self else { return }
+                let name = await pokemonName(dex)
+                chipNamesLoading.remove(dex)
+                if let name { chipModel.names[dex] = name }
+            }
+        }
+        if chipModel.chip == nil, !chipPictureLoading {
+            chipPictureLoading = true
+            Task { [weak self] in
+                guard let self else { return }
+                let item = await throwItem(PlazaChip.chipItem)
+                chipPictureLoading = false
+                if let item, let picture = PlazaChip.chipPicture(item) { chipModel.chip = picture }
+            }
+        }
+    }
+}
+
+extension PlazaChip {
+    /// The Korean species name of a dex number, from the metadata names (the card's bottom band). nil while offline or unknown.
+    static func koreanName(dex: Int) async -> String? {
+        let names = try? await PokemonNameClient.shared.names(for: PokemonNameResource(kind: .pokemonSpecies, name: String(dex)))
+        return names.flatMap { PokemonNameLocalization.resolve($0, preferredCodes: AppLanguage.ko.apiCodes) }
     }
 }

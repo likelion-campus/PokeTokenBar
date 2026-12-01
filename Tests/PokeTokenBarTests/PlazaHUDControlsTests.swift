@@ -217,7 +217,7 @@ import Observation
             let dimmed = rects.reduce(0) { $0 + $1.width * $1.height }
             XCTAssertEqual(dimmed, size.width * size.height - hole.width * hole.height, accuracy: size.width + size.height,
                            "everything but the hole is dimmed (to the device pixel)")
-            for rect in rects { XCTAssertFalse(rect.intersects(hole.insetBy(dx: 1, dy: 1)), "\(rect) leaves the frame clear") }
+            for rect in rects { XCTAssertFalse(PlazaTestGeometry.overlaps(rect, hole.insetBy(dx: 1, dy: 1)), "\(rect) leaves the frame clear") }
             XCTAssertEqual(drawing.layers.count, 4 + 4 + 1, "four dim rectangles, four brackets, the guide")
             XCTAssertNil(r.hud.hit(at: CGPoint(x: size.width / 2, y: size.height / 2), in: .photoFrame), "no clicks")
             XCTAssertNil(r.hud.hit(at: CGPoint(x: 3, y: 3), in: .photoFrame))

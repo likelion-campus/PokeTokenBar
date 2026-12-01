@@ -150,13 +150,13 @@ import CoreText
         let myTurn = phase == .early || phase == .noChips
         let turn: Int? = phase == .countdown || phase == .result ? nil : (myTurn ? 0 : (phase == .awayLeft ? 1 : min(2, n - 1)))
         let guide = turn == 0 ? l.plazaChipMyTurn : "\(names[turn ?? 0])님 차례"
-        let event = phase == .early ? "\(names[min(1, n - 1)])님이 19를 가져갔어요 · 칩 +2" : phase == .noChips ? l.plazaChipNoChipsTook(nickname: names[min(1, n - 1)])
-            : "\(names[min(1, n - 1)])님이 \(card - 1)을 가져갔어요 · 칩 +2"
+        let event = phase == .early ? "\(names[min(1, n - 1)])님이 19 가져갔어요 · 칩 +2" : phase == .noChips ? l.plazaChipNoChipsTook(nickname: names[min(1, n - 1)])
+            : "\(names[min(1, n - 1)])님이 \(card - 1) 가져갔어요 · 칩 +2"
         let center: PlazaChipBoard.Center
         switch phase {
         case .countdown: center = .countdown(3)
         case .result:
-            let ranks = (0..<n).map { i in "\(names[i]) \(Self.people.count * 3 + i) − \(chips[i]) = \(20 + i / 2 + (i > 1 ? 1 : 0))점" }
+            let ranks = (0..<n).map { i in "\(names[i]) 카드 \(Self.people.count * 3 + i) - 칩 \(chips[i]) = \(20 + i / 2 + (i > 1 ? 1 : 0))점" }
             center = .result(lines: ["공동 1등 \(names[1]) · \(names[min(2, n - 1)])"] + ranks + [Self.removedLine, "스페이스나 Esc로 닫기"])
         default: center = .playing(card: card, pot: pot, deckLeft: deckLeft, guide: guide, event: event)
         }
@@ -164,7 +164,7 @@ import CoreText
         if myTurn { mine = PlazaChipBoard.Mine(canPass: phase != .noChips, pot: pot, scoreIfTaken: PlazaChip.score(cards: hands[0] + [card], chips: chips[0] + pot)) }
         let bar: PlazaChipTurnBar? = phase == .early || phase == .noChips ? PlazaChipTurnBar.make(left: 11) : (turn == nil ? nil : PlazaChipTurnBar.make(left: 4))
         return PlazaChipBoard(seats: seats, center: center, turn: turn, bar: bar, mine: mine, chatOpen: chatOpen && myTurn,
-                              note: phase == .noChips ? "칩이 없어 가져가야 해요" : nil, step: 12, last: nil)
+                              note: phase == .noChips ? "칩이 없어요 · 곧 자동으로 가져가요" : nil, step: 12, last: nil)
     }
 
     // MARK: one cell
@@ -670,5 +670,43 @@ import CoreText
         try await pageChip(env, out: out)
         try notes.joined(separator: "\n").write(to: out.appendingPathComponent("chip-sheet.txt"), atomically: true, encoding: .utf8)
         print("CHIP sheet written to \(out.path)")
+    }
+
+    /// `assets/screenshot-plaza-chip-pass.png`: five players on my turn, 960x640 (sample data: invented names, the mockup's Pokémon numbers). Rendered at
+    /// 2x and drawn down to the window's own size, as the berry five screenshot is.
+    func testWriteScreenshot() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["PTB_PLAZA_HUD_OUT"] else { throw XCTSkip("PTB_PLAZA_HUD_OUT not set") }
+        let out = URL(fileURLWithPath: dir)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let map = try XCTUnwrap(PlatformPlaza.tileSheet().map { PlazaTileArt.mapImage(PlazaMapData.map, sheet: $0, tallGrass: nil) })
+        let env = Env(map: map)
+        for p in Self.people { _ = await env.icons.sprite(speciesID: p.species, shiny: false, form: nil) }
+        for c in [4, 21, 12, 13, 14, 27, 8, 19, 5, 22, 9, 31, 16, 24, 30] { _ = await env.icons.sprite(speciesID: c, shiny: false, form: nil) }
+        for c in [4, 21, 12, 13, 14, 27, 8, 19, 5, 22, 9, 31, 16, 24, 30] { if let name = await koName(c) { env.names[c] = name } }
+        if let item = await PopoverItemImages.load(name: PlazaChip.chipItem), let picture = PlazaChip.chipPicture(item) { env.chip = picture }
+        // One possible position, checked by hand: 5 players start with 11 chips and 24 cards are in play. 12 cards are taken (4 + 2 + 2 + 2 + 2), the
+        // card on the table is the 13th and 11 remain; the chips are 55 in all: 6 + 12 + 11 + 11 + 12 on the seats and 3 on the card (three passes).
+        // Scores: me 12 + 27 - 6 = 33 (13 and 14 follow 12), 하늘 4 + 30 - 12 = 22, 민수 8 + 19 - 11 = 16, 지원 5 + 22 - 11 = 16, 도윤 9 + 31 - 12 = 28.
+        // Taking 21 would make me 12 + 21 + 27 - 9 = 51. 도윤 sits just before me and passed last, so it is my turn.
+        let l = L(.ko)
+        let hands: [[Int]] = [[12, 13, 14, 27], [4, 30], [8, 19], [5, 22], [9, 31]], chips = [6, 12, 11, 11, 12]
+        let seats = (0..<5).map { i in
+            PlazaChipBoard.Seat(id: "m\(i)", name: Self.people[i].name, nameColor: PlazaColor(hex: PlazaNameColor.hexes[i % PlazaNameColor.hexes.count]),
+                                mon: TeamMonSummary(speciesID: Self.people[i].species, isShiny: false, form: nil, speciesName: nil, gender: nil),
+                                chips: chips[i], cards: hands[i], score: PlazaChip.score(cards: hands[i], chips: chips[i]), state: .playing)
+        }
+        XCTAssertEqual(seats.map(\.score), [33, 22, 16, 16, 28])
+        XCTAssertEqual(chips.reduce(0, +) + 3, 5 * PlazaChip.startingChips(players: 5))
+        let table = PlazaChipBoard(seats: seats, center: .playing(card: 21, pot: 3, deckLeft: 11, guide: l.plazaChipMyTurn, event: l.plazaChipPassed(nickname: Self.people[4].name)),
+                                   turn: 0, bar: PlazaChipTurnBar.make(left: 11),
+                                   mine: PlazaChipBoard.Mine(canPass: true, pot: 3, scoreIfTaken: PlazaChip.score(cards: hands[0] + [21], chips: chips[0] + 3)),
+                                   chatOpen: false, note: nil, step: 12, last: PlazaChipBoard.Last(seat: 4, take: false, chips: 0, step: 12))
+        XCTAssertEqual(table.mine?.scoreIfTaken, 51)
+        let r = try await render(Spec(viewport: wide, board: table), env: env)
+        let ctx = K.context(Int(wide.width), Int(wide.height))
+        ctx.interpolationQuality = .high
+        ctx.draw(r.image, in: CGRect(origin: .zero, size: wide))
+        try K.write(try XCTUnwrap(ctx.makeImage()), out.appendingPathComponent("screenshot-plaza-chip-pass.png"))
+        print("CHIP screenshot: issues \(r.issues.map(\.what)) names \(env.names.count) chip \(env.chip != nil)")
     }
 }

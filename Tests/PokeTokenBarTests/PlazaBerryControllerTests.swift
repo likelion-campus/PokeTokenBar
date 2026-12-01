@@ -413,6 +413,80 @@ final class PlazaBerryControllerTests: XCTestCase {
         XCTAssertNotEqual(w.c.overlayContent, .berryTable)
     }
 
+    func testANewGameWhileTheResultShowsStillGivesThePlayersTheResultBanner() async {
+        let w = await world()
+        await lock(w, seed: richDeal)
+        await playToResult(w)
+        XCTAssertTrue(w.c.isBerryTableOpen, "test precondition")
+        var opened = false
+        for _ in 0..<80 where !opened {   // the host's step comes before mine in a tick, so the invitation beats the plate's own timer
+            now += 0.1
+            up += 0.1
+            w.b.step(now, up: up + 7000)
+            w.d.step(now, up: up + 9000)
+            opened = w.b.engine.open(.bomb, now: now)
+            w.b.tell()
+            await settle()
+            w.c.advanceGame()
+            await settle()
+        }
+        XCTAssertTrue(opened, "test precondition: the host may open a game again")
+        await run(w, ticks: 2)
+        XCTAssertFalse(w.c.isBerryTableOpen, "the invitation needs the screen")
+        let l = L(.ko)
+        XCTAssertEqual(w.c.banner, l.plazaGameWinBanner(nickname: "나", game: l.plazaGameName(.berry)), "the result is still told")
+    }
+
+    /// The rematch delay is shorter than the result: a game opened while the result shows closes the table early, and the keys are dropped for a second.
+    func testEscAndSpaceAreDroppedForASecondWhenANewGameClosesTheResultEarly() async {
+        let shell = RecordingPlazaShell()
+        let w = await world(shell: shell)
+        var interacted = 0
+        w.scene.onInteractKey = { interacted += 1 }
+        await lock(w, seed: richDeal)
+        await playToResult(w)
+        XCTAssertTrue(w.c.isBerryTableOpen, "test precondition")
+        var opened = false
+        for _ in 0..<80 where !opened {
+            now += 0.1
+            up += 0.1
+            w.b.step(now, up: up + 7000)
+            w.d.step(now, up: up + 9000)
+            opened = w.b.engine.open(.bomb, now: now)
+            w.b.tell()
+            await settle()
+            w.c.advanceGame()
+            await settle()
+        }
+        XCTAssertTrue(opened, "test precondition: the host may open a game again")
+        await run(w, ticks: 2)
+        XCTAssertFalse(w.c.isBerryTableOpen, "the invitation closed the result")
+        _ = shell.take()
+        await run(w, seconds: 0.5)
+        press(w, escKey)
+        press(w, spaceKey)
+        XCTAssertFalse(shell.take().contains(.requestClose), "Esc meant for the plate does not close the window")
+        XCTAssertEqual(interacted, 0, "and Space does not act on what is in front")
+        await run(w, seconds: 0.6)
+        press(w, spaceKey)
+        XCTAssertEqual(interacted, 1, "after 1.1 s Space acts")
+        press(w, escKey)
+        XCTAssertTrue(shell.take().contains(.requestClose), "and Esc closes the window")
+    }
+
+    func testYAndNDoNothingAtTheBerryTable() async {
+        let w = await world()
+        await lock(w)
+        await until(w) { hasFive(w) }
+        let spaces = w.c.berryTableSpaces
+        press(w, yKey)
+        press(w, nKey)
+        XCTAssertTrue(w.c.isBerryTableOpen)
+        XCTAssertNil(lastBell(w), "no bell")
+        XCTAssertEqual(w.c.berryTableSpaces, spaces)
+        XCTAssertFalse(w.input.isOpen)
+    }
+
     func testSpaceOrEscClosesTheResultAtOnce() async {
         for key in [spaceKey, escKey] {
             let w = await world()

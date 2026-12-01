@@ -27,10 +27,12 @@ final class PlazaChatLog {
     /// `isExpanded` is untouched and the log looks as it was when this goes back to false.
     var isReduced = false
     static let reducedCount = 3
+    /// How many lines the reduced log shows now: `reducedCount` unless a table chooses fewer to keep its middle clear (the chip pass table).
+    var reducedLines = PlazaChatLog.reducedCount
     /// What the log shows now: expanded only when the user unfolded it and nothing reduces it.
     var showsExpanded: Bool { isExpanded && !isReduced }
 
-    var visible: [Line] { Array(lines.suffix(isReduced ? Self.reducedCount : Self.visibleCount)) }
+    var visible: [Line] { Array(lines.suffix(isReduced ? reducedLines : Self.visibleCount)) }
 
     func append(time: Date, name: String, text: String, color: PlazaColor, isLoud: Bool = false) {
         lines.append(Line(id: nextID, time: time, name: name, text: text, color: color, isLoud: isLoud))

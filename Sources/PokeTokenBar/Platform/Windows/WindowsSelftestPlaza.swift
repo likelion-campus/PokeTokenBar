@@ -285,6 +285,8 @@ extension WindowsSelftest {
         await plazaBerrySpaceCheck(r, c, shell, hwnd)
         // plaza.berryChat: the chat field at the berry five table (Enter, a typed Space, Esc), with real input on CI.
         await plazaBerryChatCheck(r, c, shell, hwnd)
+        // plaza.chipKeys: Y, N, Enter and Esc at the chip pass table (a fixture table, the controller's own key guards), with real input on CI.
+        await plazaChipKeysCheck(r, c, shell, hwnd)
         // plaza.chat* / plaza.imeChar: Task 11's chat line (the native field, the IME path, focus moves, the tray menu).
         let afterChat = await plazaChatChecks(r, c, shell, hwnd, app: app)
         scene = nil   // the selftest's own reference: the close check below asks whether the controller let go of it

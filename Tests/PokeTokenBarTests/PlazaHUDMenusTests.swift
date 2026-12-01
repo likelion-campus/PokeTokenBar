@@ -85,6 +85,88 @@ import XCTest
         XCTAssertEqual(narrow.midX, 300, accuracy: 0.5)
     }
 
+    /// With four games the M menu has one row more: in the smallest window, at scale 1 and 2, with real text every row and every wrapped rule row is
+    /// inside the menu and the window, none overlaps another, no rule line is cut (a rule wider than the window breaks at spaces) and the chip pass
+    /// row is whole. Under 1.5x text (what a wider Windows font does) the rules are still whole and none overlaps; where the menu then leaves the
+    /// window it is reported, not forced.
+    func testTheGameMenuWithFourGamesFitsTheSmallestWindow() async {
+        let small = CGSize(width: 600, height: 372)
+        let window = CGRect(origin: .zero, size: small)
+        let l = L(.ko)
+        for (real, graphics) in [(true, PlatformPlaza.graphics), (false, PlazaBerryTablePanelTests.EnlargedGraphics(factor: 1.5))] as [(Bool, any PlazaGraphics)] {
+            for scale in [CGFloat(1), 2] {
+                for (selection, kind) in PlazaGameKind.allCases.enumerated() {
+                    let model = PlazaOverlayModel()
+                    var menu = PlazaGameMenu()
+                    menu.selection = selection
+                    model.content = .gameMenu(menu)
+                    let panel = PlazaMenuPanel(model: model, pills: PlazaPillsPanel(model: model))
+                    let drawing = panel.render(scale: scale, viewport: small, graphics: graphics)
+                    let tag = "\(real ? "real" : "1.5x") text, scale \(scale), \(kind)"
+                    guard case .image(_, let frame)? = drawing.layers.first else { return XCTFail("no menu: \(tag)") }
+                    if real { XCTAssertTrue(PlazaTestGeometry.inside(frame, window), "\(tag): the menu \(frame) leaves the window") }
+                    else if !PlazaTestGeometry.inside(frame, window) { print("REPORT \(tag): the menu \(frame) leaves the 600x372 window") }
+                    let items = drawing.accessibility
+                    let rows = items.filter { $0.role == .menuItem }
+                    XCTAssertEqual(rows.map(\.label), PlazaGameKind.allCases.map { l.plazaGameMenuRow($0) }, tag)
+                    XCTAssertTrue(rows.map(\.label).contains("싫어요, 아니 좋아요 열기"), tag)
+                    let text = items.filter { $0.role == .staticText }.map(\.label).joined(separator: " ")
+                    for rule in l.plazaGameRules(kind) { XCTAssertTrue(text.contains(rule), "\(tag): the rule is cut or broken mid-word: \(rule) in \(text)") }
+                    XCTAssertFalse(text.contains("…"), tag)
+                    if real, kind == .chip {
+                        let labels = items.filter { $0.role == .staticText }.map(\.label)
+                        for rule in l.plazaGameRules(.chip) { XCTAssertTrue(labels.contains(rule), "\(tag): the rule is not one row: \(rule) in \(labels)") }
+                    }
+                    for (i, a) in items.enumerated() {
+                        if real { XCTAssertTrue(PlazaTestGeometry.inside(a.frame, frame), "\(tag): \(a.label) \(a.frame) leaves the menu \(frame)") }
+                        for b in items[(i + 1)...] {
+                            XCTAssertFalse(PlazaTestGeometry.overlaps(a.frame, b.frame), "\(tag): \(a.label) overlaps \(b.label)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The invitation card with each game's rules: the same, in the smallest window.
+    func testTheInvitationOfEveryGameFitsTheSmallestWindow() async throws {
+        let small = CGSize(width: 600, height: 372)
+        let window = CGRect(origin: .zero, size: small)
+        let l = L(.ko)
+        let now = Date(timeIntervalSince1970: 1_800_000_100)
+        for (real, graphics) in [(true, PlatformPlaza.graphics), (false, PlazaBerryTablePanelTests.EnlargedGraphics(factor: 1.5))] as [(Bool, any PlazaGraphics)] {
+            for scale in [CGFloat(1), 2] {
+                for kind in PlazaGameKind.allCases {
+                    var engine = PlazaGameEngine(me: "a")
+                    let state = PlazaGameState(id: "b@1", kind: kind.rawValue, host: "b", opensAt: now.timeIntervalSince1970 - 12)
+                    engine.learn(state, from: "b", now: now)
+                    let view = PlazaGameView.make(engine: engine, now: now, joinedCount: 3, canPlay: true, flash: nil, name: { _ in "도윤" })
+                    let game = PlazaGameModel(), model = PlazaOverlayModel()
+                    game.card = try XCTUnwrap(view.card)
+                    let panel = PlazaGameCardPanel(game: game, overlay: model, pills: PlazaPillsPanel(model: model))
+                    let drawing = panel.render(scale: scale, viewport: small, graphics: graphics)
+                    let tag = "\(real ? "real" : "1.5x") text, scale \(scale), \(kind)"
+                    guard case .image(_, let local)? = drawing.layers.first else { return XCTFail("no card: \(tag)") }
+                    let frame = local.offsetBy(dx: (small.width - local.width) / 2, dy: panel.offset(in: small, scale: scale, text: graphics.text).y)
+                    if real { XCTAssertTrue(PlazaTestGeometry.inside(frame, window), "\(tag): the card \(frame) leaves the window") }
+                    else if !PlazaTestGeometry.inside(frame, window) { print("REPORT \(tag): the card \(frame) leaves the 600x372 window") }
+                    let items = drawing.accessibility
+                    let text = items.filter { $0.role == .staticText }.map(\.label).joined(separator: " ")
+                    for rule in l.plazaGameRules(kind) { XCTAssertTrue(text.contains(rule), "\(tag): the rule is cut or broken mid-word: \(rule) in \(text)") }
+                    XCTAssertFalse(text.contains("…"), tag)
+                    if real, kind == .chip {
+                        let labels = items.filter { $0.role == .staticText }.map(\.label)
+                        for rule in l.plazaGameRules(.chip) { XCTAssertTrue(labels.contains(rule), "\(tag): the rule is not one row: \(rule) in \(labels)") }
+                    }
+                    for (i, a) in items.enumerated() {
+                        if real { XCTAssertTrue(PlazaTestGeometry.inside(a.frame, CGRect(origin: .zero, size: local.size)), "\(tag): \(a.label) leaves the card") }
+                        for b in items[(i + 1)...] { XCTAssertFalse(PlazaTestGeometry.overlaps(a.frame, b.frame), "\(tag): \(a.label) overlaps \(b.label)") }
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: selection marker
 
     func testMenuSelectionMarker() async throws {
