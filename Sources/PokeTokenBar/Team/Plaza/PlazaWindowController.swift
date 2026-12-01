@@ -202,6 +202,8 @@ import Observation
     private(set) var chipTableKeyCount = 0
     /// The chip table's motion clock (a test hands in one whose beats it fires by hand).
     private let chipClock: PlazaAnimationClock
+    /// The text engine the typing log's line count is measured with (nil: the platform's; a test hands in fixed metrics so a count does not depend on the system's fonts).
+    private let tableText: (any PlazaTextEngine)?
     private lazy var chipPanel = PlazaChipTablePanel(model: chipModel, chat: tableChat, icons: iconSource, clock: chipClock)
     /// The drawing quiz board's model (the game sets `board`; tests read the panel through `hud`).
     let drawModel = PlazaDrawModel()
@@ -376,8 +378,10 @@ import Observation
          chatInput: (any PlazaChatInputHost)? = nil,
          icons: (any PlazaIconSource)? = nil,
          pokemonName: @escaping (Int) async -> String? = { await PlazaChip.koreanName(dex: $0) },
-         chipClock: PlazaAnimationClock = PlazaAnimationClock(interval: 1.0 / 30)) {
+         chipClock: PlazaAnimationClock = PlazaAnimationClock(interval: 1.0 / 30),
+         tableText: (any PlazaTextEngine)? = nil) {
         self.chipClock = chipClock
+        self.tableText = tableText
         self.pokemonName = pokemonName
         self.iconSource = icons ?? PlatformPlaza.iconSource()
         self.shell = shell ?? PlatformPlaza.makeShell()
@@ -3449,7 +3453,7 @@ extension PlazaWindowController {
             chipLogLinesKey = nil
             return
         }
-        let text = PlatformPlaza.graphics.text
+        let text = tableText ?? PlatformPlaza.graphics.text
         if overlayModel.content == .chipTable, let seats = chipModel.board?.seats.count, hud.viewport.width > 0, hud.viewport.height > 0 {
             // The chip table keeps its middle clear of the corner: the most lines (3, 2, 1, none) whose real log, over the real bar, does.
             let key = "\(hud.viewport) \(hud.scale) \(text.metrics(PlazaChatLogStyle.rowFont).ascender) \(tableChat.barHeight) \(seats) \(chatLog.lines.last?.id ?? -1) \(chatLog.lines.count)"
