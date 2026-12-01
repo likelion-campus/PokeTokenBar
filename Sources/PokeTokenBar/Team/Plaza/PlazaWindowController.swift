@@ -1276,9 +1276,10 @@ import Observation
         let id = game.state?.id
         game.tick(now: now, present: present, joins: Set(members.values.filter { $0.inPlaza && id != nil && $0.gameJoin == id }.map(\.memberID)),
                   connected: !members.isEmpty, heard: Set(members.keys),
-                  bells: Dictionary(uniqueKeysWithValues: members.values.filter(\.inPlaza).compactMap { m in m.gameBell.map { (m.memberID, $0) } }))
+                  bells: Dictionary(uniqueKeysWithValues: members.values.filter(\.inPlaza).compactMap { m in m.gameBell.map { (m.memberID, $0) } }),
+                  choices: Dictionary(uniqueKeysWithValues: members.values.filter(\.inPlaza).compactMap { m in m.gameChoice.map { (m.memberID, $0) } }))
         game.berrySeen(at: hud.isRendering ? uptime() : nil)
-        session?.updateGame(game.state, join: game.joined, bell: game.berryBell)
+        session?.updateGame(game.state, join: game.joined, bell: game.berryBell, choice: game.chipChoice)
         if game.state != before { gameChanged(from: before, now: now) }
         refreshGame(now: now)
         syncBerryTable(now: now)
@@ -1459,7 +1460,7 @@ import Observation
         gameLoop?.cancel()
         gameLoop = nil
         game.leave(now: clock(), present: gamePresent)
-        session?.updateGame(game.state, join: game.joined, bell: game.berryBell)
+        session?.updateGame(game.state, join: game.joined, bell: game.berryBell, choice: game.chipChoice)
         closeBerryTable(restoreFocus: false)
         gameFlashes = []
         gameView = PlazaGameView()
