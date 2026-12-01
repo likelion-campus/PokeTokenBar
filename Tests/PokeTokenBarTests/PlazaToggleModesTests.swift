@@ -80,7 +80,6 @@ import XCTest
             XCTAssertEqual(pill.lines.count, 1)
             XCTAssertGreaterThanOrEqual((pill.lines.first?.line.width ?? 0) + 0.5, full, "\(status): cut")
             XCTAssertLessThanOrEqual(full * 1.5, room, "\(status): \(full) of \(room), at text 1.5 times as wide")
-            print("chip width \(status): \(Int(full)) of \(Int(room))")
         }
         for banner in banners {
             let model = PlazaOverlayModel()
@@ -89,7 +88,6 @@ import XCTest
             let widest = pill.lines.map(\.line.width).max() ?? 0
             XCTAssertEqual(pill.frame.width, PlazaPanelStyle.bannerWidth, accuracy: 1, "\(banner)")
             XCTAssertLessThanOrEqual(widest, PlazaPanelStyle.bannerWidth - 2 * pill.style.padding.width + 0.5, "\(banner): a line is wider than its pill")
-            print("chip banner (\(pill.lines.count) lines, widest \(Int(widest)) of \(Int(PlazaPanelStyle.bannerWidth - 2 * pill.style.padding.width))): \(banner)")
         }
     }
 

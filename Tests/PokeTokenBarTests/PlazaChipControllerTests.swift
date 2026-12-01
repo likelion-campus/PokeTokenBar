@@ -122,7 +122,8 @@ final class PlazaChipControllerTests: XCTestCase {
                                      renderCheckSleep: Self.park, focusTickSleep: Self.park,
                                      dittoLoopSleep: ParkedDitto.loopSleep, dittoSeed: { ParkedDitto.seed },
                                      shell: shell, chatInput: input, icons: icons,
-                                     pokemonName: { [unowned self] dex in names.append(dex); return failing.contains(dex) ? nil : "이름\(dex)" })
+                                     pokemonName: { [unowned self] dex in names.append(dex); return failing.contains(dex) ? nil : "이름\(dex)" },
+                                     chipClock: PlazaAnimationClock(interval: 1.0 / 30) { _, _ in {} })   // no beat ever fires: motion is not what these tests measure
     }
 
     private func settle() async { for _ in 0..<30 { await Task.yield() } }
@@ -530,10 +531,6 @@ final class PlazaChipControllerTests: XCTestCase {
         XCTAssertEqual(w.c.chipBoard?.bar, PlazaChipTurnBar(lit: 15, low: false), "15 lit at first sight")
         await run(w, seconds: 0.1)
         _ = host.take()
-        // The pass that brought me the turn flies for a quarter of a second of the animation clock's real time; the bar is what is measured.
-        let table = try panel(w)
-        for _ in 0..<60 where table.isAnimating { try? await Task.sleep(for: .milliseconds(50)) }
-        XCTAssertFalse(table.isAnimating, "test precondition: the pass is over")
         _ = host.take()
         await run(w, seconds: 3)
         let renders = host.take().filter { if case .show(.chipTable, _, _) = $0 { true } else { false } }
@@ -553,8 +550,6 @@ final class PlazaChipControllerTests: XCTestCase {
         w.c.hud.host = host
         await play(w)
         await toMyTurn(w)
-        let table = try panel(w)
-        for _ in 0..<60 where table.isAnimating { try? await Task.sleep(for: .milliseconds(50)) }
         // Just after a bar change, so the next 0.5 s holds none: fifteen seconds are on the clock and only the bar moves.
         await run(w, seconds: 0.7)
         _ = host.take()

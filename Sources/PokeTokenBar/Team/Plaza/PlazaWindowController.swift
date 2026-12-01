@@ -192,7 +192,9 @@ import Observation
     fileprivate var chipLogLinesKey: String?
     /// How many Y and N passed the chat guards at the chip table (Task 15's selftest reads it).
     private(set) var chipTableKeyCount = 0
-    private lazy var chipPanel = PlazaChipTablePanel(model: chipModel, chat: tableChat, icons: iconSource)
+    /// The chip table's motion clock (a test hands in one whose beats it fires by hand).
+    private let chipClock: PlazaAnimationClock
+    private lazy var chipPanel = PlazaChipTablePanel(model: chipModel, chat: tableChat, icons: iconSource, clock: chipClock)
     /// The drawing quiz board's model (the game sets `board`; tests read the panel through `hud`).
     let drawModel = PlazaDrawModel()
     /// The log and the guide are held small while the board does not fit with them as they are; see `makeRoomForDrawBoard`.
@@ -365,7 +367,9 @@ import Observation
          shell: (any PlazaWindowShell)? = nil,
          chatInput: (any PlazaChatInputHost)? = nil,
          icons: (any PlazaIconSource)? = nil,
-         pokemonName: @escaping (Int) async -> String? = { await PlazaChip.koreanName(dex: $0) }) {
+         pokemonName: @escaping (Int) async -> String? = { await PlazaChip.koreanName(dex: $0) },
+         chipClock: PlazaAnimationClock = PlazaAnimationClock(interval: 1.0 / 30)) {
+        self.chipClock = chipClock
         self.pokemonName = pokemonName
         self.iconSource = icons ?? PlatformPlaza.iconSource()
         self.shell = shell ?? PlatformPlaza.makeShell()
