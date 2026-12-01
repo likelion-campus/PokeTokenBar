@@ -227,9 +227,11 @@ enum SharedSources {
 
     /// An assertion that compares rectangles with `CGRect.contains(CGRect)` or `intersects`, which swift-corelibs answers differently from CoreGraphics for
     /// frames that touch or have fractional sizes (see the defect log, #390). Shared tests use `PlazaTestGeometry.inside` and `overlaps`. Only the one-line
-    /// `XCTAssert…(…)` form is read; a point argument (`CGPoint(…)`) and a range's `contains` are not rectangles.
+    /// `XCTAssert…(…)` form is read; a point argument (`CGPoint(…)`) and a range's `contains` are not rectangles. It flags a rectangle argument
+    /// (`CGRect(`, a name ending in frame, box, bounds or rect) and a constructed receiver (`CGRect(…).contains(`, `….insetBy(…).contains(`). A
+    /// receiver that is a plain variable with an unnamed argument (`frame.contains(r)`) is not seen: use `PlazaTestGeometry` for every rectangle.
     static func rectangleComparisonViolations(texts: [(rel: String, text: String)]) -> [String] {
-        let rx = try! NSRegularExpression(pattern: #"XCTAssert\w*\(.*(?:\.intersects\(|\.contains\(\s*(?:CGRect\(|[\w.\[\]!?]*(?:[fF]rame|[bB]ox|[bB]ounds|[rR]ect)\b\s*[,)]))"#)
+        let rx = try! NSRegularExpression(pattern: #"XCTAssert\w*\(.*(?:\.intersects\(|(?:CGRect\(|\.insetBy\().*?\)\s*\.contains\((?!\s*CGPoint)|\.contains\(\s*(?:CGRect\(|[\w.\[\]!?]*(?:[fF]rame|[bB]ox|[bB]ounds|[rR]ect)\b\s*[,)]))"#)
         var out: [String] = []
         for (rel, text) in texts {
             for (i, l) in text.components(separatedBy: .newlines).enumerated()
@@ -367,11 +369,16 @@ final class SharedSourcesScanTests: XCTestCase {
         XCTAssertEqual(rects("XCTAssertFalse(a.intersects(b))").count, 1)
         XCTAssertEqual(rects("for r in rs { XCTAssertFalse(r.intersects(hole.insetBy(dx: 1, dy: 1)), \"x\") }").count, 1)
         XCTAssertEqual(rects("XCTAssertTrue(plate.contains(seat.box), \"x\")").count, 1)
+        XCTAssertEqual(rects("XCTAssertTrue(CGRect(origin: .zero, size: viewport).contains(mine), \"x\")").count, 1, "a constructed receiver")
+        XCTAssertEqual(rects("XCTAssertTrue(plate.frame.insetBy(dx: -0.01, dy: -0.01).contains(a.frame), \"x\")").count, 1, "an inset receiver")
+        XCTAssertEqual(rects("XCTAssertTrue(CGRect(origin: .zero, size: s).insetBy(dx: -1, dy: -1).contains(r), \"x\")").count, 1)
     }
 
     func testTheRectangleScanLeavesPointsRangesAndStringsAlone() {
         XCTAssertEqual(rects("XCTAssertTrue(lower.contains(CGPoint(x: t.frame.midX, y: t.frame.midY)))"), [])
         XCTAssertEqual(rects("XCTAssertTrue((7...8).contains(frames))"), [])
+        XCTAssertEqual(rects("XCTAssertTrue(CGRect(x: 0, y: 0, width: 4, height: 4).contains(CGPoint(x: 1, y: 1)))"), [], "a point in a constructed rect")
+        XCTAssertEqual(rects("XCTAssertTrue(r.insetBy(dx: 1, dy: 1).contains(CGPoint(x: 1, y: 1)))"), [])
         XCTAssertEqual(rects("XCTAssertTrue(calls.contains(\"fill (0.0, 0.0)\"))"), [])
         XCTAssertEqual(rects("XCTAssertTrue(PlazaTestGeometry.inside(item.frame, window))"), [])
         XCTAssertEqual(rects("if window.contains(item.frame) { }"), [])

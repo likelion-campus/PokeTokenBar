@@ -340,7 +340,7 @@ final class PlazaChipControllerTests: XCTestCase {
     // MARK: - The whole path
 
     /// The real path with no testing hook: M, down three times, Space opens the game; two teammates join with Y; the lobby locks and counts down; my
-    /// table opens; the host (seat 0) passes, I pass with N, and the third player's table shows my chip on the card; that player takes it and the next
+    /// table opens; the other machine (seat 0, not the host) passes, I (the host and dealer, seat 1) pass with N, and the third player's table shows my chip on the card; that player takes it and the next
     /// card is dealt to the taker.
     func testThePlayedPathFromTheMenuToTheNextCard() async throws {
         let w = await world()
@@ -1486,6 +1486,34 @@ final class PlazaChipControllerTests: XCTestCase {
         _ = shell.take()
         press(v, escKey)
         XCTAssertTrue(shell.take().contains(.requestClose), "no drop after my own close")
+    }
+
+    /// The rematch delay (5 s) is shorter than the result (8 s): a game opened while the result shows closes the table early. That close is as good as
+    /// the timer's for the keys: the player's Esc meant for the plate must not close the window.
+    func testEscAndSpaceAreDroppedForASecondWhenANewGameClosesTheResultEarly() async throws {
+        let shell = RecordingPlazaShell()
+        let w = await world(shell: shell)
+        var interacted = 0
+        w.scene.onInteractKey = { interacted += 1 }
+        await play(w)
+        await endGame(w, takers: [], chips: [11, 11, 11])
+        await run(w, seconds: PlazaGame.rematchDelay + 0.5)
+        XCTAssertTrue(w.c.isChipTableOpen, "test precondition: the result still shows")
+        w.b.engine.makeSeed = { 8 }
+        XCTAssertTrue(w.b.engine.open(.chip, now: now), "test precondition: the host opens a new game")
+        await sync(w)
+        XCTAssertFalse(w.c.isChipTableOpen, "the new invitation closed the result")
+        _ = shell.take()
+        await run(w, seconds: 0.5)
+        press(w, escKey)
+        press(w, spaceKey)
+        XCTAssertFalse(shell.take().contains(.requestClose), "Esc meant for the plate does not close the window")
+        XCTAssertEqual(interacted, 0, "and Space does not act on what is in front")
+        await run(w, seconds: 0.6)
+        press(w, spaceKey)
+        XCTAssertEqual(interacted, 1, "after 1.1 s Space acts")
+        press(w, escKey)
+        XCTAssertTrue(shell.take().contains(.requestClose), "and Esc closes the window")
     }
 
     func testAChipTableThatOpenedWhileHiddenHasItsBoardWhenShown() async throws {

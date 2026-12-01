@@ -3369,12 +3369,12 @@ extension PlazaWindowController {
     fileprivate func syncBerryTable(now: Date) {
         if berryFixtureShown { return }
         guard let s = game.state, s.kind == PlazaGameKind.berry.rawValue else {
-            closeTable(.berryTable)
+            closeTable(.berryTable, automatic: tableEnded != nil)   // a result that was showing is closed for the player, not by the player
             return
         }
         loadBerryPictures(for: s.id)
         let phase = game.berryPhase(now: now)
-        if !game.isPlayer || phase == nil { closeTable(.berryTable); return }
+        if !game.isPlayer || phase == nil { closeTable(.berryTable, automatic: tableEnded != nil); return }
         if phase == .over, overlayModel.content == .berryTable, tableOpenFor == s.id { tableEnded = s }
         if overlayModel.content != .berryTable {
             guard tableClosedGame != s.id else { return }
@@ -3581,12 +3581,12 @@ extension PlazaWindowController {
     fileprivate func syncChipTable(now: Date) {
         if chipFixtureShown { return }
         guard let s = game.state, s.kind == PlazaGameKind.chip.rawValue else {
-            closeTable(.chipTable)
+            closeTable(.chipTable, automatic: tableEnded != nil)   // a result that was showing is closed for the player, not by the player
             return
         }
         if game.joined == s.id { loadChipAssets(for: s.id) }
         let phase = game.chipPhase(now: now)
-        if !game.isPlayer || phase == nil { closeTable(.chipTable); return }
+        if !game.isPlayer || phase == nil { closeTable(.chipTable, automatic: tableEnded != nil); return }
         if phase == .over, overlayModel.content == .chipTable, tableOpenFor == s.id { tableEnded = s }
         if overlayModel.content == .chipTable, tableOpenFor != s.id { closeTable(.chipTable) }   // another game: the old table goes first
         if overlayModel.content != .chipTable {

@@ -51,7 +51,7 @@ import XCTest
             XCTAssertGreaterThanOrEqual(placed.cell, 2, tag)
             let frames = o.c.hud.layout(viewport: narrow, scale: scale)
             let mine = try XCTUnwrap(frames[.drawBoard], tag)
-            XCTAssertTrue(CGRect(origin: .zero, size: narrow).contains(mine), "\(tag): inside the window \(mine)")
+            XCTAssertTrue(PlazaTestGeometry.inside(mine, CGRect(origin: .zero, size: narrow)), "\(tag): inside the window \(mine)")
             for id in [PlazaPanelID.chatLog, .minimap, .clock, .shortcuts, .backgroundToggle, .nameColorPicker, .pills] {
                 if let f = frames[id] { XCTAssertFalse(PlazaTestGeometry.overlaps(mine, f), "\(tag): \(id) is clear \(mine) \(f)") }
             }

@@ -339,7 +339,7 @@ final class PlazaDrawPanelTests: XCTestCase {
                 let placed = r.panel.layout(in: viewport, scale: scale, text: PlatformPlaza.graphics.text)
                 XCTAssertGreaterThanOrEqual(placed.cell, 2, tag)
                 XCTAssertTrue(placed.fits, "\(tag): the smallest cell fits")
-                XCTAssertTrue(CGRect(origin: .zero, size: viewport).contains(mine), "\(tag): inside the window \(mine)")
+                XCTAssertTrue(PlazaTestGeometry.inside(mine, CGRect(origin: .zero, size: viewport)), "\(tag): inside the window \(mine)")
                 for id in [PlazaPanelID.chatLog, .minimap, .clock, .shortcuts, .backgroundToggle, .nameColorPicker, .pills] {
                     XCTAssertFalse(PlazaTestGeometry.overlaps(mine, try XCTUnwrap(frames[id], "\(tag) \(id)")), "\(tag): \(id) is clear \(mine) \(frames[id]!)")
                 }
