@@ -223,6 +223,7 @@ import CoreText
             if a.text.hasSuffix("…") { found.append(("cut with an ellipsis: \(a.kind) \(a.text)", a.frame)) }
             for b in placed.items[(i + 1)...] where PlazaTestGeometry.overlaps(a.frame, b.frame) {
                 if (a.kind == .bubble && b.kind == .tile) || (a.kind == .tile && b.kind == .bubble) { continue }
+                if PlazaChipTablePanelTests.isTurnMarkOnItsSeat(a, b) { continue }
                 found.append(("overlap: \(a.kind) \(a.text) / \(b.kind) \(b.text)", a.frame.union(b.frame)))
             }
         }

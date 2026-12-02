@@ -167,8 +167,6 @@ import Observation
     fileprivate var tableLogWasReduced: Bool?
     /// The unplaced bubbles already counted for the badge (member id and the bubble's `until`).
     private var tableCounted: Set<String> = []
-    /// When my chat field last closed (uptime), for the later Y/N grace of the chip game.
-    private(set) var chatClosedAt: TimeInterval?
     /// A selftest's fixture board is on the table: the game tick leaves the table as the test set it.
     fileprivate var berryFixtureShown = false
     /// A selftest's fixture board is on the chip table (`setChipBoardForTesting`): the engine has no game, so the sync leaves the table alone.
@@ -448,7 +446,6 @@ import Observation
             guard let self else { return }
             self.quiz.keptLine = false
             self.shell.setChatLogAboveInput(false)
-            self.chatClosedAt = self.uptime()
             self.tableChatFieldChanged()
             refreshHint()
             self.shell.focusScene()
@@ -1240,8 +1237,8 @@ import Observation
                 chooseMenu(menu.selection, memberID: menu.memberID)
             case .escape:
                 closeOverlay()
-            case .yes, .no:
-                break   // Y and N are a table's keys (and an invitation's, outside any overlay); a menu does nothing with them
+            case .left, .right:
+                break   // the chip table's keys; a menu does nothing with them
             }
         case .campfireMenu(var menu):
             switch key {
@@ -1252,8 +1249,8 @@ import Observation
                 chooseCampfire(index: menu.selection)
             case .escape:
                 closeOverlay()
-            case .yes, .no:
-                break   // Y and N are a table's keys (and an invitation's, outside any overlay); a menu does nothing with them
+            case .left, .right:
+                break   // the chip table's keys; a menu does nothing with them
             }
         case .gameMenu(var menu):
             switch key {
@@ -1264,8 +1261,8 @@ import Observation
                 chooseGame(index: menu.selection)
             case .escape:
                 closeOverlay()
-            case .yes, .no:
-                break   // Y and N are a table's keys (and an invitation's, outside any overlay); a menu does nothing with them
+            case .left, .right:
+                break   // the chip table's keys; a menu does nothing with them
             }
         case .berryTable:
             // Enter opens the chat. Space rings, or closes the result; Esc closes only the result. While my field is open
@@ -1276,14 +1273,14 @@ import Observation
             if key == .space { berryTableSpaces += 1 }
             if key == .space, !over { ringBerryBell() } else if over, key == .space || key == .escape { closeTable(.berryTable) }
         case .chipTable:
-            // The field has the keyboard while it is open: Y and N are letters then. Enter opens it. Space does nothing during play; the
-            // result closes at Space or Esc.
+            // The field has the keyboard while it is open (the arrows move its caret). Left passes and Right takes; they are not letters, so a
+            // line typed with the field closed never chooses. Enter opens the field. Space does nothing during play; the result closes at
+            // Space or Esc.
             if chatInput.isOpen { return }
             switch key {
-            case .yes, .no:
-                if let closed = chatClosedAt, uptime() - closed < PlazaChip.chatGraceSeconds { return }   // the letters that were meant for the line
+            case .left, .right:
                 chipTableKeyCount += 1
-                chooseChipKey(take: key == .yes)
+                chooseChipKey(take: key == .right)
             case .enter: openChat()
             case .space, .escape: if game.chipPhase(now: clock()) == .over { closeTable(.chipTable) }
             case .up, .down: break
@@ -3536,7 +3533,7 @@ extension PlazaWindowController {
 // MARK: - 칩 넘기기 탁자
 
 extension PlazaWindowController {
-    /// Y or N (a key or a press on a button): the engine decides whether it counts (my turn, started, not twice for one step; or I am away and it
+    /// Left or Right (a key or a press on a button): the engine decides whether it counts (my turn, started, not twice for one step; or I am away and it
     /// brings me back).
     fileprivate func chooseChipKey(take: Bool) {
         stepGame { game, now in _ = game.chooseChip(take: take, now: now) }

@@ -535,9 +535,9 @@ extension L {
     func plazaChipDeckLeft(_ n: Int) -> String { "남은 \(n)장" }
     var plazaChipOnCard: String { "카드 위 칩" }
     func plazaChipCount(_ n: Int) -> String { "×\(n)" }
-    var plazaChipPassButton: String { "N 넘기기 · 칩 −1" }
-    func plazaChipTakeButton(chips: Int) -> String { "Y 가져가기 · 칩 +\(chips)" }
-    var plazaChipChatOpenHint: String { "입력 중엔 단추 클릭 · Esc 뒤 Y·N" }
+    var plazaChipPassButton: String { "← 넘기기 · 칩−1" }
+    func plazaChipTakeButton(chips: Int) -> String { "→ 가져가기 · 칩+\(chips)" }
+    var plazaChipChatOpenHint: String { "입력 중엔 단추 클릭 · Esc 뒤 ←·→" }
     var plazaChipTurnMark: String { "◀ 차례" }
     var plazaChipMyTurn: String { "내 차례" }
     var plazaChipAway: String { "자리 비움" }
@@ -553,7 +553,7 @@ extension L {
     /// `score` nil: an opponent's seat, whose points do not show while the game runs.
     func plazaChipSeatLabel(name: String, chips: Int, score: Int?) -> String { "\(name) 칩 \(chips)개" + (score.map { " · \($0)점" } ?? "") }
     func plazaChipCardLabel(card: Int, name: String?, chips: Int) -> String { "가운데 카드 \(card)\(name.map { " \($0)" } ?? "") · 칩 \(chips)개" }
-    var plazaChipCountdownNote: String { "내 차례에 Y 가져가기 · N 넘기기" }
+    var plazaChipCountdownNote: String { "내 차례에 ← 넘기기 · → 가져가기" }
     func plazaChipNoChipsTook(nickname: String?) -> String { "\(nickname.map { "\($0)님이 " } ?? "")칩이 없어 가져갔어요" }
     func plazaChipTurnOf(nickname: String) -> String { "\(nickname)님 차례" }
     /// The event row: `nickname` nil is me.
@@ -570,7 +570,7 @@ extension L {
     func plazaChipTie(names: [String]) -> String { "공동 1등 \(names.joined(separator: " · "))" }
     var plazaChipCloseHint: String { "스페이스나 Esc로 닫기" }
     var plazaChipNoChipsNote: String { "칩이 없어요 · 곧 자동으로 가져가요" }
-    var plazaChipAwayNote: String { "자리 비움 · Y나 N을 누르면 돌아와요" }
+    var plazaChipAwayNote: String { "자리 비움 · ←나 →를 누르면 돌아와요" }
     /// The roster line for a teammate who is not at the table. `cardsLeft` is the deck's count as the table shows it; nil for a copy that has no payload.
     func plazaChipStatus(cardsLeft: Int?) -> String { "\(plazaChipGameName) 진행 중" + (cardsLeft.map { " · \(plazaChipDeckLeft($0))" } ?? "") }
     /// The top banner when the game ends level; a single winner gets `plazaGameWinBanner`.
@@ -581,7 +581,7 @@ extension L {
         case .bomb: ["폭탄은 몸통박치기(C)로 넘길 수 있어요", "터질 때 들고 있으면 탈락!", "마지막 한 명이 이겨요 · 한 판 1~3분"]
         case .draw: ["돌아가며 한 명씩 무작위 제시어를 그림으로 그려요", "나머지는 한마디(Enter)로 맞혀요 · 맞히면 +10점, 그린 사람 +5점", "그림에 글자·숫자로 정답을 쓰면 반칙! · 한 판 2~12분"]
         case .berry: ["탁자에 보이는 같은 열매가 딱 5개면 스페이스로 종을 쳐요", "가장 먼저 치면 +1점, 잘못 치면 −1점이고 1초 쉬어요", "먼저 5점을 내면 이겨요 · 한 판 1~2분"]
-        case .chip: ["내 차례에 가운데 카드를 가져가거나(Y), 칩 1개를 올리고 넘겨요(N)", "카드는 숫자만큼 벌점, 칩은 개당 -1점 · 이어진 숫자는 가장 작은 것만 세요", "가져가면 카드 위 칩도 내 것 · 점수가 가장 낮으면 이겨요 · 한 판 4~6분"]
+        case .chip: ["내 차례에 칩 1개를 올리고 넘기거나(←), 가운데 카드를 가져가요(→)", "카드는 숫자만큼 벌점, 칩은 개당 -1점 · 이어진 숫자는 가장 작은 것만 세요", "가져가면 카드 위 칩도 내 것 · 점수가 가장 낮으면 이겨요 · 한 판 4~6분"]
         }
     }
     func plazaGameMenuRow(_ kind: PlazaGameKind) -> String { "\(plazaGameName(kind)) 열기" }

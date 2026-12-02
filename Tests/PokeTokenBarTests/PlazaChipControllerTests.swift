@@ -32,7 +32,7 @@ final class PlazaChipControllerTests: XCTestCase {
     private var names: [Int] = []
     private var failing: Set<Int> = []
     private var icons = CountingIcons()
-    private let mKey: UInt16 = 46, yKey: UInt16 = 16, nKey: UInt16 = 45, returnKey: UInt16 = 36, escKey: UInt16 = 53, spaceKey: UInt16 = 49
+    private let mKey: UInt16 = 46, yKey: UInt16 = 16, nKey: UInt16 = 45, leftKey: UInt16 = 123, rightKey: UInt16 = 124, returnKey: UInt16 = 36, escKey: UInt16 = 53, spaceKey: UInt16 = 49
     private static let park: @MainActor (Duration) async -> Void = { _ in try? await Task.sleep(for: .seconds(3600)) }
     private static let pikachu = TeamMonSummary(speciesID: 25, isShiny: false, form: nil, speciesName: "Pikachu", gender: nil)
 
@@ -306,8 +306,8 @@ final class PlazaChipControllerTests: XCTestCase {
 
     // MARK: - The selftest's fixture table
 
-    /// `setChipBoardForTesting` opens the table like a game does: the game steps leave it alone, Y and N reach it (the counter counts them past the
-    /// field and the grace, with no engine behind), and clearing it closes the table and restores the HUD.
+    /// `setChipBoardForTesting` opens the table like a game does: the game steps leave it alone, Left and Right reach it (the counter counts them
+    /// past the field, with no engine behind), and clearing it closes the table and restores the HUD.
     func testAFixtureTableOpensSurvivesTenGameStepsAndClears() async {
         let w = await world()
         let seat = { (i: Int) in PlazaChipBoard.Seat(id: "f\(i)", name: "F\(i)", nameColor: PlazaColor(hex: 0xFF8A80), mon: Self.pikachu, chips: 6, cards: [12 + i],
@@ -320,16 +320,19 @@ final class PlazaChipControllerTests: XCTestCase {
         await run(w, ticks: 10)
         XCTAssertTrue(w.c.isChipTableOpen, "ten game steps leave the fixture open")
         XCTAssertEqual(w.c.chipBoard, board, "and as it was")
+        press(w, rightKey)
+        press(w, leftKey)
+        XCTAssertEqual(w.c.chipTableKeyCount, 2, "Right and Left reached the table")
+        XCTAssertNil(lastChoice(w), "with no game behind it nothing was sent")
         press(w, yKey)
         press(w, nKey)
-        XCTAssertEqual(w.c.chipTableKeyCount, 2, "Y and N reached the table")
-        XCTAssertNil(lastChoice(w), "with no game behind it nothing was sent")
+        XCTAssertEqual(w.c.chipTableKeyCount, 2, "Y and N are not the table's keys")
         press(w, returnKey)
-        press(w, yKey)
-        XCTAssertEqual(w.c.chipTableKeyCount, 2, "the open field keeps its letters")
+        press(w, rightKey)
+        XCTAssertEqual(w.c.chipTableKeyCount, 2, "the open field keeps the arrows (its caret)")
         w.input.close()
-        press(w, yKey)
-        XCTAssertEqual(w.c.chipTableKeyCount, 2, "and so does its 1 s grace")
+        press(w, rightKey)
+        XCTAssertEqual(w.c.chipTableKeyCount, 3, "and the table has them back at once when it closes")
         w.c.setChipBoardForTesting(nil)
         XCTAssertFalse(w.c.isChipTableOpen)
         XCTAssertNil(w.c.chipBoard)
@@ -386,9 +389,9 @@ final class PlazaChipControllerTests: XCTestCase {
             pot += 1
         }
         await run(w, seconds: 0.5)
-        press(w, nKey)
+        press(w, leftKey)
         let passed = await until(w) { w.c.gameState?.chip?.turn == 2 }
-        XCTAssertTrue(passed, "my N passed the turn on")
+        XCTAssertTrue(passed, "my Left passed the turn on")
         pot += 1
         XCTAssertEqual(w.c.gameState?.chip?.pot, pot, "every pass left a chip on the card")
         // The third player's own engine shows the chips on the card.
@@ -510,74 +513,71 @@ final class PlazaChipControllerTests: XCTestCase {
 
     // MARK: - Keys
 
-    func testYTakesAndNPassesOnMyTurnOnly() async throws {
+    func testRightTakesAndLeftPassesOnMyTurnOnly() async throws {
         let w = await world()
         await play(w)
-        press(w, yKey)
-        press(w, nKey)
+        press(w, rightKey)
+        press(w, leftKey)
         XCTAssertNil(lastChoice(w), "the host's turn: my keys send nothing")
         await toMyTurn(w)
         let mine = try XCTUnwrap(w.c.chipBoard?.mine)
         XCTAssertTrue(mine.canPass)
-        press(w, yKey)
+        press(w, rightKey)
         let first = try XCTUnwrap(lastChoice(w))
         XCTAssertTrue(first.take)
         XCTAssertEqual(first.serial, 1)
-        for _ in 0..<5 { press(w, yKey, repeating: true) }
-        press(w, nKey)
+        for _ in 0..<5 { press(w, rightKey, repeating: true) }
+        press(w, leftKey)
         XCTAssertEqual(lastChoice(w)?.serial, 1, "a held key repeats nothing, and a second press for the same step is the same press")
-        XCTAssertEqual(w.c.chipTableKeyCount, 4, "Y and N before my turn and again in it all passed the chat guards")
+        XCTAssertEqual(w.c.chipTableKeyCount, 4, "Right and Left before my turn and again in it all reached the table")
 
         // The taker plays first on the next card, after a rest: a stale press must not act on it (Review Focus 1).
         let took = await until(w) { w.c.gameState?.chip?.takers.count == 1 }
         XCTAssertTrue(took)
         XCTAssertNil(w.c.chipBoard?.mine, "the rest: my buttons are not on yet")
         XCTAssertNil(w.c.chipBoard?.bar, "and no bar")
-        press(w, yKey)
+        press(w, rightKey)
         click(w, "take")
-        XCTAssertEqual(lastChoice(w)?.serial, 1, "a second Y and a click on take within the rest send no choice")
+        XCTAssertEqual(lastChoice(w)?.serial, 1, "a second Right and a click on take within the rest send no choice")
         await run(w, seconds: 0.5)
         XCTAssertNil(w.c.chipBoard?.mine, "still resting")
-        press(w, yKey)
+        press(w, rightKey)
         XCTAssertEqual(lastChoice(w)?.serial, 1)
         await run(w, seconds: 0.5)
         XCTAssertNotNil(w.c.chipBoard?.mine, "my turn has started on my own clock")
-        press(w, nKey)
+        press(w, leftKey)
         XCTAssertEqual(lastChoice(w)?.serial, 2, "after the rest the keys act")
         XCTAssertEqual(lastChoice(w)?.take, false)
     }
 
+    /// The table's keys are the arrows, which are not letters: nothing typed chooses, whether the field is open or not (in the Korean input
+    /// source the Y and N keys type "ㅛ" and "ㅜ"), and the arrows act at once when the field closes.
     func testTypingAtTheTableNeverChooses() async throws {
         let shell = RecordingPlazaShell()
         let w = await world(shell: shell)
         await play(w)
         await toMyTurn(w)
-        press(w, returnKey)
-        XCTAssertTrue(w.input.isOpen)
         press(w, yKey)
         press(w, nKey)
-        XCTAssertNil(lastChoice(w), "with the field open Y and N are the field's letters")
+        XCTAssertNil(lastChoice(w), "a letter typed with the field closed is no choice")
+        XCTAssertEqual(w.c.chipTableKeyCount, 0)
+        press(w, returnKey)
+        XCTAssertTrue(w.input.isOpen)
+        press(w, rightKey)
+        press(w, leftKey)
+        XCTAssertNil(lastChoice(w), "with the field open the arrows are the field's (its caret)")
         XCTAssertEqual(w.c.chipTableKeyCount, 0)
         _ = shell.take()
         w.input.close()   // Esc in the field closes only the field
         XCTAssertEqual(w.c.overlayContent, .chipTable)
         XCTAssertTrue(shell.calls.contains(.focusScene))
-        up += 0.5
-        press(w, yKey)
-        XCTAssertNil(lastChoice(w), "dropped for a second after the field closed")
-        up += 0.49
-        press(w, nKey)
-        XCTAssertNil(lastChoice(w), "0.99 s: still inside the grace")
-        XCTAssertEqual(w.c.chipTableKeyCount, 0)
-        up += 0.02
-        press(w, nKey)
-        XCTAssertEqual(lastChoice(w)?.take, false, "1.01 s: it acts")
+        press(w, leftKey)
+        XCTAssertEqual(lastChoice(w)?.take, false, "the field closed: Left passes at once")
         XCTAssertEqual(w.c.chipTableKeyCount, 1)
     }
 
-    func testAClickOnTheButtonsActsWhateverTheFieldAndTheGrace() async throws {
-        // With the field open.
-        var w = await world()
+    func testAClickOnTheButtonsActsWhileTheFieldIsOpen() async throws {
+        let w = await world()
         await play(w)
         await toMyTurn(w)
         press(w, returnKey)
@@ -585,15 +585,6 @@ final class PlazaChipControllerTests: XCTestCase {
         click(w, "take")
         XCTAssertEqual(lastChoice(w)?.take, true, "a click on take works while I type")
         XCTAssertTrue(w.input.isOpen, "and does not touch the field")
-
-        // Inside the grace.
-        w = await world()
-        await play(w)
-        await toMyTurn(w)
-        press(w, returnKey)
-        w.input.close()
-        click(w, "pass")
-        XCTAssertEqual(lastChoice(w)?.take, false, "a click works inside the grace")
     }
 
     func testSpaceDoesNothingDuringPlay() async {
@@ -630,7 +621,7 @@ final class PlazaChipControllerTests: XCTestCase {
         await play(w)
         await toMyTurn(w)
         XCTAssertNotNil(w.c.chipBoard?.mine, "test precondition")
-        press(w, yKey)
+        press(w, rightKey)
         XCTAssertNil(w.c.chipBoard?.mine, "my choice for this step is out: no button to press twice")
         click(w, "pass")
         XCTAssertEqual(lastChoice(w)?.take, true, "the other button did nothing")
@@ -641,7 +632,7 @@ final class PlazaChipControllerTests: XCTestCase {
         XCTAssertNotNil(w.c.chipBoard?.mine, "the next card: my buttons are back")
     }
 
-    func testAtZeroChipsNIsOffAndTheLineSaysWhy() async throws {
+    func testAtZeroChipsPassIsOffAndTheLineSaysWhy() async throws {
         let w = await world()
         await play(w)
         await stage(w) { $0.chips = [16, 0, 17]; $0.pot = 0; $0.turn = 1 }
@@ -649,8 +640,8 @@ final class PlazaChipControllerTests: XCTestCase {
         XCTAssertFalse(mine.canPass)
         XCTAssertEqual(w.c.chipBoard?.note, L(.ko).plazaChipNoChipsNote)
         XCTAssertNil(w.c.chipBoard?.bar, "no countdown for a no-chips turn")
-        press(w, nKey)
-        XCTAssertNil(lastChoice(w), "N sends nothing")
+        press(w, leftKey)
+        XCTAssertNil(lastChoice(w), "Left sends nothing")
         await run(w, seconds: 2)
         XCTAssertEqual(w.c.gameState?.chip?.last?.cause, .noChips)
         guard case .playing(_, _, _, _, let event)? = w.c.chipBoard?.center else { return XCTFail("playing") }
@@ -664,7 +655,7 @@ final class PlazaChipControllerTests: XCTestCase {
         XCTAssertEqual(w.c.chipBoard?.seats.first?.state, .away, "I am index 0")
         XCTAssertEqual(w.c.chipBoard?.note, L(.ko).plazaChipAwayNote)
         XCTAssertNil(w.c.chipBoard?.mine)
-        press(w, yKey)
+        press(w, rightKey)
         XCTAssertEqual(lastChoice(w)?.serial, 1, "a key returns me")
         await run(w, seconds: 0.6)
         XCTAssertEqual(w.c.gameState?.chip?.timeouts[1], 0)
@@ -673,7 +664,7 @@ final class PlazaChipControllerTests: XCTestCase {
         // Away again, in a later step: the key still counts (a key that lost the step race is not stuck).
         await stage(w) { $0.timeouts = [0, 2, 0]; $0.turn = 0 }
         XCTAssertEqual(w.c.chipBoard?.seats.first?.state, .away)
-        press(w, nKey)
+        press(w, leftKey)
         XCTAssertEqual(lastChoice(w)?.serial, 2)
     }
 
@@ -1618,25 +1609,25 @@ final class PlazaChipControllerTests: XCTestCase {
         await runWithoutHost(w, seconds: 0.3)
         XCTAssertNotNil(w.c.chipBoard?.mine)
 
-        press(w, yKey)
+        press(w, rightKey)
         XCTAssertEqual(w.c.gameState?.chip?.takers, [0], "my take is committed in the same step of my own controller")
         let afterTake = try XCTUnwrap(w.c.gameState?.chip)
         XCTAssertNil(w.c.chipBoard?.mine, "the rest: no buttons")
         XCTAssertNil(w.c.chipBoard?.bar, "and no bar")
         let serial = lastChoice(w)?.serial
-        press(w, yKey)
+        press(w, rightKey)
         click(w, "take")
         click(w, "pass")
-        XCTAssertEqual(lastChoice(w)?.serial, serial, "a second Y and the clicks during the rest add no choice")
+        XCTAssertEqual(lastChoice(w)?.serial, serial, "a second Right and the clicks during the rest add no choice")
         XCTAssertEqual(w.c.gameState?.chip?.step, afterTake.step, "and change no step")
         await runWithoutHost(w, seconds: 0.5)
-        press(w, nKey)
+        press(w, leftKey)
         XCTAssertEqual(w.c.gameState?.chip?.step, afterTake.step, "still resting")
         await runWithoutHost(w, seconds: 0.5)
         XCTAssertNotNil(w.c.chipBoard?.mine, "the next card: my buttons are back (I play first again)")
         XCTAssertNotNil(w.c.chipBoard?.bar)
-        press(w, nKey)
-        XCTAssertEqual(w.c.gameState?.chip?.pot, 1, "N passed the new card")
+        press(w, leftKey)
+        XCTAssertEqual(w.c.gameState?.chip?.pot, 1, "Left passed the new card")
         XCTAssertEqual(w.c.gameState?.chip?.chips[0], afterTake.chips[0] - 1)
     }
 

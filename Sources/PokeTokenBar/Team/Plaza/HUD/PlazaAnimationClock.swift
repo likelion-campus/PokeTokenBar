@@ -43,6 +43,9 @@ import Foundation
         }
     }
 
+    /// Another clock on this one's timer source (a test's hand-driven clock gives a hand-driven one).
+    func sibling(interval: TimeInterval) -> PlazaAnimationClock { PlazaAnimationClock(interval: interval, schedule: schedule) }
+
     /// For tests: one beat as if the timer fired (only while running).
     func driveForTesting() { if isRunning { beat() } }
 
