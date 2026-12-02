@@ -10,7 +10,7 @@ import Foundation
 /// folds (1, 2, then 3 rows, whatever the box's width allows), the hand cards shrink (`handShrink`), the sprites shrink to a line plus 2, the
 /// seat boxes shrink away from the middle in steps of 2 % (`seatShrink`).
 ///
-/// While the chat field is open (`corner`) the hand flows into the room right of the corner, bottom-aligned, in up to two rows. The corner may
+/// While the chat field is open (`corner`) the hand flows into the room right of the corner, bottom-aligned, in up to three rows (a third only when two cannot keep the cards at their legible width; closed, up to two). The corner may
 /// cover my block and other seats, never the middle (`cornerClearsCentre`). The closed field's badge keeps clear of my hand, name, score and
 /// taken row; it may cover my sprite's lower part.
 ///
@@ -195,7 +195,7 @@ struct PlazaAuctionTableLayout: Equatable {
         let selW = snap(selectedSize.width * u)
         let handLeft = max(stage.x(21.5), corner.map { $0.maxX + 2 } ?? 0), handRight = stage.x(97), bottom = stage.y(93)
         var rows = 1, w = snap(handCardSize.width * u)
-        for r in 1...2 {
+        for r in 1...(corner == nil ? 2 : 3) {
             let perRow = CGFloat((PlazaAuction.highestCard + r - 1) / r)
             let fit = (handRight - handLeft - selW) / ((perRow - 1) * (1 + handGap / handCardSize.width))
             rows = r
