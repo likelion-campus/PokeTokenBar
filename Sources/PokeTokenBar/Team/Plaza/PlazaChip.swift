@@ -23,8 +23,9 @@ enum PlazaChip {
     static let turnSegments = 15, lowSegments = 5
 
     /// What the screen shows beyond the rules; each is one designer's call, so changing it costs one line (spec §13).
+    /// `seatScore` (an opponent's points on its seat while the game runs) is off on the user's word of 2026-12-02; my own points always show.
     enum Shows {
-        static let seatScore = true, scoreIfTaken = true, neighbourRim = true, compressRuns = true, emptyPot = true, removedCards = true
+        static let seatScore = false, scoreIfTaken = true, neighbourRim = true, compressRuns = true, emptyPot = true, removedCards = true
     }
 
     /// The colour of a card's bands: hue `140 - (n - 3) / 32 * 140` (3 green, 35 red) at 62 % saturation and 42 % lightness, in whole sRGB bytes
