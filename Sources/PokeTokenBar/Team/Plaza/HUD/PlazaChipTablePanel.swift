@@ -818,7 +818,9 @@ struct PlazaChipBoard: Equatable {
         let below = box.height - s.lineS
         // An away or left seat keeps its words and its count on two rows whenever the box has the height (its sprite is faded anyway).
         let words = i > 0 && seat.state != .playing
-        let rowCount: Int = i == 0 ? 0 : (below - 2 * s.lineS >= (words ? 0 : spriteMin) ? 2 : (below >= s.lineS ? 1 : 0))
+        // A playing seat whose points do not show has only its chips: one row, and the sprite takes the rest.
+        let second = words || PlazaChip.Shows.seatScore
+        let rowCount: Int = i == 0 ? 0 : (second && below - 2 * s.lineS >= (words ? 0 : spriteMin) ? 2 : (below >= s.lineS ? 1 : 0))
         let rowsH = CGFloat(rowCount) * s.lineS
         let nameY = max(0, box.height - rowsH - s.lineS)
         // The turn mark follows the name when both fit, else only the name is gold.
@@ -893,7 +895,7 @@ struct PlazaChipBoard: Equatable {
                 }
             }
         }
-        s.access.append(PlazaAccessibilityItem(frame: box, role: .staticText, label: l.plazaChipSeatLabel(name: seat.name, chips: seat.chips, score: seat.score), key: seat.id))
+        s.access.append(PlazaAccessibilityItem(frame: box, role: .staticText, label: l.plazaChipSeatLabel(name: seat.name, chips: seat.chips, score: i == 0 || PlazaChip.Shows.seatScore ? seat.score : nil), key: seat.id))
     }
 
     /// A hand of number tiles: cream with the number and a bottom band; grey when the number is not counted; a gold rim on a tile next to the card in the middle.
