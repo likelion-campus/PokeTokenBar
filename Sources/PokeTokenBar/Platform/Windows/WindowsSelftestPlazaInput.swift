@@ -138,13 +138,13 @@ extension WindowsSelftest {
     }
 
     /// plaza.chipKeys: real keys (CI only) at a FIXTURE chip pass table (`setChipBoardForTesting` opens it as a game does, so the keys go through the
-    /// controller's own guards; there is no game behind it, so a counted key only moves `chipTableKeyCount`). Y and N count once each, a held N once; Enter
-    /// opens my chat field with the keyboard and a typed Y lands in it with the count unchanged; Esc closes it; Y at once after the close is the line's
-    /// (not counted), Y after the 1 s grace counts; the drawn panels are the table alone while the field is closed and the table plus the chat log
-    /// (when it has lines) while it is open. The field and the fixture are closed on every way out.
+    /// controller's own guards; there is no game behind it, so a counted key only moves `chipTableKeyCount`). Right and Left count once each, a held
+    /// Left once; Y and N (letters) count nothing; Enter opens my chat field with the keyboard, a typed Y lands in it and Right (the field's caret)
+    /// leaves the count unchanged; Esc closes it and Right counts at once; the drawn panels are the table alone while the field is closed and the
+    /// table plus the chat log (when it has lines) while it is open. The field and the fixture are closed on every way out.
     @MainActor static func plazaChipKeysCheck(_ r: Recorder, _ c: PlazaWindowController, _ shell: WinPlazaWindow, _ hwnd: HWND) async {
         guard onCI else {
-            r.add("plaza.chipKeys", true, "skipped: real keys are injected on CI only; the PC checklist has Y, N, Enter and Esc at the table")
+            r.add("plaza.chipKeys", true, "skipped: real keys are injected on CI only; the PC checklist has Left, Right, Enter and Esc at the table")
             return
         }
         guard let panels = shell.panelsForTesting, let router = shell.input, let chat = shell.chatForTesting, let edit = chat.editHWND else {
@@ -170,14 +170,19 @@ extension WindowsSelftest {
         await pumpFor(0.5)
         let closedDrawn = panels.drawList.count
         let start = c.chipTableKeyCount
+        await tap(PlazaKeyCode.right)
+        await pumpFor(0.2)
+        await tap(PlazaKeyCode.left)
+        await pumpFor(0.2)
+        let afterTwo = c.chipTableKeyCount
+        await tap(PlazaKeyCode.left, hold: 0.9)
+        await pumpFor(0.2)
+        let afterHold = c.chipTableKeyCount
         await tap(PlazaKeyCode.y)
         await pumpFor(0.2)
         await tap(PlazaKeyCode.n)
         await pumpFor(0.2)
-        let afterTwo = c.chipTableKeyCount
-        await tap(PlazaKeyCode.n, hold: 0.9)
-        await pumpFor(0.2)
-        let afterHold = c.chipTableKeyCount
+        let afterLetters = c.chipTableKeyCount
         await tap(PlazaKeyCode.returnKey)
         await pumpFor(0.4)
         let opened = chat.isOpen, focused = GetFocus() == edit
@@ -185,25 +190,24 @@ extension WindowsSelftest {
         let expectedOpen = c.chatLogLines.isEmpty ? 1 : 2
         await tap(PlazaKeyCode.y)
         await pumpFor(0.2)
+        await tap(PlazaKeyCode.right)
+        await pumpFor(0.2)
         let typed = chat.text, countWhileOpen = c.chipTableKeyCount
         await tap(PlazaKeyCode.escape)
         await pumpFor(0.2)
         let closed = !chat.isOpen, stillOpen = c.isChipTableOpen
         if chat.isOpen { chat.close() }   // a failed Esc must not leave the field open for the checks that follow
-        await tap(PlazaKeyCode.y)
+        await tap(PlazaKeyCode.right)
         await pumpFor(0.2)
-        let afterEarly = c.chipTableKeyCount
-        await pumpFor(1.2)
-        await tap(PlazaKeyCode.y)
-        await pumpFor(0.2)
-        let afterLate = c.chipTableKeyCount
+        let afterClose = c.chipTableKeyCount
         r.add("plaza.chipKeys", opened && focused && hasTable && hasLog == !c.chatLogLines.isEmpty && openDrawn == expectedOpen && closedDrawn == 1
-              && afterTwo == start + 2 && afterHold == start + 3 && typed.lowercased() == "y" && countWhileOpen == afterHold && closed && stillOpen
-              && afterEarly == afterHold && afterLate == afterHold + 1,
-              "Y then N counted \(start) -> \(afterTwo) (expected +2), a 0.9 s hold of N \(afterHold) (expected +1); drawn panels closed \(closedDrawn) (expected the table alone), "
-              + "open \(openDrawn) (expected \(expectedOpen): the table, plus the chat log when it has lines; log \(hasLog), table \(hasTable)); Enter opened the field \(opened) "
-              + "and it has the keyboard \(focused); a typed Y is in the field (\"\(typed)\") and the count stayed \(afterHold) -> \(countWhileOpen); Esc closed the field \(closed), "
-              + "the table stayed \(stillOpen); Y at once after the close \(countWhileOpen) -> \(afterEarly) (expected unchanged), Y after 1.2 s -> \(afterLate) (expected +1)")
+              && afterTwo == start + 2 && afterHold == start + 3 && afterLetters == afterHold && typed.lowercased() == "y" && countWhileOpen == afterHold
+              && closed && stillOpen && afterClose == afterHold + 1,
+              "Right then Left counted \(start) -> \(afterTwo) (expected +2), a 0.9 s hold of Left \(afterHold) (expected +1), Y then N \(afterLetters) (expected +0); "
+              + "drawn panels closed \(closedDrawn) (expected the table alone), open \(openDrawn) (expected \(expectedOpen): the table, plus the chat log when it has lines; "
+              + "log \(hasLog), table \(hasTable)); Enter opened the field \(opened) and it has the keyboard \(focused); a typed Y is in the field (\"\(typed)\") and with Right "
+              + "the count stayed \(afterHold) -> \(countWhileOpen); Esc closed the field \(closed), the table stayed \(stillOpen); Right then counted at once "
+              + "\(countWhileOpen) -> \(afterClose) (expected +1)")
     }
 
     /// plaza.keys, plaza.repeat, plaza.walk, plaza.altAlone, plaza.altGr, plaza.resignReleasesKeys, plaza.imeOff, plaza.click.

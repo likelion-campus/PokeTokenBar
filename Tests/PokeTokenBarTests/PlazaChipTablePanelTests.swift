@@ -147,11 +147,18 @@ final class PlazaChipTablePanelTests: XCTestCase {
     }
 
     /// Whether any two placed frames overlap, except a bubble over a tile (a bubble may cover a neighbour's tiles, §5.7).
+    /// The turn seat's spotlight lies under its own sprite and name, and its plate behind its name: those pairs are meant to overlap.
+    static func isTurnMarkOnItsSeat(_ a: PlazaChipTablePanel.Placed.Item, _ b: PlazaChipTablePanel.Placed.Item) -> Bool {
+        let marks: [PlazaChipTablePanel.Placed.Kind] = [.spot, .namePlate], own: [PlazaChipTablePanel.Placed.Kind] = [.spot, .namePlate, .sprite, .name]
+        return a.seat == b.seat && (marks.contains(a.kind) || marks.contains(b.kind)) && own.contains(a.kind) && own.contains(b.kind)
+    }
+
     private func overlaps(_ items: [PlazaChipTablePanel.Placed.Item]) -> [String] {
         var found: [String] = []
         for (i, a) in items.enumerated() {
             for b in items[(i + 1)...] where PlazaTestGeometry.overlaps(a.frame, b.frame) {
                 if (a.kind == .bubble && b.kind == .tile) || (a.kind == .tile && b.kind == .bubble) { continue }
+                if Self.isTurnMarkOnItsSeat(a, b) { continue }
                 found.append("\(a.kind) \(a.text) \(a.frame) / \(b.kind) \(b.text) \(b.frame)")
             }
         }
@@ -626,6 +633,122 @@ final class PlazaChipTablePanelTests: XCTestCase {
         r.clock.driveForTesting()
         r.clock.driveForTesting()
         XCTAssertFalse(r.panel.isAnimating, "a plaza that is not drawing runs no clock")
+    }
+
+    // MARK: whose turn it is
+
+    /// The seat whose turn it is, and only that one, stands in a spotlight under its sprite with its name on a plate; no seat has either with no
+    /// turn or before the first card.
+    func testTheTurnSeatStandsInASpotlightWithItsNameOnAPlate() async throws {
+        for viewport in [narrow, mid, wide] {
+            for (engine, graphics) in engines() {
+                for n in 2...7 {
+                    for turn in [0, n - 1] {
+                        let tag = "\(Int(viewport.width))x\(Int(viewport.height)) \(engine) n=\(n) turn=\(turn)"
+                        let r = Rig(viewport: viewport, reduceMotion: true, board: Self.board(seats: n, turn: turn, mine: turn == 0 ? Board.Mine(canPass: true, pot: 3, scoreIfTaken: 51) : nil))
+                        _ = r.panel.render(scale: 2, viewport: viewport, graphics: graphics)
+                        let placed = r.panel.placed
+                        let layout = try XCTUnwrap(placed.layout, tag)
+                        let spots = placed.items.filter { $0.kind == .spot }, plates = placed.items.filter { $0.kind == .namePlate }
+                        XCTAssertEqual(spots.map(\.seat), [turn], tag)
+                        XCTAssertEqual(plates.map(\.seat), [turn], tag)
+                        let box = layout.seats[turn].box
+                        let sprite = try XCTUnwrap(placed.items.first { $0.kind == .sprite && $0.seat == turn }, tag).frame
+                        let name = try XCTUnwrap(placed.items.first { $0.kind == .name && $0.seat == turn }, tag).frame
+                        let spot = try XCTUnwrap(spots.first, tag).frame, plate = try XCTUnwrap(plates.first, tag).frame
+                        XCTAssertTrue(spot.minY < sprite.maxY && spot.maxY > sprite.maxY, "\(tag): the spotlight is under the sprite's feet")
+                        XCTAssertEqual(spot.midX, sprite.midX, accuracy: 1, tag)
+                        XCTAssertTrue(PlazaTestGeometry.inside(name, plate), "\(tag): the plate holds the whole name")
+                        XCTAssertTrue(PlazaTestGeometry.inside(plate, box), "\(tag): and stays in its seat")
+                        XCTAssertTrue(PlazaTestGeometry.inside(spot, box, tolerance: 0.51), "\(tag): the spotlight too")
+                    }
+                }
+            }
+        }
+        let none = Rig(viewport: wide, board: Self.board(turn: nil, mine: nil))
+        await Self.settle()
+        XCTAssertTrue(none.panel.placed.items.filter { $0.kind == .spot || $0.kind == .namePlate }.isEmpty, "nobody's turn (a rest)")
+        let countdown = Rig(viewport: wide, board: Self.board(turn: 0, mine: nil, center: .countdown(2)))
+        await Self.settle()
+        XCTAssertTrue(countdown.panel.placed.items.filter { $0.kind == .spot || $0.kind == .namePlate }.isEmpty, "before the first card")
+        XCTAssertFalse(countdown.panel.pulse.isRunning)
+    }
+
+    /// The spotlight breathes on its own slow clock: a beat changes the spotlight's picture and nothing else on the table, and the motion clock
+    /// stays off.
+    func testTheSpotlightBreathesOnItsOwnClock() async throws {
+        let r = Rig(viewport: wide, board: Self.board(seats: 5, turn: 2, mine: nil))
+        await Self.settle()
+        XCTAssertTrue(r.panel.pulse.isRunning)
+        XCTAssertEqual(r.panel.pulse.interval, PlazaChip.turnPulseBeat)
+        XCTAssertFalse(r.panel.isAnimating, "the pulse is not the motion clock")
+        XCTAssertGreaterThanOrEqual(PlazaChip.turnPulseBeat, 0.2, "at most five draws a second")
+        XCTAssertEqual(PlazaChip.turnPulse.first, 1, "the still spotlight is the full one")
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(PlazaChip.turnPulse.min()), 0.5, "it dims, it never goes out")
+        func images() -> [ObjectIdentifier] {
+            r.host.drawings[.chipTable]?.layers.compactMap { if case .image(let image, _) = $0 { ObjectIdentifier(image) } else { nil } } ?? []
+        }
+        var levels = [r.item(.spot)?.text]
+        var before = images()
+        for k in 1...PlazaChip.turnPulse.count {
+            let renders = r.renders
+            r.panel.pulse.driveForTesting()
+            await Self.settle()
+            XCTAssertEqual(r.renders, renders + 1, "beat \(k): one render")
+            levels.append(r.item(.spot)?.text)
+            let after = images()
+            XCTAssertEqual(after.count, before.count, "beat \(k)")
+            XCTAssertEqual(zip(before, after).filter { $0 != $1 }.count, 1, "beat \(k): only the spotlight was drawn again")
+            before = after
+        }
+        XCTAssertEqual(levels, (PlazaChip.turnPulse + [PlazaChip.turnPulse[0]]).map { "\($0)" }, "one level a beat, then round again")
+
+        // The turn goes on to another seat: the pulse keeps its beat; nobody's turn stops it; a turn starts it again; no board stops it.
+        r.model.board = Self.board(seats: 5, turn: 3, mine: nil, step: 5)
+        await Self.settle()
+        XCTAssertTrue(r.panel.pulse.isRunning)
+        XCTAssertEqual(r.panel.placed.items.filter { $0.kind == .spot }.map(\.seat), [3])
+        r.model.board = Self.board(seats: 5, turn: nil, mine: nil, step: 6)
+        await Self.settle()
+        XCTAssertFalse(r.panel.pulse.isRunning, "a rest: nobody to light")
+        r.model.board = Self.board(seats: 5, turn: 0, step: 6)
+        await Self.settle()
+        XCTAssertTrue(r.panel.pulse.isRunning)
+        r.model.board = nil
+        await Self.settle()
+        XCTAssertFalse(r.panel.pulse.isRunning, "the table closed")
+    }
+
+    func testReduceMotionKeepsTheSpotlightStill() async throws {
+        let calm = Rig(viewport: wide, reduceMotion: true, board: Self.board(seats: 5, turn: 2, mine: nil))
+        await Self.settle()
+        XCTAssertFalse(calm.panel.pulse.isRunning, "Reduce Motion runs no pulse")
+        XCTAssertEqual(calm.item(.spot)?.text, "\(PlazaChip.turnPulse[0])", "the spotlight is there, full")
+        let renders = calm.renders
+        calm.panel.pulse.driveForTesting()
+        await Self.settle()
+        XCTAssertEqual(calm.renders, renders)
+        calm.model.board = Self.board(seats: 5, turn: 3, mine: nil, step: 5)
+        await Self.settle()
+        XCTAssertFalse(calm.panel.pulse.isRunning)
+        XCTAssertEqual(calm.panel.placed.items.filter { $0.kind == .spot }.map(\.seat), [3])
+    }
+
+    /// A plaza that is not drawing stops the pulse within two beats, a new board does not start it, and the next render does.
+    func testAPulseNobodyDrewStopsUntilTheNextRender() async throws {
+        let r = Rig(viewport: wide, board: Self.board(seats: 5, turn: 2, mine: nil))
+        await Self.settle()
+        XCTAssertTrue(r.panel.pulse.isRunning)
+        r.hud.isRendering = false
+        r.panel.pulse.driveForTesting()
+        r.panel.pulse.driveForTesting()
+        XCTAssertFalse(r.panel.pulse.isRunning, "a plaza that is not drawing runs no pulse")
+        r.model.board = Self.board(seats: 5, turn: 2, mine: nil, bar: PlazaChipTurnBar.make(left: 11))
+        await Self.settle()
+        XCTAssertFalse(r.panel.pulse.isRunning, "the bar's next second does not start it")
+        r.hud.isRendering = true
+        await Self.settle()
+        XCTAssertTrue(r.panel.pulse.isRunning, "drawn again: it breathes again")
     }
 
     func testABubbleRendersAndCostsNoClock() async throws {

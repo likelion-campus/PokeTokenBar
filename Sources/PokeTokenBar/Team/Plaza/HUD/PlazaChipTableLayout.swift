@@ -154,9 +154,10 @@ struct PlazaChipTableLayout: Equatable {
         let guide = rect(CGRect(x: card.midX - guideW / 2, y: bar.maxY + 0.4 * u, width: guideW, height: guideH))
         let guideEvent = CGRect(x: guide.minX + guidePad, y: guide.minY + guidePad, width: guide.width - 2 * guidePad, height: m.lineSmall)
         let guideTurn = CGRect(x: guideEvent.minX, y: guideEvent.maxY + guideRowGap, width: guideEvent.width, height: turnH)
-        let passRect = rect(CGRect(x: guideTurn.maxX - passW, y: sideBySide ? guideTurn.minY : guideTurn.minY + buttonH + guideRowGap, width: passW, height: buttonH))
-        let takeRect = rect(sideBySide ? CGRect(x: passRect.minX - guideRowGap * 2 - takeW, y: guideTurn.minY, width: takeW, height: buttonH)
-                                       : CGRect(x: guideTurn.maxX - takeW, y: guideTurn.minY, width: takeW, height: buttonH))
+        // Pass is on the left and take on the right, as their keys (Left and Right) are; one above the other, pass is the first.
+        let takeRect = rect(CGRect(x: guideTurn.maxX - takeW, y: sideBySide ? guideTurn.minY : guideTurn.minY + buttonH + guideRowGap, width: takeW, height: buttonH))
+        let passRect = rect(sideBySide ? CGRect(x: takeRect.minX - guideRowGap * 2 - passW, y: guideTurn.minY, width: passW, height: buttonH)
+                                       : CGRect(x: guideTurn.maxX - passW, y: guideTurn.minY, width: passW, height: buttonH))
         let result = rect(deck.union(card).union(pot).union(bar).union(guide).insetBy(dx: -u, dy: -u))
 
         // Tiles: at least as wide as their number plus 4 points, and tall enough for the number and the band under it.
