@@ -44,6 +44,27 @@ final class PlazaChipTests: XCTestCase {
         XCTAssertEqual(fnv1a64(Array(C.deck(seed: 7).prefix(5))), 15456712547112591360)
     }
 
+    /// The first turn is drawn from the seed: every seat gets it for some seed, about equally often, and a seed always gives the same seat.
+    func testTheFirstSeatIsDrawnFromTheSeed() {
+        for n in 2...7 {
+            var counts = Array(repeating: 0, count: n)
+            for seed in UInt64(0)..<7000 {
+                let seat = C.firstSeat(seed: seed, players: n)
+                XCTAssertEqual(seat, C.firstSeat(seed: seed, players: n))
+                counts[seat] += 1
+            }
+            for (seat, count) in counts.enumerated() {
+                XCTAssertEqual(Double(count), 7000 / Double(n), accuracy: 7000 / Double(n) * 0.15, "n=\(n) seat \(seat)")
+            }
+        }
+    }
+
+    /// Pinned on the Mac; the Windows run proves the same seat starts there.
+    func testTheSameSeedStartsTheSameSeatOnEverySystem() {
+        XCTAssertEqual((2...7).map { C.firstSeat(seed: 7, players: $0) }, [1, 1, 1, 3, 1, 5])
+        XCTAssertEqual((2...7).map { C.firstSeat(seed: 0xFFFF_FFFF_FFFF_FFFF, players: $0) }, [1, 0, 1, 1, 3, 2])
+    }
+
     func testStartingChipsFollowThePlayerCount() {
         for n in 2...5 { XCTAssertEqual(C.startingChips(players: n), 11) }
         XCTAssertEqual(C.startingChips(players: 6), 9)

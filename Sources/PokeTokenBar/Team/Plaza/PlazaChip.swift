@@ -145,6 +145,12 @@ extension PlazaChip {
         return a
     }
 
+    /// The seat that plays first, drawn from the seed (the host writes it into `turn` when it locks the game). Integer arithmetic only.
+    static func firstSeat(seed: UInt64, players: Int) -> Int {
+        var g = PlazaSplitMix64(seed: seed ^ 0xF125_7EA7)
+        return players > 1 ? Int(g.next() % UInt64(players)) : 0
+    }
+
     /// The cards nobody sees, ascending.
     static func removed(seed: UInt64) -> [Int] { deck(seed: seed).suffix(highestCard - lowestCard + 1 - cardsInPlay).sorted() }
 
