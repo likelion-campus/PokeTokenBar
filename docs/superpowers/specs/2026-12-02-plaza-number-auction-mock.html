@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>숫자 경매 화면 구도 후보</title>
+<!-- Layout candidates for the fifth plaza minigame (number auction). Sample data and invented names only.
+     Open from a checkout: the font loads from this repository by relative path; Pokémon sprites load at view time from
+     PokeAPI's sprite repository (never committed). Cards, tiles and tables are plain shapes, not final art. -->
+<style>
+  @font-face { font-family: Galmuri11; src: url('../../../Sources/PokeTokenBar/Resources/Plaza/Galmuri11.ttf'); }
+  body { margin: 0; padding: 22px 30px 26px; width: 980px; font-family: -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif; background: #f5f5f7; color: #1d1d1f; }
+  h1 { font-size: 21px; margin: 0 0 4px; }
+  h2 { font-size: 18px; margin: 22px 0 6px; }
+  .sub, .note { color: #444; font-size: 13px; line-height: 1.55; margin: 0 0 10px; }
+  .note { margin: 8px 0 0; }
+  .frame { position: relative; width: 960px; height: 600px; border-radius: 10px; overflow: hidden; background: #14231b; font-family: Galmuri11, sans-serif; color: #f8f8f0; }
+  .felt { position: absolute; border-radius: 50%; background: radial-gradient(ellipse at 50% 45%, #2f7a55 0%, #23603f 60%, #1b4a31 100%); box-shadow: inset 0 0 0 6px #5b3b22, 0 4px 14px rgba(0,0,0,.5); }
+  .abs { position: absolute; }
+  .seat { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 13px; }
+  .seat img.mon { width: 72px; height: 72px; margin-bottom: -8px; image-rendering: pixelated; }
+  .name { font-size: 13px; }
+  .status { font-size: 11px; color: #cfe0e6; }
+  .down { width: 26px; height: 36px; border-radius: 4px; border: 2px solid #fff; background: repeating-linear-gradient(45deg, #2b4f8a 0 4px, #3c66aa 4px 8px); box-shadow: 0 2px 4px rgba(0,0,0,.5); }
+  .strip { display: inline-flex; gap: 1px; }
+  .cell { width: 14px; height: 17px; border-radius: 2px; font-size: 9px; line-height: 17px; text-align: center; background: #fbf8ef; color: #2a2a2a; position: relative; overflow: hidden; }
+  .cell::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: var(--band); }
+  .cell.used { background: rgba(255,255,255,.08); color: transparent; }
+  .cell.used::after { display: none; }
+  .taken { display: inline-flex; gap: 3px; min-height: 20px; }
+  .pt { display: inline-flex; align-items: center; justify-content: center; min-width: 26px; height: 20px; padding: 0 3px; border-radius: 3px; font-size: 11px; box-shadow: 0 1px 2px rgba(0,0,0,.5); }
+  .pt.p { background: #f3d77a; color: #4a3505; }
+  .pt.m { background: #5b3a8c; color: #f1e6ff; }
+  .pcard { position: absolute; width: 92px; height: 126px; border-radius: 10px; border: 3px solid #fff; box-shadow: 0 3px 8px rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; font-size: 40px; }
+  .pcard.p { background: linear-gradient(#fff6d6, #f3d77a); color: #4a3505; }
+  .pcard.m { background: linear-gradient(#e7dcf6, #5b3a8c); color: #2a1450; }
+  .back { position: absolute; width: 52px; height: 72px; border-radius: 6px; border: 2px solid #fff; background: repeating-linear-gradient(45deg, #6b3a2a 0 5px, #82503a 5px 10px); }
+  .bar { display: inline-flex; gap: 3px; align-items: center; }
+  .seg { width: 12px; height: 10px; border-radius: 2px; background: rgba(0,0,0,.4); }
+  .seg.on { background: #f8f8f0; }
+  .guide { font-size: 14px; text-align: center; }
+  .key { display: inline-block; padding: 1px 6px; border-radius: 4px; background: rgba(255,255,255,.16); }
+  .hand { position: absolute; display: flex; gap: 6px; align-items: flex-end; }
+  .card { position: relative; width: 50px; height: 70px; background: #fbf8ef; border: 2px solid #fff; border-radius: 7px; box-shadow: 0 2px 5px rgba(0,0,0,.45); color: #2a2a2a; overflow: hidden; flex: none; }
+  .card .band { position: absolute; left: 0; right: 0; height: 8px; background: var(--band); }
+  .card .band.t { top: 0; } .card .band.b { bottom: 0; }
+  .card .n { position: absolute; left: 0; right: 0; top: 10px; text-align: center; font-size: 20px; }
+  .card img { position: absolute; left: 50%; bottom: 8px; width: 40px; height: 40px; transform: translateX(-50%); image-rendering: pixelated; }
+  .card.sel { width: 72px; height: 100px; transform: translateY(-16px); box-shadow: 0 0 0 3px #ffd76a, 0 4px 10px rgba(0,0,0,.6); }
+  .card.sel .n { font-size: 28px; top: 12px; }
+  .card.sel img { width: 58px; height: 58px; bottom: 14px; }
+  .card.sel .nm { position: absolute; left: 0; right: 0; bottom: 0; height: 13px; font-size: 9px; line-height: 13px; text-align: center; color: #fff; background: var(--band); }
+  .me { position: absolute; display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .me img { width: 84px; height: 84px; image-rendering: pixelated; }
+  .score { font-size: 15px; }
+  .grid { border-collapse: separate; border-spacing: 2px; font-size: 11px; }
+  .grid td { width: 17px; height: 20px; text-align: center; border-radius: 3px; background: #fbf8ef; color: #2a2a2a; }
+  .grid td.used { background: rgba(255,255,255,.08); color: rgba(255,255,255,.25); text-decoration: line-through; }
+  .grid td.lab { background: none; color: #f8f8f0; width: auto; text-align: left; padding-right: 6px; white-space: nowrap; }
+  .grid td.lab img { width: 22px; height: 22px; vertical-align: middle; image-rendering: pixelated; }
+  .row { display: flex; align-items: center; gap: 12px; padding: 7px 14px; border-radius: 8px; background: rgba(0,0,0,.22); font-size: 13px; }
+  .row img { width: 44px; height: 44px; image-rendering: pixelated; }
+  .row .who { width: 92px; }
+  .row .st { width: 74px; display: flex; justify-content: center; }
+  .x { position: relative; }
+  .x::before, .x::after { content: ''; position: absolute; left: -4px; right: -4px; top: 50%; height: 3px; background: #ff6b57; border-radius: 2px; }
+  .x::before { transform: rotate(35deg); } .x::after { transform: rotate(-35deg); }
+  .x { opacity: .75; }
+  .win { box-shadow: 0 0 0 3px #ffd76a, 0 2px 6px rgba(0,0,0,.6) !important; }
+  .big .cell { width: 24px; height: 28px; font-size: 13px; line-height: 28px; }
+  .big .pt { min-width: 34px; height: 26px; font-size: 13px; }
+  .names { display: flex; gap: 12px; margin-top: 6px; }
+  .nm-c { background: #fff; border-radius: 8px; padding: 10px 14px; font-size: 13px; line-height: 1.5; box-shadow: 0 1px 3px rgba(0,0,0,.12); flex: 1; }
+  .nm-c b { font-size: 16px; }
+</style>
+</head>
+<body>
+<h1>숫자 경매: 화면 구도 후보 셋</h1>
+<p class="sub">모두 같은 순간을 그렸습니다. 7라운드, 내 이름은 하늘이고 14를 골라 둔 채 아직 내지 않았습니다. 지아와 민수는 이미 냈고(엎은 카드),
+유진은 고르는 중입니다. 지난 라운드가 모두 꽝이라 +7이 넘어와 이번 +6과 함께 걸렸습니다(합 +13). 상대가 아직 든 숫자 카드와 가져간 점수
+카드는 보이고, 상대의 합계 점수는 보이지 않습니다. 이름은 지어낸 것이고, 카드와 칸은 자리 표시용 도형입니다(최종 그림 아님). 포켓몬 그림은
+볼 때 받아 옵니다.</p>
+
+<h2>① 탁자형 ("싫어요, 아니 좋아요"와 같은 구도)</h2>
+<div class="frame" id="f1"></div>
+<p class="note">탁자에 둘러앉은 느낌이 가장 강합니다. 상대마다 자리 밑에 1~15 칸 줄(쓴 카드는 빈칸)과 가져간 점수 카드가 붙습니다.
+6명이 앉으면 칸 줄이 작아져서, 가장 작은 창에서 숫자가 읽히는지 렌더링으로 확인해야 합니다.</p>
+
+<h2>② 탁자 + 카드표</h2>
+<div class="frame" id="f2"></div>
+<p class="note">"누가 15를 아직 들고 있나"를 오른쪽 표 한 곳에서 세로로 훑어 읽습니다. 수 싸움에는 가장 편하지만, 탁자가 작아지고 표를 보느라
+시선이 왔다 갔다 합니다.</p>
+
+<h2>③ 표형 (탁자 없음)</h2>
+<div class="frame" id="f3"></div>
+<p class="note">사람마다 한 줄이라 6명이어도 칸이 가장 크고 가장 읽기 쉽습니다. 대신 탁자에 앉은 게임 느낌은 가장 약하고, 말풍선을 띄울 자리가
+줄 옆으로 제한됩니다.</p>
+
+<h2>공개 장면 (세 구도 공통, 2.5초)</h2>
+<div class="frame" id="f4" style="height: 300px"></div>
+<p class="note">모두의 카드가 한꺼번에 뒤집힙니다. 12를 낸 지아와 민수는 서로 지워지고(X), 남은 수 가운데 가장 큰 15를 낸 유진이 걸린 +13(+7, +6)을
+가져갑니다. 안내 줄: "유진님이 15로 +13을 가져갔어요 · 12 꽝(지아, 민수)".</p>
+
+<h2>이름 후보</h2>
+<div class="names">
+  <div class="nm-c"><b>1. 겹치면 꽝</b><br>이 게임의 웃음 포인트(같은 수끼리 지워짐)를 그대로 이름으로. "싫어요, 아니 좋아요"처럼 말로 부르기 좋습니다.</div>
+  <div class="nm-c"><b>2. 눈치 경매</b><br>무엇을 하는 게임인지 바로 압니다. 몰래 동시에 낸다는 느낌이 "눈치"에 담깁니다.</div>
+  <div class="nm-c"><b>3. 몰래 한 장</b><br>조작(한 장을 몰래 낸다)을 그대로 말합니다. 가장 짧습니다.</div>
+  <div class="nm-c"><b>4. 숫자 경매</b><br>지금까지 부르던 이름입니다. 가장 평범하고 오해가 없습니다.</div>
+</div>
+
+<script>
+const sprite = id => `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${id}.png`;
+const dex = { 1: '이상해씨', 2: '이상해풀', 3: '이상해꽃', 4: '파이리', 5: '리자드', 6: '리자몽', 7: '꼬부기', 8: '어니부기', 9: '거북왕', 10: '캐터피', 11: '단데기', 12: '버터플', 13: '뿔충이', 14: '딱충이', 15: '독침붕' };
+const band = n => `hsl(${Math.round(140 - (n - 1) / 14 * 140)}, 62%, 42%)`;
+const people = {
+  me:   { name: '하늘', mon: 25, left: [4, 5, 6, 7, 8, 10, 12, 13, 14], taken: [], sel: 14 },
+  jia:  { name: '지아', mon: 133, left: [4, 5, 6, 7, 8, 9, 10, 11, 12], taken: [-5], done: true },
+  minsu:{ name: '민수', mon: 7, left: [3, 5, 6, 7, 8, 9, 10, 11, 12], taken: [4, -2, 10], done: true },
+  yujin:{ name: '유진', mon: 39, left: [4, 5, 6, 7, 9, 10, 12, 14, 15], taken: [1], done: false },
+};
+const sgn = v => v > 0 ? `+${v}` : `−${-v}`;
+const pt = v => `<span class="pt ${v > 0 ? 'p' : 'm'}">${sgn(v)}</span>`;
+const strip = left => `<span class="strip">${Array.from({ length: 15 }, (_, i) => i + 1).map(n => `<span class="cell${left.includes(n) ? '' : ' used'}" style="--band:${band(n)}">${n}</span>`).join('')}</span>`;
+const status = p => p.done ? `<div class="down"></div>` : `<div class="status">고르는 중…</div>`;
+const bar = left => `<span class="bar">${Array.from({ length: 15 }, (_, i) => `<span class="seg${i < left ? ' on' : ''}"></span>`).join('')}</span>`;
+const handCard = (n, sel) => `<div class="card${sel ? ' sel' : ''}" style="--band:${band(n)}"><div class="band t"></div><div class="n">${n}</div><img src="${sprite(n)}">${sel ? `<div class="nm">${dex[n]}</div>` : '<div class="band b"></div>'}</div>`;
+const hand = p => p.left.map(n => handCard(n, n === p.sel)).join('');
+const seat = (p, x, y, w) => `<div class="seat" style="left:${x}px;top:${y}px;width:${w}px"><img class="mon" src="${sprite(p.mon)}"><div class="name">${p.name}</div>${status(p)}${strip(p.left)}<div class="taken">${p.taken.map(pt).join('')}</div></div>`;
+const centre = (x, y) => `
+  <div class="back" style="left:${x - 74}px;top:${y + 26}px"></div><div class="abs" style="left:${x - 78}px;top:${y + 102}px;font-size:11px;color:#cfe0e6">남은 8장</div>
+  <div class="pcard p" style="left:${x + 14}px;top:${y - 6}px;transform:rotate(-6deg);opacity:.9;font-size:30px">+7</div>
+  <div class="pcard p" style="left:${x}px;top:${y}px">+6</div>
+  <div class="abs" style="left:${x + 130}px;top:${y + 38}px;font-size:13px;line-height:1.6">함께 걸림<br><span style="font-size:20px;color:#ffe08a">합 +13</span></div>`;
+const guide = `<span class="key">←→</span> 고르기 · <span class="key">스페이스</span> 내기 · 2명 냈어요`;
+
+document.getElementById('f1').innerHTML = `
+  <div class="felt" style="left:150px;top:96px;width:660px;height:330px"></div>
+  ${seat(people.jia, 18, 160, 250)}
+  ${seat(people.minsu, 355, 0, 250)}
+  ${seat(people.yujin, 692, 160, 250)}
+  ${centre(434, 200)}
+  <div class="abs" style="left:380px;top:342px">${bar(9)} <span style="font-size:13px;margin-left:6px">9</span></div>
+  <div class="abs guide" style="left:280px;top:368px;width:400px">${guide}</div>
+  <div class="me" style="left:28px;top:470px"><img src="${sprite(25)}"><div>하늘<br><span class="score">지금 0점</span></div></div>
+  <div class="hand" style="left:214px;top:488px">${hand(people.me)}</div>`;
+
+const gridRows = [['me', '나'], ['jia'], ['minsu'], ['yujin']].map(([k, label]) => {
+  const p = people[k];
+  return `<tr><td class="lab"><img src="${sprite(p.mon)}"> ${label || p.name}</td>${Array.from({ length: 15 }, (_, i) => i + 1).map(n => `<td class="${p.left.includes(n) ? '' : 'used'}">${n}</td>`).join('')}<td class="lab">${p.taken.map(pt).join(' ')}</td></tr>`;
+}).join('');
+const miniSeat = (p, x, y) => `<div class="seat" style="left:${x}px;top:${y}px;width:110px"><img class="mon" src="${sprite(p.mon)}"><div class="name">${p.name}</div>${status(p)}</div>`;
+document.getElementById('f2').innerHTML = `
+  <div class="felt" style="left:40px;top:70px;width:440px;height:300px"></div>
+  ${miniSeat(people.jia, 0, 150)}
+  ${miniSeat(people.minsu, 205, 6)}
+  ${miniSeat(people.yujin, 420, 150)}
+  ${centre(214, 160)}
+  <div class="abs" style="left:150px;top:304px">${bar(9)} <span style="font-size:13px">9</span></div>
+  <div class="abs" style="left:560px;top:40px;width:380px;font-size:13px">아직 든 카드 (빈칸 = 쓴 카드)</div>
+  <div class="abs" style="left:548px;top:64px"><table class="grid">${gridRows}</table></div>
+  <div class="abs guide" style="left:560px;top:250px;width:370px">${guide}</div>
+  <div class="me" style="left:28px;top:470px"><img src="${sprite(25)}"><div>하늘<br><span class="score">지금 0점</span></div></div>
+  <div class="hand" style="left:214px;top:488px">${hand(people.me)}</div>`;
+
+const row = p => `<div class="row big"><img src="${sprite(p.mon)}"><span class="who">${p.name}</span><span class="st">${status(p)}</span>${strip(p.left)}<span class="taken" style="margin-left:10px">${p.taken.map(pt).join('')}</span></div>`;
+document.getElementById('f3').innerHTML = `
+  ${centre(330, 22)}
+  <div class="abs" style="left:560px;top:58px">${bar(9)} <span style="font-size:13px">9</span></div>
+  <div class="abs guide" style="left:520px;top:88px;width:360px">${guide}</div>
+  <div class="abs" style="left:40px;top:172px;width:880px;display:flex;flex-direction:column;gap:8px">${row(people.jia)}${row(people.minsu)}${row(people.yujin)}</div>
+  <div class="me" style="left:28px;top:470px"><img src="${sprite(25)}"><div>하늘<br><span class="score">지금 0점</span></div></div>
+  <div class="hand" style="left:214px;top:488px">${hand(people.me)}</div>`;
+
+const shown = [['하늘', 25, 14, ''], ['지아', 133, 12, 'x'], ['민수', 7, 12, 'x'], ['유진', 39, 15, 'win']];
+document.getElementById('f4').innerHTML = `
+  <div class="pcard p" style="left:60px;top:70px;transform:rotate(-6deg);font-size:30px">+7</div>
+  <div class="pcard p" style="left:74px;top:80px">+6</div>
+  <div class="abs" style="left:200px;top:24px;display:flex;gap:46px">${shown.map(([name, mon, n, mark]) => `
+    <div style="display:flex;flex-direction:column;align-items:center;gap:6px;font-size:13px"><img src="${sprite(mon)}" style="width:52px;height:52px;image-rendering:pixelated">${name}
+      <div class="card ${mark === 'win' ? 'win' : ''} ${mark === 'x' ? 'x' : ''}" style="--band:${band(n)}"><div class="band t"></div><div class="n">${n}</div><img src="${sprite(n)}"><div class="band b"></div></div></div>`).join('')}</div>
+  <div class="abs guide" style="left:180px;top:236px;width:600px">유진님이 15로 +13을 가져갔어요 · 12 꽝(지아, 민수)</div>`;
+</script>
+</body>
+</html>
