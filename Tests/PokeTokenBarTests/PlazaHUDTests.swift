@@ -571,7 +571,7 @@ final class CanvasKeepingGraphics: PlazaGraphics, @unchecked Sendable {
         c.show()
         let o = try XCTUnwrap(shell.overlays)
         XCTAssertTrue(o.hud === c.hud)
-        XCTAssertEqual(c.hud.panels.map(\.id), [.roster, .drawBoard, .card, .photoFrame, .menu, .gameTitle, .gameCard, .pills, .berryTable, .chipTable, .chatLog, .minimap, .clock, .shortcuts, .backgroundToggle, .nameColorPicker], "bottom first")
+        XCTAssertEqual(c.hud.panels.map(\.id), [.roster, .drawBoard, .card, .photoFrame, .menu, .gameTitle, .gameCard, .pills, .berryTable, .chipTable, .auctionTable, .chatLog, .minimap, .clock, .shortcuts, .backgroundToggle, .nameColorPicker], "bottom first")
         XCTAssertTrue(c.hud.host === shell.panels, "the open window shows the panels")
         XCTAssertEqual(c.hud.renderCounts[.clock], 1, "the clock shows at once")
         await settle()

@@ -136,7 +136,7 @@ struct PlazaCampfireMenu: Equatable {
     }
 }
 
-enum PlazaOverlayContent: Equatable { case none, card(PlazaCardState), board, memberMenu(PlazaMemberMenu), campfireMenu(PlazaCampfireMenu), gameMenu(PlazaGameMenu), berryTable, chipTable }
+enum PlazaOverlayContent: Equatable { case none, card(PlazaCardState), board, memberMenu(PlazaMemberMenu), campfireMenu(PlazaCampfireMenu), gameMenu(PlazaGameMenu), berryTable, chipTable, auctionTable }
 
 extension PlazaOverlayContent {
     /// A game's table: it takes the whole window, shows its own chat and no megaphone banner.
@@ -146,6 +146,7 @@ extension PlazaOverlayContent {
         switch self {
         case .berryTable: .berryTable
         case .chipTable: .chipTable
+        case .auctionTable: .auctionTable
         case .none, .card, .board, .memberMenu, .campfireMenu, .gameMenu: nil
         }
     }

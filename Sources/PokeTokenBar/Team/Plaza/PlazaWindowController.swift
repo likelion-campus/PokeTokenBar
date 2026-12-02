@@ -136,7 +136,7 @@ import Observation
     private let minimap = PlazaMinimapModel()
     /// The panels drawn through the canvas over the scene, bottom first: the countdown/banner/hint pills (above the
     /// overlay) and the clock on the minimap. `setRendering` switches their rendering with the scene's.
-    private(set) lazy var hud: PlazaHUD = PlazaHUD(panels: [rosterPanel, drawPanel] + [boardPanel].compactMap { $0 } + [cardPanel, photoFramePanel, menuPanel, gameTitlePanel, gameCardPanel, pillsPanel, berryPanel, chipPanel, chatLogPanel, minimapPanel, clockPanel, shortcutsPanel, togglePanel, pickerPanel])
+    private(set) lazy var hud: PlazaHUD = PlazaHUD(panels: [rosterPanel, drawPanel] + [boardPanel].compactMap { $0 } + [cardPanel, photoFramePanel, menuPanel, gameTitlePanel, gameCardPanel, pillsPanel, berryPanel, chipPanel, auctionPanel, chatLogPanel, minimapPanel, clockPanel, shortcutsPanel, togglePanel, pickerPanel])
     /// The pictures the roster and the card show (the platform's loaders; a test hands in its own).
     private let iconSource: any PlazaIconSource
     private lazy var rosterPanel = PlazaRosterPanel(model: rosterModel, icons: iconSource)
@@ -190,6 +190,8 @@ import Observation
         return panel
     }()
     private let chipModel = PlazaChipModel()
+    private let auctionModel = PlazaAuctionModel()
+    private lazy var auctionPanel = PlazaAuctionTablePanel(model: auctionModel, chat: tableChat, icons: iconSource)
     /// The Korean species name of a dex number (the card's name); tests hand in a stub.
     private let pokemonName: (Int) async -> String?
     /// The chip game whose pictures and names I asked for (once per game I join), and the lookups in flight.
@@ -1285,6 +1287,8 @@ import Observation
             case .space, .escape: if game.chipPhase(now: clock()) == .over { closeTable(.chipTable) }
             case .up, .down: break
             }
+        case .auctionTable:
+            break   // Task 9 fills the keys; Esc and Space do nothing yet
         }
     }
 
@@ -2069,6 +2073,12 @@ import Observation
         guard let board else { return closeTable(.chipTable) }
         openTable(.chipTable)
         chipModel.board = board
+    }
+    /// The same for the number auction table.
+    func setAuctionBoardForTesting(_ board: PlazaAuctionBoard?) {
+        guard let board else { return closeTable(.auctionTable) }
+        openTable(.auctionTable)
+        auctionModel.board = board
     }
     var chipBoard: PlazaChipBoard? { chipModel.board }
     var isChipTableOpen: Bool { overlayModel.content == .chipTable }
@@ -3401,7 +3411,7 @@ extension PlazaWindowController {
         for (id, bubble) in tableChat.bubbles {
             let key = "\(id) \(bubble.until)"
             live.insert(key)
-            let unplaced = overlayModel.content == .chipTable ? chipPanel.unplaced : berryPanel.unplaced
+            let unplaced = overlayModel.content == .chipTable ? chipPanel.unplaced : overlayModel.content == .auctionTable ? auctionPanel.unplaced : berryPanel.unplaced
             if unplaced[id] == bubble.until, tableCounted.insert(key).inserted { tableChat.miss() }
         }
         tableCounted.formIntersection(live)
@@ -3448,7 +3458,12 @@ extension PlazaWindowController {
     /// whose bubble gets no room is counted by the panel, which is what places bubbles.
     private func tableChatSpoke(_ text: String, by id: String) {
         guard overlayModel.content.isGameTable else { return }
-        let seated = overlayModel.content == .chipTable ? chipModel.board?.seats.contains(where: { $0.id == id }) : berryModel.board?.seats.contains(where: { $0.id == id })
+        let seated: Bool?
+        switch overlayModel.content {
+        case .chipTable: seated = chipModel.board?.seats.contains(where: { $0.id == id })
+        case .auctionTable: seated = auctionModel.board?.seats.contains(where: { $0.id == id })
+        default: seated = berryModel.board?.seats.contains(where: { $0.id == id })
+        }
         if seated == true {
             tableChat.show(text, by: id, at: uptime())
         } else {
@@ -3465,11 +3480,13 @@ extension PlazaWindowController {
         tableClosedGame = tableOpenFor
         berryModel.board = nil
         chipModel.board = nil
+        auctionModel.board = nil
         hud.suppressed = []
         tableChat.clear()
         tableCounted = []
         berryPanel.forgetUnplaced()
         chipPanel.forgetUnplaced()
+        auctionPanel.forgetUnplaced()
         chipLogLinesKey = nil
         if let reduced = tableLogWasReduced { chatLog.isReduced = reduced }
         chatLog.reducedLines = PlazaChatLog.reducedCount

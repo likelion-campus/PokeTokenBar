@@ -31,6 +31,8 @@ struct PlazaAuctionTableLayout: Equatable {
         var stripGap: CGFloat
         /// Where the point cards taken lie, in one row (`PlazaAuctionTableLayout.pieces`).
         var taken: CGRect
+        /// Two players only: where "3 of these are out" lies, under the strip (zero otherwise).
+        var note: CGRect = .zero
     }
 
     var stage: PlazaTableStage
@@ -136,9 +138,9 @@ struct PlazaAuctionTableLayout: Equatable {
         let seconds = max(2.4 * u, m.number15S + 2)
         let bar = rect(CGRect(x: card.midX - segments * u / 2, y: card.maxY + 0.8 * u, width: segments * u + secondsGap * u + seconds,
                               height: max(segmentSize.height * u, m.lineS)))
-        let guideH = 2 * guidePad + 2 * m.lineS + guideRowGap
+        let guideH = 2 * guidePad + 3 * m.lineS + guideRowGap
         let guide = rect(CGRect(x: card.midX - guideWidth * u / 2, y: bar.maxY + 0.4 * u, width: guideWidth * u, height: guideH))
-        let guideEvent = CGRect(x: guide.minX + guidePad, y: guide.minY + guidePad, width: guide.width - 2 * guidePad, height: m.lineS)
+        let guideEvent = CGRect(x: guide.minX + guidePad, y: guide.minY + guidePad, width: guide.width - 2 * guidePad, height: 2 * m.lineS)
         let guideLine = CGRect(x: guideEvent.minX, y: guideEvent.maxY + guideRowGap, width: guideEvent.width, height: m.lineS)
         let result = rect(deck.union(deckCount).union(card).union(carry).union(bar).union(guide).insetBy(dx: -u, dy: -u))
 
@@ -175,11 +177,13 @@ struct PlazaAuctionTableLayout: Equatable {
             let stripH = CGFloat(rows) * cell.height + CGFloat(rows - 1) * stripGap
             // The face-down card gives way to what the strip and the taken row need, down to a line plus 2.
             let head = max(sprite.maxY, name.maxY)
-            let room = box.maxY - head - 3 * gap - stripH - pieceH
+            let noteH = n == 2 ? m.lineS + gap : 0
+            let room = box.maxY - head - 3 * gap - stripH - pieceH - noteH
             let status = CGRect(x: box.minX, y: head + gap, width: box.width, height: min(down, max(snap(m.lineS + 2), room)))
             let strip = CGRect(x: box.midX - stripW / 2, y: status.maxY + gap, width: stripW, height: stripH)
+            let note = n == 2 ? CGRect(x: box.minX, y: strip.maxY + gap, width: box.width, height: m.lineS) : CGRect.zero
             return Seat(box: box, sprite: sprite, name: name, status: status, strip: strip, stripRows: rows, stripGap: stripGap,
-                        taken: CGRect(x: box.minX, y: strip.maxY + gap, width: box.width, height: pieceH))
+                        taken: CGRect(x: box.minX, y: (n == 2 ? note.maxY : strip.maxY) + gap, width: box.width, height: pieceH), note: note)
         }
 
         // My block: the sprite, and right of it the name, the score and the taken row; the played card above.
@@ -306,7 +310,7 @@ struct PlazaAuctionTableLayout: Equatable {
         case .seatWindow:
             for s in seats {
                 guard Self.within(s.box, window) else { return false }
-                for part in [s.sprite, s.name, s.status, s.strip, s.taken] where !Self.within(part, s.box) { return false }
+                for part in [s.sprite, s.name, s.status, s.strip, s.taken] + (s.note == .zero ? [] : [s.note]) where !Self.within(part, s.box) { return false }
             }
         case .seatCentre:
             // A box is a container, not a plate: it may touch the middle's plates (its strip is narrower than it).

@@ -90,14 +90,14 @@ private struct NoSprites: PlazaSpriteFetching {
         XCTAssertEqual(subs.map { String(describing: type(of: $0)) },
                        ["SKView", "PlazaPanelHostView", "PlazaPanelHostView", "PlazaPanelHostView", "PlazaPanelHostView", "PlazaPanelHostView",
                         "PlazaPanelHostView", "PlazaPanelHostView", "PlazaPanelHostView", "PlazaPanelHostView",
-                        "PlazaPanelHostView", "PlazaPanelHostView", "PlazaPanelHostView", "PlazaPanelHostView", "PlazaPanelHostView", "PlazaPanelHostView", "PlazaPanelHostView", "PlazaPanelHostView", "NSView"],
+                        "PlazaPanelHostView", "PlazaPanelHostView", "PlazaPanelHostView", "PlazaPanelHostView", "PlazaPanelHostView", "PlazaPanelHostView", "PlazaPanelHostView", "PlazaPanelHostView", "PlazaPanelHostView", "NSView"],
                        "bottom first, as show() added them; the photo frame's, the menu's and the pills' hosts right above the overlay, the minimap's, the clock's, the guide's, the toggle's and the picker's hosts where their hosting views were")
-        guard subs.count == 19 else { return }
+        guard subs.count == 20 else { return }
         XCTAssertEqual(subs.compactMap { ($0 as? PlazaPanelHostView)?.panelID },
-                       [.roster, .drawBoard, .board, .card, .photoFrame, .menu, .gameTitle, .gameCard, .pills, .berryTable, .chipTable, .chatLog, .minimap, .clock, .shortcuts, .backgroundToggle, .nameColorPicker])
-        XCTAssertTrue(subs[18] === chat.view, "the chat field's bar is on top")
+                       [.roster, .drawBoard, .board, .card, .photoFrame, .menu, .gameTitle, .gameCard, .pills, .berryTable, .chipTable, .auctionTable, .chatLog, .minimap, .clock, .shortcuts, .backgroundToggle, .nameColorPicker])
+        XCTAssertTrue(subs[19] === chat.view, "the chat field's bar is on top")
         for v in subs.dropFirst() { XCTAssertFalse(v.translatesAutoresizingMaskIntoConstraints) }
-        let named = ["roster", "drawBoard", "board", "card", "photoFrame", "menu", "gameTitle", "gameCard", "pills", "berryTable", "chipTable", "chatLog", "map", "clock", "shortcuts", "toggle", "colorPicker", "chatBar"]
+        let named = ["roster", "drawBoard", "board", "card", "photoFrame", "menu", "gameTitle", "gameCard", "pills", "berryTable", "chipTable", "auctionTable", "chatLog", "map", "clock", "shortcuts", "toggle", "colorPicker", "chatBar"]
         var names = [ObjectIdentifier(container): "container"]
         for (i, n) in named.enumerated() { names[ObjectIdentifier(subs[i + 1])] = n }
         func installed() -> (between: [String], own: Set<String>) {
@@ -142,6 +142,8 @@ private struct NoSprites: PlazaSpriteFetching {
             "berryTable.leading = container.leading + 0", "berryTable.trailing = container.trailing + 0",
             "chipTable.top = container.top + 0", "chipTable.bottom = container.bottom + 0",
             "chipTable.leading = container.leading + 0", "chipTable.trailing = container.trailing + 0",
+            "auctionTable.top = container.top + 0", "auctionTable.bottom = container.bottom + 0",
+            "auctionTable.leading = container.leading + 0", "auctionTable.trailing = container.trailing + 0",
         ]
         XCTAssertEqual(installed().between, expected.sorted())
         XCTAssertTrue(installed().own.isSuperset(of: ["chatBar.width = \(String(format: "%g", PlazaChatLog.width))"]),
@@ -289,7 +291,7 @@ private struct NoSprites: PlazaSpriteFetching {
         let shell = PlazaMacWindow(autosaveName: name, front: { _ in XCTFail("this test never brings a window forward") })
         shell.open(stage: scene.stage, title: "t", overlays: c.overlayBindings)
         let subs = try XCTUnwrap(shell.windowForTesting?.contentView).subviews
-        guard subs.count == 19 else { return XCTFail("\(subs)") }
+        guard subs.count == 20 else { return XCTFail("\(subs)") }
         func state() -> [Bool] { [c.isChatLogExpanded, c.areShortcutsFolded, c.isBackgroundHidden, c.isNameColorPickerOpen] }
         func click(_ id: PlazaPanelID, _ point: (CGRect) -> CGPoint) throws {
             // A click on the panel's host view: the HUD's frame for the panel, the point in it, down and up through the host.

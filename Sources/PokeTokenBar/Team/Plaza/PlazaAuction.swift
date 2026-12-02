@@ -6,6 +6,9 @@ enum PlazaAuction {
     /// The reveal scene: the flip, when the point card starts to fly and how long it flies.
     static let flipAnimation: TimeInterval = 0.3, flyStart: TimeInterval = 0.8, flyAnimation: TimeInterval = 0.4
 
+    /// How the point cards are drawn. PLACEHOLDER until the owner's pick (Task 11): the plain panel card.
+    static let pointArt: PlazaAuctionPointArt = .plain
+
     /// A point card's label: "+8", "-3". The hyphen is ASCII: the body font (Galmuri14) has no U+2212.
     static func label(_ v: Int) -> String { v > 0 ? "+\(v)" : "-\(-v)" }
 

@@ -577,6 +577,31 @@ extension L {
     func plazaChipTieBanner(names: [String]) -> String { "🏆 \(plazaChipGameName) 공동 1등: \(names.joined(separator: " · "))" }
     /// The count piece of a taken row that is too narrow for every point card: "+4" then "외 3장" (the cards after the first).
     func plazaAuctionTakenMore(_ n: Int) -> String { "외 \(n)장" }
+    var plazaAuctionGameName: String { "숫자 경매" }
+    var plazaAuctionPickGuide: String { "←→ 고르기 · ↑ 내기" }
+    var plazaAuctionPicking: String { "고르는 중…" }
+    func plazaAuctionDeckLeft(_ n: Int) -> String { "남은 \(n)장" }
+    /// The note beside the pot's point card while cards are carried over: their sum, as a point label.
+    func plazaAuctionCarried(sum: Int) -> String { "함께 걸림 · 합 \(PlazaAuction.label(sum))" }
+    func plazaAuctionMyScore(_ n: Int) -> String { "지금 \(n)점" }
+    var plazaAuctionRemovedNote: String { "이 가운데 3장은 빠져 있어요" }
+    var plazaAuctionAway: String { "자리 비움" }
+    var plazaAuctionLeft: String { "나감" }
+    /// VoiceOver: "지아 · 카드 9장 · 가져감 +4 -2 · 냈어요"; what is empty is left out.
+    func plazaAuctionSeatLabel(name: String, held: Int, taken: [Int], played: Bool) -> String {
+        var parts = [name, "카드 \(held)장"]
+        if !taken.isEmpty { parts.append("가져감 " + taken.map(PlazaAuction.label).joined(separator: " ")) }
+        if played { parts.append("냈어요") }
+        return parts.joined(separator: " · ")
+    }
+    /// VoiceOver: "걸린 점수 카드 +6 +7 · 합 +13".
+    func plazaAuctionPotLabel(_ pot: [Int]) -> String {
+        "걸린 점수 카드 " + pot.map(PlazaAuction.label).joined(separator: " ") + " · 합 " + PlazaAuction.label(pot.reduce(0, +))
+    }
+    /// VoiceOver: "14 딱충이, 고름" (the name once its picture is known; "고름" for the selected card).
+    func plazaAuctionHandLabel(card: Int, name: String?, selected: Bool) -> String {
+        (name.map { "\(card) \($0)" } ?? "\(card)") + (selected ? ", 고름" : "")
+    }
     var plazaGameUnknownName: String { "새 미니게임" }
     func plazaGameRules(_ kind: PlazaGameKind) -> [String] {
         switch kind {
