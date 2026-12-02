@@ -50,7 +50,7 @@ struct PlazaChipBoard: Equatable {
     var seats: [Seat]
     var center: Center
     var turn: Int?
-    var bar: PlazaChipTurnBar?
+    var bar: PlazaTableBar?
     var mine: Mine?
     var chatOpen: Bool
     var note: String?
@@ -95,7 +95,7 @@ struct PlazaChipBoard: Equatable {
     let pulse: PlazaAnimationClock
     private var observer: PlazaChangeObserver?
 
-    private static let gold = PlazaColor(hex: 0xFFD76A)
+    private static let gold = PlazaTablePlate.gold
     private static let ink = PlazaColor(hex: 0x2A2A2A)
     private static let guideColor = PlazaColor(srgbRed: 41 / 255, green: 88 / 255, blue: 104 / 255, alpha: 0.95)
 
@@ -319,47 +319,18 @@ struct PlazaChipBoard: Equatable {
     private let tablePictures = PlazaPanelPictures()
     private let bubbleBoard = PlazaTableBubbleBoard()
 
-    /// Drawing in top-left coordinates into a canvas of `size` (the canvas's own origin is at the bottom).
-    @MainActor private struct Ink {
-        let canvas: any PlazaCanvas
-        let size: CGSize
-
-        func flip(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: size.height - r.maxY, width: r.width, height: r.height) }
-        func fill(_ r: CGRect, _ color: PlazaColor, radius: CGFloat = 0) {
-            canvas.setFillColor(color)
-            if radius > 0 { canvas.fillRoundedRect(flip(r), radius: radius) } else { canvas.fill(flip(r)) }
-        }
-        func stroke(_ r: CGRect, _ color: PlazaColor, radius: CGFloat, width: CGFloat) {
-            canvas.setStrokeColor(color)
-            canvas.strokeRoundedRect(flip(r), radius: radius, lineWidth: width)
-        }
-        func ellipse(_ r: CGRect, _ color: PlazaColor) {
-            canvas.setFillColor(color)
-            canvas.fillEllipse(in: flip(r))
-        }
-        /// A line whose box has its top-left corner at (`x`, `y`), `magnify` times as big (a pixel font, so no smoothing).
-        func text(_ line: PlazaTextLine, _ m: PlazaFontMetrics, x: CGFloat, y: CGFloat, color: PlazaColor, outline: Bool = false, magnify: CGFloat = 1) {
-            let lineH = (m.ascender - m.descender).rounded()
-            canvas.saveState()
-            canvas.translate(x: x, y: size.height - y - lineH * magnify)
-            if magnify != 1 {
-                canvas.scale(x: magnify, y: magnify)
-                canvas.setShouldAntialias(false)
-                canvas.setShouldSmoothFonts(false)
-            }
-            PlazaTableArt.drawText(line, at: CGPoint(x: 0, y: -m.descender), color: color, outline: outline, on: canvas)
-            canvas.restoreState()
-        }
-    }
-
     /// What one render collects: the layers, the VoiceOver items and the placed frames.
     @MainActor private final class Scene {
         let scale: CGFloat, graphics: any PlazaGraphics, pictures: PlazaPanelPictures
         let text: any PlazaTextEngine
+        let tt: PlazaTableText
         let l = L(.ko)
-        let small = PlazaFont.plaza(.small), body = PlazaFont.plaza(.body)
-        let ms: PlazaFontMetrics, mb: PlazaFontMetrics
-        let lineS: CGFloat, lineB: CGFloat
+        var small: PlazaFont { tt.small }
+        var body: PlazaFont { tt.body }
+        var ms: PlazaFontMetrics { tt.ms }
+        var mb: PlazaFontMetrics { tt.mb }
+        var lineS: CGFloat { tt.lineS }
+        var lineB: CGFloat { tt.lineB }
         let u: CGFloat
         var layers: [PlazaPanelLayer] = []
         var access: [PlazaAccessibilityItem] = []
@@ -371,19 +342,16 @@ struct PlazaChipBoard: Equatable {
             self.pictures = pictures
             self.u = u
             text = graphics.text
-            ms = text.metrics(small)
-            mb = text.metrics(body)
-            lineS = (ms.ascender - ms.descender).rounded()
-            lineB = (mb.ascender - mb.descender).rounded()
+            tt = PlazaTableText(text)
         }
 
         func snap(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
 
         /// One picture of `frame`'s size, drawn once per `key` (the key does not name the place, so a moving picture is drawn once).
-        func part(_ key: String, _ frame: CGRect, _ draw: (Ink) -> Void) {
+        func part(_ key: String, _ frame: CGRect, _ draw: (PlazaTableInk) -> Void) {
             guard frame.width > 0, frame.height > 0 else { return }
             if let image = pictures.picture("\(key) \(frame.size) \(scale)", size: frame.size, scale: scale, graphics: graphics, { canvas in
-                draw(Ink(canvas: canvas, size: frame.size))
+                draw(PlazaTableInk(canvas: canvas, size: frame.size))
             }) { layers.append(.image(image, frame: frame)) }
         }
 
@@ -391,11 +359,9 @@ struct PlazaChipBoard: Equatable {
             placed.items.append(Placed.Item(kind: kind, seat: seat, text: text, frame: frame, textWidth: width))
         }
 
-        func line(_ s: String, _ font: PlazaFont) -> PlazaTextLine { text.line(s, font: font) }
-        func words(_ s: String, width: CGFloat) -> [String] { PlazaTableArt.wordLines(s, width: width) { text.line($0, font: small).width } }
-        func fit(_ s: String, width: CGFloat, _ font: PlazaFont? = nil) -> (text: String, line: PlazaTextLine) {
-            PlazaTableArt.fitName(s, width: max(0, width), text: text, font: font ?? small)
-        }
+        func line(_ s: String, _ font: PlazaFont) -> PlazaTextLine { tt.line(s, font) }
+        func words(_ s: String, width: CGFloat) -> [String] { tt.words(s, width: width) }
+        func fit(_ s: String, width: CGFloat, _ font: PlazaFont? = nil) -> (text: String, line: PlazaTextLine) { tt.fit(s, width: width, font) }
     }
 
     private var chipKey: String { "\(art) \(identity(model.chip))" }
@@ -527,7 +493,7 @@ struct PlazaChipBoard: Equatable {
     // MARK: the chip
 
     /// The chip in `r`: the item picture once loaded when the art is one, else the disc (an item still on its way, or never fetched).
-    private func drawChip(_ ink: Ink, _ r: CGRect, scale: CGFloat) {
+    private func drawChip(_ ink: PlazaTableInk, _ r: CGRect, scale: CGFloat) {
         if case .item = art, let image = model.chip {
             PlazaTableArt.drawFitted(image, in: ink.flip(r), on: ink.canvas, scale: scale)
             return
@@ -586,55 +552,19 @@ struct PlazaChipBoard: Equatable {
     /// The card, face (다): a colour band top and bottom (by size, 3 green to 35 red), the number, the Pokémon of that dex number and its name in
     /// the bottom band. Without the picture it is the number and the bands, the number larger.
     private func drawCard(_ s: Scene, _ n: Int, widthScale: CGFloat = 1, in frame: CGRect) {
-        let face = sprite(Self.mon(n))
-        let name = face == nil ? nil : model.names[n]
+        let picture = sprite(Self.mon(n))
+        let name = picture == nil ? nil : model.names[n]
         let margin: CGFloat = 3
         let outer = frame.insetBy(dx: -margin, dy: -margin)
-        // The geometry first (it is the same for every picture of this card size): border, bands, the number and the room left for the Pokémon.
-        let size = frame.size
-        let r = CGRect(x: margin, y: margin, width: size.width, height: size.height)
-        let border = max(1, (size.width * 0.04).rounded()), radius = size.width * 0.12
-        let inner = r.insetBy(dx: border, dy: border)
-        let topBand = max(4, (inner.height * 0.1).rounded()), bottomBand = name == nil ? topBand : s.lineS + 2
-        let number = s.line("\(n)", s.body)
-        let room = inner.height - topBand - bottomBand - 2
-        // With the picture the number, the picture and the name band are evenly spaced: `air` above the number, below it and below the picture.
-        var k: CGFloat = 1
-        for candidate: CGFloat in [3, 2, 1] where number.width * candidate <= inner.width - 4
-            && s.lineB * candidate * (1 + 3 * PlazaChipTableLayout.cardNumberAir) <= (face == nil ? room : room * 0.5) { k = candidate; break }
-        let numberH = s.lineB * k
-        let air = face == nil ? 0 : max(2, (numberH * PlazaChipTableLayout.cardNumberAir).rounded())
-        let numberY = face == nil ? inner.minY + topBand + 1 + (room - numberH) / 2 : inner.minY + topBand + air
-        s.part("card \(n) \(identity(face)) \(name ?? "") \(widthScale)", outer) { ink in
-            ink.canvas.saveState()
-            ink.canvas.translate(x: outer.width / 2, y: 0)
-            ink.canvas.scale(x: widthScale, y: 1)
-            ink.canvas.translate(x: -outer.width / 2, y: 0)
-            ink.canvas.setShadow(PlazaShadow(offset: CGSize(width: 0, height: -0.25 * s.u * s.scale), blur: 0.6 * s.u * s.scale, color: PlazaColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.45)))
-            ink.fill(r, .white, radius: radius)
-            ink.canvas.setShadow(nil)
-            ink.fill(inner, PlazaColor(hex: 0xFBF8EF), radius: max(0, radius - border))
-            ink.stroke(inner.insetBy(dx: 0.5, dy: 0.5), PlazaColor(hex: 0xD9D2BF), radius: max(0, radius - border), width: 1)
-            let band = PlazaChip.bandColor(n)
-            ink.canvas.saveState()
-            ink.canvas.clip(toRoundedRect: ink.flip(inner), radius: max(0, radius - border))
-            ink.fill(CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: topBand), band)
-            ink.fill(CGRect(x: inner.minX, y: inner.maxY - bottomBand, width: inner.width, height: bottomBand), band)
-            ink.canvas.restoreState()
-            if let face {
-                let top = numberY + numberH + air, bottom = inner.maxY - bottomBand - air
-                if bottom - top > 4 { PlazaTableArt.drawFitted(face, in: ink.flip(CGRect(x: inner.minX + 1, y: top, width: inner.width - 2, height: bottom - top)), on: ink.canvas, scale: s.scale) }
-            }
-            ink.text(number, s.mb, x: inner.midX - number.width * k / 2, y: numberY, color: Self.ink, magnify: k)
-            if let name {
-                let fitted = s.fit(name, width: inner.width - 2)
-                ink.text(fitted.line, s.ms, x: inner.midX - fitted.line.width / 2, y: inner.maxY - bottomBand + (bottomBand - s.lineS) / 2, color: .white)
-            }
-            ink.canvas.restoreState()
+        // The geometry first (it is the same for every picture of this card size).
+        let face = PlazaCardFace.face(n, size: frame.size, margin: margin, picture: picture != nil, name: name != nil, text: s.tt)
+        s.part("card \(n) \(identity(picture)) \(name ?? "") \(widthScale)", outer) { ink in
+            PlazaCardFace.draw(n, face, band: PlazaChip.bandColor(n), picture: picture, name: name, widthScale: widthScale,
+                               u: s.u, scale: s.scale, on: ink, text: s.tt)
         }
         if widthScale == 1 {   // the settled card (not one flying or unfolding): what the tests read
-            s.placed.cardBandBottom = frame.minY + (inner.minY - margin) + topBand
-            s.placed.cardNumber = CGRect(x: frame.midX - number.width * k / 2, y: frame.minY + (numberY - margin), width: number.width * k, height: numberH)
+            s.placed.cardBandBottom = frame.minY + (face.inner.minY - margin) + face.topBand
+            s.placed.cardNumber = CGRect(x: frame.midX - face.number.width / 2, y: frame.minY + (face.number.minY - margin), width: face.number.width, height: face.number.height)
         }
     }
 
@@ -664,16 +594,13 @@ struct PlazaChipBoard: Equatable {
         s.place(.pot, countText, pot, width: max(label.line.width, rowW))
     }
 
-    private func drawBar(_ s: Scene, _ bar: PlazaChipTurnBar, layout: PlazaChipTableLayout) {
+    private func drawBar(_ s: Scene, _ bar: PlazaTableBar, layout: PlazaChipTableLayout) {
         let u = s.u
         let segW = PlazaChipTableLayout.segmentSize.width * u, gap = PlazaChipTableLayout.segmentGap * u, segH = PlazaChipTableLayout.segmentSize.height * u
-        let total = CGFloat(PlazaChip.turnSegments) * segW + CGFloat(PlazaChip.turnSegments - 1) * gap
+        let total = CGFloat(PlazaTableBar.segments) * segW + CGFloat(PlazaTableBar.segments - 1) * gap
         let strip = CGRect(x: layout.bar.minX, y: layout.bar.minY, width: min(total, layout.bar.width), height: layout.bar.height)
         s.part("bar \(bar.lit) \(bar.low)", strip) { ink in
-            for i in 0..<PlazaChip.turnSegments {
-                let r = CGRect(x: CGFloat(i) * (segW + gap), y: (strip.height - segH) / 2, width: segW, height: segH)
-                ink.fill(r, i < bar.lit ? (bar.low ? PlazaColor(hex: 0xFF6B57) : PlazaColor(hex: 0xF8F8F0)) : PlazaColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.35), radius: 1)
-            }
+            bar.draw(on: ink, segment: CGSize(width: segW, height: segH), gap: gap)
         }
         s.place(.bar, "\(bar.lit)", strip)
         guard bar.low else { return }
@@ -748,94 +675,29 @@ struct PlazaChipBoard: Equatable {
     // MARK: the plate (the countdown and the result)
 
     private func drawPlate(_ s: Scene, board: PlazaChipBoard, layout: PlazaChipTableLayout) {
-        let l = s.l, area = layout.result, u = s.u
-        let platePad = max(4, (0.9 * u).rounded()), inner = area.width - 2 * platePad
-        // The head is the game's name, in the body font when it fits and the small one when it does not; it is never shortened here.
+        let l = s.l
+        let content: PlazaTablePlate.Content
+        switch board.center {
+        case .countdown(let n): content = .countdown(n, note: l.plazaChipCountdownNote)
+        case .result(let lines): content = .result(lines)
+        case .playing: return
+        }
         let name = l.plazaChipGameName
-        let headFont = s.line(name, s.body).width <= inner ? s.body : s.small
-        let headMetrics = headFont == s.body ? s.mb : s.ms
-        let headH = (headMetrics.ascender - headMetrics.descender).rounded()
-        let head = s.fit(name, width: inner, headFont)
-        let textTop = platePad + headH + 3, room = area.height - platePad - textTop
-
-        struct Row { var piece: String, line: PlazaTextLine, color: PlazaColor, magnify: CGFloat, group: Int, body: Bool }
-        func rowHeight(_ r: Row) -> CGFloat { r.magnify > 1 ? s.lineB * r.magnify : (r.body ? s.lineB : s.lineS) }
-        func wrapped(_ text: String, _ color: PlazaColor, group: Int, body: Bool) -> [Row] {
-            let font = body ? s.body : s.small
-            return PlazaTableArt.wordLines(text, width: inner) { s.line($0, font).width }.map { piece in
-                let f = s.fit(piece, width: inner, font)
-                return Row(piece: f.text, line: f.line, color: color, magnify: 1, group: group, body: body)
-            }
-        }
-        var groups: [[Row]] = []
-        var groupTexts: [String] = []
-        var isResult = false
-        func total() -> CGFloat { groups.flatMap { $0 }.map(rowHeight).reduce(0, +) }
-        func build(body: Bool) {
-            switch board.center {
-            case .countdown(let n):
-                let note = wrapped(l.plazaChipCountdownNote, .white, group: 1, body: body)
-                let digit = s.line("\(n)", s.body)
-                let others = note.map(rowHeight).reduce(0, +)
-                let k = [CGFloat(3), 2].first { others + s.lineB * $0 <= room && digit.width * $0 <= inner } ?? 1
-                groups = [[Row(piece: "\(n)", line: digit, color: Self.gold, magnify: k, group: 0, body: true)], note]
-                groupTexts = ["\(n)", l.plazaChipCountdownNote]
-            case .result(let lines):
-                isResult = true
-                groups = lines.enumerated().map { wrapped($1, $0 == 0 ? Self.gold : .white, group: $0, body: body) }
-                groupTexts = lines
-            case .playing: break
-            }
-        }
-        build(body: true)
-        if total() > room { build(body: false) }   // the body font where it fits, else the small one
-        guard !groups.isEmpty else { return }
-        // Too little room: a result sheds from the bottom of its middle (the removed line, then the ranks), then its headline; its close hint never.
-        while total() > room, groups.count > 1 {
-            if isResult, groups.count > 2 {
-                groups.remove(at: groups.count - 2)
-                groupTexts.remove(at: groupTexts.count - 2)
-            } else if isResult {
-                groups.remove(at: 0)
-                groupTexts.remove(at: 0)
-            } else {
-                groups.removeLast()
-                groupTexts.removeLast()
-            }
-        }
-        let rows = groups.flatMap { $0 }
-        // The plate is as big as its content (never bigger than the middle's room), centred in it.
-        let contentW = min(area.width, max(head.line.width, rows.map { $0.line.width * $0.magnify }.max() ?? 0) + 2 * platePad)
-        let contentH = min(area.height, textTop + total() + platePad)
-        let plate = CGRect(x: s.snap(area.midX - contentW / 2), y: s.snap(area.midY - contentH / 2), width: ceil(contentW * s.scale) / s.scale, height: ceil(contentH * s.scale) / s.scale)
-        let innerW = plate.width - 2 * platePad
+        let laid = PlazaTablePlate.lay(head: name, content, in: layout.result, u: s.u, scale: s.scale, text: s.tt)
+        guard !laid.isEmpty else { return }
+        let plate = laid.plate, platePad = laid.pad, innerW = laid.innerWidth
         s.placed.plate = plate
-        var frames: [CGRect] = []
-        var y = textTop
-        for r in rows {
-            frames.append(CGRect(x: platePad + (innerW - r.line.width * r.magnify) / 2, y: y, width: r.line.width * r.magnify, height: rowHeight(r)))
-            y += rowHeight(r)
-        }
-        let key = "plate \(name) \(head.text) \(rows.map(\.piece)) \(rows.map(\.magnify)) \(rows.map(\.body)) \(isResult)"
-        s.part(key, plate) { ink in
-            ink.canvas.setShadow(PlazaShadow(offset: CGSize(width: 0, height: -0.6 * u * s.scale), blur: 1.6 * u * s.scale, color: PlazaColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.45)))
-            ink.fill(CGRect(origin: .zero, size: plate.size).insetBy(dx: 0.6 * u, dy: 0.6 * u), PlazaColor(srgbRed: 41 / 255, green: 88 / 255, blue: 104 / 255, alpha: 0.94), radius: 1.2 * u)
-            ink.canvas.setShadow(nil)
-            ink.text(head.line, headMetrics, x: platePad + (innerW - head.line.width) / 2, y: platePad, color: PlazaColor(hex: 0xF8F8F0))
-            for (k, row) in rows.enumerated() {
-                ink.text(row.line, row.magnify > 1 || row.body ? s.mb : s.ms, x: frames[k].minX, y: frames[k].minY, color: row.color, magnify: row.magnify)
-            }
-        }
-        let headFrame = CGRect(x: plate.minX + platePad + (innerW - head.line.width) / 2, y: plate.minY + platePad, width: head.line.width, height: headH)
-        s.place(.plateHead, head.text, headFrame, width: head.line.width)
+        s.part(laid.key, plate) { ink in PlazaTablePlate.draw(laid, on: ink, text: s.tt) }
+        let headFrame = CGRect(x: plate.minX + platePad + (innerW - laid.headWidth) / 2, y: plate.minY + platePad, width: laid.headWidth, height: laid.headHeight)
+        s.place(.plateHead, laid.head, headFrame, width: laid.headWidth)
         s.access.append(PlazaAccessibilityItem(frame: headFrame, role: .staticText, label: name))
-        for (k, row) in rows.enumerated() {
-            s.place(.plateRow, row.piece, frames[k].offsetBy(dx: plate.minX, dy: plate.minY), width: row.line.width * row.magnify)
+        for row in laid.rows {
+            s.place(.plateRow, row.piece, row.frame.offsetBy(dx: plate.minX, dy: plate.minY), width: row.frame.width)
         }
-        for (g, group) in groups.enumerated() {
-            let indices = rows.indices.filter { rows[$0].group == group.first?.group }
+        for (g, group) in laid.groups.enumerated() {
+            let indices = laid.rows.indices.filter { laid.rows[$0].group == group }
             guard let first = indices.first, let last = indices.last else { continue }
-            s.access.append(PlazaAccessibilityItem(frame: frames[first].union(frames[last]).offsetBy(dx: plate.minX, dy: plate.minY), role: .staticText, label: groupTexts[g]))
+            s.access.append(PlazaAccessibilityItem(frame: laid.rows[first].frame.union(laid.rows[last].frame).offsetBy(dx: plate.minX, dy: plate.minY), role: .staticText, label: laid.groupTexts[g]))
         }
     }
 

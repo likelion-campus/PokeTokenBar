@@ -19,8 +19,6 @@ enum PlazaChip {
     static func chipPicture(_ item: PlazaImage) -> PlazaImage? {
         PlazaThrowItems.trimmed(item.pixels).map { PlazaImage(bitmap: PlazaThrowItems.swapped($0, chipOutline)) }
     }
-    /// The turn bar: one segment per second of `turnSeconds`, red (with the seconds as a number) from `lowSegments` lit.
-    static let turnSegments = 15, lowSegments = 5
 
     /// What the screen shows beyond the rules; each is one designer's call, so changing it costs one line (spec §13).
     /// `seatScore` (an opponent's points on its seat while the game runs) is off on the user's word of 2026-12-02; my own points always show.
@@ -28,18 +26,8 @@ enum PlazaChip {
         static let seatScore = false, scoreIfTaken = true, neighbourRim = true, compressRuns = true, emptyPot = true, removedCards = true
     }
 
-    /// The colour of a card's bands: hue `140 - (n - 3) / 32 * 140` (3 green, 35 red) at 62 % saturation and 42 % lightness, in whole sRGB bytes
-    /// so every system draws the same one.
-    static func bandColor(_ n: Int) -> PlazaColor {
-        let t = Double(min(max(n, lowestCard), highestCard) - lowestCard) / Double(highestCard - lowestCard)
-        let hue = (140 - t * 140) / 60, saturation = 0.62, lightness = 0.42
-        let chroma = (1 - abs(2 * lightness - 1)) * saturation
-        let x = chroma * (1 - abs(hue.truncatingRemainder(dividingBy: 2) - 1))
-        let (r, g, b): (Double, Double, Double) = hue < 1 ? (chroma, x, 0) : hue < 2 ? (x, chroma, 0) : (0, chroma, x)
-        let m = lightness - chroma / 2
-        func byte(_ v: Double) -> UInt32 { UInt32(((v + m) * 255).rounded()) }
-        return PlazaColor(hex: byte(r) << 16 | byte(g) << 8 | byte(b))
-    }
+    /// The colour of a card's bands: 3 green, 35 red (`PlazaCardFace.bandColor`).
+    static func bandColor(_ n: Int) -> PlazaColor { PlazaCardFace.bandColor(n, in: lowestCard...highestCard) }
 
     /// The cards in ascending runs of consecutive numbers: `[27, 12, 14, 13]` is `[[12, 13, 14], [27]]`.
     static func runs(_ cards: [Int]) -> [[Int]] {
@@ -330,23 +318,4 @@ extension PlazaChip {
 extension PlazaGameKind {
     /// Every kind but the bomb keeps its game when a player leaves: only the dealer ends it.
     var leavingKeepsTheGame: Bool { self != .bomb }
-}
-
-
-// MARK: - Turn bar
-
-/// What the turn bar shows; nil: no running turn (the countdown, the rest, a skipped seat, the end, or a holder with no chips, whom the dealer
-/// takes for after `forcedTakeSeconds`).
-struct PlazaChipTurnBar: Equatable {
-    /// Segments lit from the left, 0...`PlazaChip.turnSegments`; the rest are dark.
-    var lit: Int
-    /// `lit <= PlazaChip.lowSegments`: red, with `lit` written as the seconds left.
-    var low: Bool
-
-    /// One segment per second left, rounded up: a turn with 14.01 s left still shows all 15.
-    static func make(left: TimeInterval?) -> PlazaChipTurnBar? {
-        guard let left else { return nil }
-        let lit = min(max(Int(left.rounded(.up)), 0), PlazaChip.turnSegments)
-        return PlazaChipTurnBar(lit: lit, low: lit <= PlazaChip.lowSegments)
-    }
 }

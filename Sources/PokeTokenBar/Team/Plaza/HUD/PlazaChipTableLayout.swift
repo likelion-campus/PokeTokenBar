@@ -61,7 +61,7 @@ struct PlazaChipTableLayout: Equatable {
     /// The turn bar's segments, gaps and the gap before the seconds; the card, deck and pot keep `centreGap` between them.
     static let segmentSize = CGSize(width: 1.5, height: 1.3), segmentGap: CGFloat = 0.3, secondsGap: CGFloat = 0.6, centreGap: CGFloat = 1.9
     /// On a card with a picture: the air above the number, between it and the picture and below the picture, as a fraction of the number's height.
-    static let cardNumberAir: CGFloat = 0.35
+    static let cardNumberAir: CGFloat = PlazaCardFace.numberAir
     /// The guide's least width; it grows until my two buttons and a short turn text share the turn row.
     static let guideWidth: CGFloat = 36, guideWidest: CGFloat = 50
     /// The guide's inner margin, the gap between its rows and between its buttons, a button's side padding and its height over a text line.
@@ -137,7 +137,7 @@ struct PlazaChipTableLayout: Equatable {
         let side = size(deckSize), potBox = size(potSize)
         let deck = rect(CGRect(x: card.minX - centreGap * u - side.width, y: card.midY - side.height / 2, width: side.width, height: side.height))
         let pot = rect(CGRect(x: card.maxX + centreGap * u, y: card.midY - potBox.height / 2, width: potBox.width, height: potBox.height))
-        let segments = CGFloat(PlazaChip.turnSegments) * segmentSize.width + CGFloat(PlazaChip.turnSegments - 1) * segmentGap
+        let segments = CGFloat(PlazaTableBar.segments) * segmentSize.width + CGFloat(PlazaTableBar.segments - 1) * segmentGap
         let seconds = max(2.4 * u, m.seconds + 2)
         let bar = rect(CGRect(x: card.midX - segments * u / 2, y: card.maxY + 0.8 * u, width: segments * u + secondsGap * u + seconds,
                               height: max(segmentSize.height * u, m.lineSmall)))
@@ -168,14 +168,8 @@ struct PlazaChipTableLayout: Equatable {
         // A seat box shrinks away from the table's middle (its outer edge stays put), so it gives way to its hand and to the other seats.
         func seatBox(_ i: Int, _ k: CGFloat) -> CGRect {
             let a = PlazaTableStage.angle(seat: i, of: n)
-            var full = centred(CGPoint(x: stage.x(50 + 42.0 * cos(a)), y: stage.y(49.3 + 39.5 * sin(a))), size(seatSize))
-            // A seat the stage's edge would cut off stays in the window.
-            full.origin.x = min(max(full.minX, 0), viewport.width - full.width)
-            full.origin.y = min(max(full.minY, 0), viewport.height - full.height)
-            func pick(_ d: CGFloat, _ lo: CGFloat, _ mid: CGFloat, _ hi: CGFloat, _ dead: CGFloat) -> CGFloat { d < -dead ? lo : (d > dead ? hi : mid) }
-            let dx = full.midX - stage.x(50), dy = full.midY - stage.y(49.3)
-            let anchor = CGPoint(x: pick(dx, full.minX, full.midX, full.maxX, full.width * 0.1), y: pick(dy, full.minY, full.midY, full.maxY, full.height * 0.1))
-            return rect(CGRect(x: anchor.x + (full.minX - anchor.x) * k, y: anchor.y + (full.minY - anchor.y) * k, width: full.width * k, height: full.height * k))
+            return PlazaTableGeometry.seatBox(centre: CGPoint(x: stage.x(50 + 42.0 * cos(a)), y: stage.y(49.3 + 39.5 * sin(a))), size: size(seatSize),
+                                              middle: CGPoint(x: stage.x(50), y: stage.y(49.3)), viewport: viewport, shrink: k, snap: rect)
         }
         let boxes = (0..<n).map { seatBox($0, fs) }
         // A hand shrinks toward its seat (the point of its full-size box nearest the seat's centre stays put), so it gives way to the middle.

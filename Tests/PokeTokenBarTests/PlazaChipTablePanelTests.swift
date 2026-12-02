@@ -13,7 +13,7 @@ final class PlazaChipTablePanelTests: XCTestCase {
 
     /// A board of `n` seats; seat 0 is me. `hands` are the cards each seat holds.
     static func board(seats n: Int = 5, names: [String]? = nil, hands: [[Int]]? = nil, card: Int = 21, pot: Int = 3, deckLeft: Int = 11, turn: Int? = 0,
-                      mine: Board.Mine? = Board.Mine(canPass: true, pot: 3, scoreIfTaken: 51), bar: PlazaChipTurnBar? = PlazaChipTurnBar.make(left: 12),
+                      mine: Board.Mine? = Board.Mine(canPass: true, pot: 3, scoreIfTaken: 51), bar: PlazaTableBar? = PlazaTableBar.make(left: 12),
                       chatOpen: Bool = false, note: String? = nil, center: Board.Center? = nil, step: Int = 4, last: Board.Last? = nil,
                       guide: String = "내 차례", event: String? = nil, states: [Int: Board.Seat.State] = [:], chips: Int = 9, scores: [Int]? = nil) -> Board {
         let seats = (0..<n).map { i in
@@ -321,13 +321,13 @@ final class PlazaChipTablePanelTests: XCTestCase {
     // MARK: cost
 
     func testTheBarRedrawsOnlyWhenASegmentGoesOut() async throws {
-        let r = Rig(viewport: wide, board: Self.board(bar: PlazaChipTurnBar.make(left: 15)))
+        let r = Rig(viewport: wide, board: Self.board(bar: PlazaTableBar.make(left: 15)))
         await Self.settle()
         XCTAssertEqual(r.renders, 1)
-        for _ in 0..<10 { r.model.board = Self.board(bar: PlazaChipTurnBar.make(left: 15)) }
+        for _ in 0..<10 { r.model.board = Self.board(bar: PlazaTableBar.make(left: 15)) }
         await Self.settle()
         XCTAssertEqual(r.renders, 1, "ten updates of the same bar render nothing more")
-        r.model.board = Self.board(bar: PlazaChipTurnBar.make(left: 14))
+        r.model.board = Self.board(bar: PlazaTableBar.make(left: 14))
         await Self.settle()
         XCTAssertEqual(r.renders, 2, "a segment went out: one render")
         XCTAssertNotNil(r.item(.bar))
@@ -337,7 +337,7 @@ final class PlazaChipTablePanelTests: XCTestCase {
         XCTAssertNil(r.item(.bar), "no bar draws no segments")
         XCTAssertFalse(r.panel.isAnimating, "the bar never runs the clock")
         r.hud.isRendering = false
-        r.model.board = Self.board(bar: PlazaChipTurnBar.make(left: 9))
+        r.model.board = Self.board(bar: PlazaTableBar.make(left: 9))
         await Self.settle()
         XCTAssertEqual(r.renders, 3, "a plaza that is not drawing renders nothing")
         XCTAssertFalse(r.panel.isAnimating)
@@ -743,7 +743,7 @@ final class PlazaChipTablePanelTests: XCTestCase {
         r.panel.pulse.driveForTesting()
         r.panel.pulse.driveForTesting()
         XCTAssertFalse(r.panel.pulse.isRunning, "a plaza that is not drawing runs no pulse")
-        r.model.board = Self.board(seats: 5, turn: 2, mine: nil, bar: PlazaChipTurnBar.make(left: 11))
+        r.model.board = Self.board(seats: 5, turn: 2, mine: nil, bar: PlazaTableBar.make(left: 11))
         await Self.settle()
         XCTAssertFalse(r.panel.pulse.isRunning, "the bar's next second does not start it")
         r.hud.isRendering = true

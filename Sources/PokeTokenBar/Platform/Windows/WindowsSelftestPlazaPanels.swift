@@ -203,7 +203,7 @@ extension WindowsSelftest {
                                     cards: hands[i], score: PlazaChip.score(cards: hands[i], chips: 7 - i % 3), state: .playing)
             }
             let pot = 3 + step % 3
-            return PlazaChipBoard(seats: seats, center: center ?? .playing(card: 21, pot: pot, deckLeft: 11, guide: l.plazaChipMyTurn, event: nil), turn: 0, bar: PlazaChipTurnBar.make(left: 11),
+            return PlazaChipBoard(seats: seats, center: center ?? .playing(card: 21, pot: pot, deckLeft: 11, guide: l.plazaChipMyTurn, event: nil), turn: 0, bar: PlazaTableBar.make(left: 11),
                                   mine: PlazaChipBoard.Mine(canPass: true, pot: pot, scoreIfTaken: PlazaChip.score(cards: hands[0] + [21], chips: 7 + pot)), chatOpen: false, note: nil,
                                   step: step, last: step > 0 ? PlazaChipBoard.Last(seat: taker, take: true, chips: pot, step: step) : nil)
         }
