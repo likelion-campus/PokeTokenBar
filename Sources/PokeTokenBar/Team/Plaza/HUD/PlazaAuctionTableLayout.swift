@@ -53,6 +53,8 @@ struct PlazaAuctionTableLayout: Equatable {
     var handShrink: CGFloat, seatShrink: CGFloat
     /// The least a cell and a hand card may be (what `.cellLegible` and `.handLegible` hold them to).
     var minCell: CGSize, minHandCard: CGSize
+    /// The least width a `taken` area needs to hold the widest shortened row: the piece "+10", then the count piece for fourteen more.
+    var takenNeed: CGFloat
 
     static let shrinkStep: CGFloat = 0.02
     static let minimumHandShrink: CGFloat = 0.6, minimumSeatShrink: CGFloat = 0.4
@@ -67,17 +69,19 @@ struct PlazaAuctionTableLayout: Equatable {
     static let handCardSize = CGSize(width: 5.2, height: 7.3), selectedSize = CGSize(width: 7.5, height: 10.4), handGap: CGFloat = 0.6, handRaise: CGFloat = 1.7
     static let mineOrigin = CGPoint(x: 2.9, y: 78.3), mineWidth: CGFloat = 18.6, mineSprite: CGFloat = 8.75
 
-    enum Limit: CaseIterable { case seatSeat, seatWindow, seatCentre, seatHand, handCentre, cellLegible, handLegible, badge, cornerHand, cornerCentre }
+    enum Limit: CaseIterable { case seatSeat, seatWindow, seatCentre, seatHand, handCentre, cellLegible, handLegible, takenLegible, badge, cornerHand, cornerCentre }
 
     /// The sizes text decides.
     private struct Metrics {
-        var lineS: CGFloat, lineB: CGFloat, number15S: CGFloat, number15B: CGFloat
+        var lineS: CGFloat, lineB: CGFloat, number15S: CGFloat, number15B: CGFloat, plus10: CGFloat, more14: CGFloat
         @MainActor init(_ text: any PlazaTextEngine) {
             let t = PlazaTableText(text)
             lineS = t.lineS
             lineB = t.lineB
             number15S = t.line("15", t.small).width
             number15B = t.line("15", t.body).width
+            plus10 = t.line(PlazaAuction.label(10), t.small).width
+            more14 = t.line(L(.ko).plazaAuctionTakenMore(14), t.small).width
         }
     }
 
@@ -97,7 +101,7 @@ struct PlazaAuctionTableLayout: Equatable {
         }
         // 2. The sprites, then 3. the seat boxes: at each size of the boxes the full sprite first, then the shrunk one; the first that holds every seat
         // limit, else the one with the fewest broken.
-        let seatLimits: Set<Limit> = [.seatSeat, .seatWindow, .seatCentre, .seatHand, .cellLegible, .badge]
+        let seatLimits: Set<Limit> = [.seatSeat, .seatWindow, .seatCentre, .seatHand, .cellLegible, .takenLegible, .badge]
         var best = layout, bestBroken = Int.max, f: CGFloat = 1
         while true {
             for small in [false, true] {
@@ -151,6 +155,7 @@ struct PlazaAuctionTableLayout: Equatable {
             return c > 1 ? min(fullGap, (width - c * cell.width) / (c - 1)) : fullGap
         }
         let pieceH = max(snap(pieceSize.height * u * fs), snap(m.lineS + 2))
+        let takenNeed = pieceWidth(m.plus10, height: pieceH) + pieceSpacing(pieceH) + pieceWidth(m.more14, height: pieceH)
         let down = max(snap(downSize.height * u * fs), snap(m.lineS + 2))
 
         // The other seats: a box that shrinks away from the middle, its parts top to bottom.
@@ -184,9 +189,11 @@ struct PlazaAuctionTableLayout: Equatable {
         let colX = mySprite.maxX + snap(0.5 * u), colW = max(0, right - colX)
         let myName = rect(CGRect(x: colX, y: top, width: colW, height: m.lineB))
         let myScore = rect(CGRect(x: colX, y: myName.maxY + gap, width: colW, height: m.lineS))
-        let myTaken = rect(CGRect(x: colX, y: myScore.maxY + gap, width: colW, height: pieceH))
-        let myStatus = rect(CGRect(x: left, y: top - gap - down, width: mySprite.width, height: down))
-        let myBox = CGRect(x: left, y: myStatus.minY, width: right - left, height: max(mySprite.maxY, myTaken.maxY) - myStatus.minY)
+        // My taken row has its own line above the sprite (the column right of the sprite is too narrow for "+10" and the count piece), the
+        // played card's place above it; the badge, below, never reaches it.
+        let myTaken = rect(CGRect(x: left, y: top - gap - pieceH, width: right - left, height: pieceH))
+        let myStatus = rect(CGRect(x: left, y: myTaken.minY - gap - down, width: mySprite.width, height: down))
+        let myBox = CGRect(x: left, y: myStatus.minY, width: right - left, height: max(mySprite.maxY, myScore.maxY) - myStatus.minY)
         let mine = Seat(box: myBox, sprite: mySprite, name: myName, status: myStatus, strip: myScore, stripRows: 0, stripGap: 0, taken: myTaken)
 
         // My hand: the least rows (1, then 2) that hold fifteen cards at the legible width; the cards narrow from the mock's width to fit.
@@ -211,7 +218,7 @@ struct PlazaAuctionTableLayout: Equatable {
             stage: stage, felt: rect(CGRect(x: stage.x(15.6), y: stage.y(16), width: 68.8 * u, height: 0.55 * stageH)),
             card: card, carry: carry, deck: deck, deckCount: deckCount, bar: bar, guide: guide, guideEvent: guideEvent, guideLine: guideLine, result: result,
             seats: [mine] + (1..<max(1, n)).map(seat), hand: hand, handRows: rows, handCard: CGSize(width: w, height: cardH), selectedCard: selected, cell: cell,
-            badge: badge, corner: corner, handShrink: hf, seatShrink: fs, minCell: minCell, minHandCard: CGSize(width: minCard.width, height: 0))
+            badge: badge, corner: corner, handShrink: hf, seatShrink: fs, minCell: minCell, minHandCard: CGSize(width: minCard.width, height: 0), takenNeed: takenNeed)
     }
 
     // MARK: the hand and the taken pieces
@@ -240,25 +247,27 @@ struct PlazaAuctionTableLayout: Equatable {
     }
 
     /// The taken point cards in order as pieces ("+8", "-3") in one row of `area`. What does not fit becomes one `plazaAuctionTakenMore` piece after
-    /// the first ("+4 외 3장"); when not even that fits, the count piece of all of them alone.
+    /// the first ("+4 외 3장"). A single card is always its own label.
     static func pieces(_ taken: [Int], in area: CGRect, measure: (String) -> CGFloat) -> [(label: String, frame: CGRect)] {
         guard !taken.isEmpty else { return [] }
-        let h = area.height, g = h * pieceGap / pieceSize.height, minW = h * pieceSize.width / pieceSize.height
+        let h = area.height
         func row(_ labels: [String]) -> [(label: String, frame: CGRect)] {
             var x = area.minX
             return labels.map { label in
-                let w = max(minW, measure(label) + 4)
-                defer { x += w + g }
+                let w = pieceWidth(measure(label), height: h)
+                defer { x += w + pieceSpacing(h) }
                 return (label, CGRect(x: x, y: area.minY, width: w, height: h))
             }
         }
         let all = row(taken.map(PlazaAuction.label))
-        if all.last.map({ $0.frame.maxX <= area.maxX + 0.01 }) ?? true { return all }
-        let more = L(.ko).plazaAuctionTakenMore
-        let short = row([PlazaAuction.label(taken[0]), more(taken.count - 1)])
-        if short[1].frame.maxX <= area.maxX + 0.01 { return short }
-        return row([more(taken.count)])
+        if taken.count == 1 || all.last.map({ $0.frame.maxX <= area.maxX + 0.01 }) ?? true { return all }
+        // The layout guarantees room for this (`takenLegible`); a room too small still gets the first label and the count, never less.
+        return row([PlazaAuction.label(taken[0]), L(.ko).plazaAuctionTakenMore(taken.count - 1)])
     }
+
+    /// A piece's width: the mock's shape at least, or its text plus 4.
+    static func pieceWidth(_ text: CGFloat, height h: CGFloat) -> CGFloat { max(h * pieceSize.width / pieceSize.height, text + 4) }
+    static func pieceSpacing(_ h: CGFloat) -> CGFloat { h * pieceGap / pieceSize.height }
 
     // MARK: limits
 
@@ -312,6 +321,8 @@ struct PlazaAuctionTableLayout: Equatable {
                 let cols = CGFloat((PlazaAuction.highestCard + s.stripRows - 1) / s.stripRows)
                 guard Self.within(s.strip, s.box), s.strip.width + 0.01 >= cols * cell.width else { return false }
             }
+        case .takenLegible:
+            for s in seats where s.taken.width + 0.01 < takenNeed { return false }
         case .handLegible:
             guard handCard.width + 0.01 >= minHandCard.width, selectedCard.width + 0.01 >= minHandCard.width else { return false }
             for selected in PlazaAuction.lowestCard...PlazaAuction.highestCard {

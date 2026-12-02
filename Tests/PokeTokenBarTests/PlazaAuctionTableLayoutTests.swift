@@ -70,15 +70,21 @@ final class PlazaAuctionTableLayoutTests: XCTestCase {
                             XCTAssertEqual(layout.seats.count, n, tag)
                             // Real text holds every limit everywhere (checked on Mac and on Windows CI). 1.5x text is a stress proxy: it is held to every
                             // limit only from 960x640; at the smaller windows it must only keep text whole (no cut label).
+                            // Every taken piece lies inside its seat's taken area (mine included), whole rows and shortened ones, at every size and text.
+                            let small = measure(text, body: false)
+                            for s in layout.seats {
+                                for list in [[10, -5, 8, 4, 1, -3, 7], [10, -3, 8], [-3]] {
+                                    for p in Layout.pieces(list, in: s.taken, measure: small) {
+                                        XCTAssertTrue(PlazaTestGeometry.inside(p.frame, s.taken), "\(tag): piece \(p.label) \(p.frame) leaves \(s.taken)")
+                                    }
+                                }
+                            }
                             let wholeTextOnly = name == "1.5x" && viewport.width < 960
                             if wholeTextOnly {
-                                let small = measure(text, body: false), body = measure(text, body: true), lineS = PlazaTableText(text).lineS
+                                let body = measure(text, body: true), lineS = PlazaTableText(text).lineS
                                 for s in layout.seats {
                                     XCTAssertGreaterThanOrEqual(s.name.height + 0.01, lineS, "\(tag): a name row is cut")
                                     XCTAssertGreaterThanOrEqual(s.status.height + 0.01, lineS, "\(tag): a status row is cut")
-                                    for p in Layout.pieces([8, -3, 10, 4, 1, -5, 7], in: s.taken, measure: small) {
-                                        XCTAssertGreaterThanOrEqual(p.frame.width + 0.01, small(p.label), "\(tag): piece \(p.label) is cut")
-                                    }
                                 }
                                 for f in Layout.handCards(Array(1...15), selected: 8, in: layout.hand, rows: layout.handRows, card: layout.handCard,
                                                           selectedCard: layout.selectedCard) {
@@ -152,6 +158,27 @@ final class PlazaAuctionTableLayoutTests: XCTestCase {
         XCTAssertTrue(clear(open), "while the field is open there is no badge")
     }
 
+    /// The taken limit is vacuous on the built layouts (they all hold it), so it is exercised on a narrowed taken row.
+    func testATakenRowTooNarrowForTheShortenedRowBreaksTheLimit() async {
+        let viewport = CGSize(width: 960, height: 640)
+        let layout = Layout.make(viewport: viewport, seats: 4, scale: 1, text: PlatformPlaza.graphics.text, corner: nil)
+        XCTAssertTrue(layout.isClear(in: viewport, limits: [.takenLegible]))
+        for i in layout.seats.indices {
+            var narrow = layout
+            narrow.seats[i].taken.size.width = layout.takenNeed - 1
+            XCTAssertFalse(narrow.isClear(in: viewport, limits: [.takenLegible]), "seat \(i)")
+        }
+    }
+
+    func testOneCardIsAlwaysItsOwnLabelAndNeverACountOfZero() async {
+        let measureText: (String) -> CGFloat = { CGFloat($0.count) * 6 }
+        let room = CGRect(x: 0, y: 0, width: 20, height: 12)   // holds one label only
+        XCTAssertEqual(Layout.pieces([-3], in: room, measure: measureText).map(\.label), ["-3"])
+        XCTAssertEqual(Layout.pieces([10], in: CGRect(x: 0, y: 0, width: 5, height: 12), measure: measureText).map(\.label), ["+10"])
+        // Too little room for two: still the first and the count, never a count alone or one of zero.
+        XCTAssertEqual(Layout.pieces([8, -3], in: room, measure: measureText).map(\.label), ["+8", "외 1장"])
+    }
+
     func testTakenPiecesShortenToTheFirstAndACount() async {
         let measureText: (String) -> CGFloat = { CGFloat($0.count) * 6 }
         let area = { (w: CGFloat) in CGRect(x: 10, y: 20, width: w, height: 12) }
@@ -166,7 +193,6 @@ final class PlazaAuctionTableLayoutTests: XCTestCase {
         }
         for (k, p) in wide.enumerated() { for q in wide[(k + 1)...] { XCTAssertFalse(PlazaTestGeometry.overlaps(p.frame, q.frame)) } }
         XCTAssertTrue(Layout.pieces([], in: area(62), measure: measureText).isEmpty)
-        XCTAssertEqual(Layout.pieces([-3], in: area(62), measure: measureText).map(\.label), ["-3"])
         XCTAssertEqual(PlazaAuction.label(-3), "-3"); XCTAssertEqual(PlazaAuction.label(8), "+8")
     }
 
