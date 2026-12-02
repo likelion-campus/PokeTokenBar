@@ -3462,7 +3462,8 @@ extension PlazaWindowController {
         switch overlayModel.content {
         case .chipTable: seated = chipModel.board?.seats.contains(where: { $0.id == id })
         case .auctionTable: seated = auctionModel.board?.seats.contains(where: { $0.id == id })
-        default: seated = berryModel.board?.seats.contains(where: { $0.id == id })
+        case .berryTable: seated = berryModel.board?.seats.contains(where: { $0.id == id })
+        case .none, .card, .board, .memberMenu, .campfireMenu, .gameMenu: return   // not a table (guarded above)
         }
         if seated == true {
             tableChat.show(text, by: id, at: uptime())

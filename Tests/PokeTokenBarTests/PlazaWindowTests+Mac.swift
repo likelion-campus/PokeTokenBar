@@ -157,10 +157,10 @@ private struct NoSprites: PlazaSpriteFetching {
 
         chat.open()
         shell.setHiddenPanels(PlazaPanelID.hiddenInPhotoMode)
-        XCTAssertEqual(subs.map(\.isHidden), [false, true, true, false, false, false, false, false, false, false, false, false, true, true, true, true, true, true, false],
+        XCTAssertEqual(subs.map(\.isHidden), [false, true, true, false, false, false, false, false, false, false, false, false, false, true, true, true, true, true, true, false],
                        "photo mode hides the roster, the drawing board, chat log, map, clock, guide and both toggles; not the scene, the board, the card, the photo frame, the minigame panels and pills or the open field")
         shell.setHiddenPanels([])
-        XCTAssertEqual(subs.map(\.isHidden), Array(repeating: false, count: 19))
+        XCTAssertEqual(subs.map(\.isHidden), Array(repeating: false, count: 20))
         shell.focusChatInput()
         XCTAssertFalse(w.firstResponder === view, "the field takes the keys")
         shell.focusScene()
