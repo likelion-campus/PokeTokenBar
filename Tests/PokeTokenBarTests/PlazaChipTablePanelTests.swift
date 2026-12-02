@@ -477,8 +477,36 @@ final class PlazaChipTablePanelTests: XCTestCase {
             }
             let drawing = try XCTUnwrap(r.host.drawings[.chipTable])
             for (i, seat) in (try XCTUnwrap(r.model.board)).seats.enumerated() {
-                XCTAssertTrue(drawing.accessibility.contains { $0.label == L(.ko).plazaChipSeatLabel(name: names[i], chips: seat.chips, score: seat.score) },
+                XCTAssertTrue(drawing.accessibility.contains { $0.label == L(.ko).plazaChipSeatLabel(name: names[i], chips: seat.chips, score: i == 0 ? seat.score : nil) },
                               "VoiceOver reads the whole name of seat \(i)")
+            }
+        }
+    }
+
+    /// While the game runs only my own points show (the user's call on 2026-12-02): an opponent's seat has its chips on one row and nothing about
+    /// its points, on screen or for VoiceOver. The result at the end still lists everyone's.
+    func testOpponentSeatsShowNoPoints() async throws {
+        for viewport in [narrow, mid, wide] {
+            for (engine, graphics) in engines() {
+                for n in 2...7 {
+                    let tag = "\(Int(viewport.width))x\(Int(viewport.height)) \(engine) n=\(n)"
+                    let r = Rig(viewport: viewport, board: Self.board(seats: n))
+                    let drawing = r.panel.render(scale: 2, viewport: viewport, graphics: graphics)
+                    let placed = r.panel.placed
+                    let layout = try XCTUnwrap(placed.layout, tag)
+                    XCTAssertEqual(placed.items.filter { $0.kind == .score }.map(\.text), [], tag)
+                    XCTAssertFalse(placed.items.filter { $0.kind == .mineScore }.isEmpty, "\(tag): my own points stay")
+                    for item in placed.items where item.kind == .chips {
+                        let seat = try XCTUnwrap(item.seat, tag)
+                        XCTAssertEqual(item.frame.maxY, layout.seats[seat].box.maxY, accuracy: 0.01, "\(tag): seat \(seat) keeps no empty row under its chips")
+                    }
+                    let board = try XCTUnwrap(r.model.board)
+                    for (i, seat) in board.seats.enumerated().dropFirst() {
+                        let label = try XCTUnwrap(drawing.accessibility.first { $0.key == seat.id }?.label, "\(tag): seat \(i)")
+                        XCTAssertEqual(label, L(.ko).plazaChipSeatLabel(name: seat.name, chips: seat.chips, score: nil), tag)
+                        XCTAssertFalse(label.contains(L(.ko).plazaChipPoints(seat.score)), "\(tag): seat \(i) reads no points")
+                    }
+                }
             }
         }
     }

@@ -550,7 +550,8 @@ extension L {
     func plazaChipIfTaken(_ n: Int) -> String { "가져가면 \(n)점" }
     /// My score line when even the two halves do not fit: "33점 → 51점" (nil: "33점").
     func plazaChipMyScoreCompact(now: Int, ifTaken: Int?) -> String { ifTaken.map { "\(now)점 → \($0)점" } ?? "\(now)점" }
-    func plazaChipSeatLabel(name: String, chips: Int, score: Int) -> String { "\(name) 칩 \(chips)개 · \(score)점" }
+    /// `score` nil: an opponent's seat, whose points do not show while the game runs.
+    func plazaChipSeatLabel(name: String, chips: Int, score: Int?) -> String { "\(name) 칩 \(chips)개" + (score.map { " · \($0)점" } ?? "") }
     func plazaChipCardLabel(card: Int, name: String?, chips: Int) -> String { "가운데 카드 \(card)\(name.map { " \($0)" } ?? "") · 칩 \(chips)개" }
     var plazaChipCountdownNote: String { "내 차례에 Y 가져가기 · N 넘기기" }
     func plazaChipNoChipsTook(nickname: String?) -> String { "\(nickname.map { "\($0)님이 " } ?? "")칩이 없어 가져갔어요" }
