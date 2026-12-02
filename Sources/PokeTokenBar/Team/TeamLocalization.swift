@@ -575,6 +575,8 @@ extension L {
     func plazaChipStatus(cardsLeft: Int?) -> String { "\(plazaChipGameName) 진행 중" + (cardsLeft.map { " · \(plazaChipDeckLeft($0))" } ?? "") }
     /// The top banner when the game ends level; a single winner gets `plazaGameWinBanner`.
     func plazaChipTieBanner(names: [String]) -> String { "🏆 \(plazaChipGameName) 공동 1등: \(names.joined(separator: " · "))" }
+    /// The count piece of a taken row that is too narrow for every point card: "+4" then "외 3장" (the cards after the first).
+    func plazaAuctionTakenMore(_ n: Int) -> String { "외 \(n)장" }
     var plazaGameUnknownName: String { "새 미니게임" }
     func plazaGameRules(_ kind: PlazaGameKind) -> [String] {
         switch kind {
