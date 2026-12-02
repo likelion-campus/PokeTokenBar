@@ -275,7 +275,7 @@ enum PlazaChipPhase: Equatable, Sendable {
     case over
 }
 
-/// What a press on Y or N did. `back`: an away player's key, which only returns them to the game.
+/// What a press on Left or Right did. `back`: an away player's key, which only returns them to the game.
 enum PlazaChipAnswer: Equatable, Sendable { case ignored, sent, back }
 
 /// What a press on the bell did.
@@ -1041,7 +1041,7 @@ extension PlazaGameEngine {
         chipLocal = c
     }
 
-    /// Y (`take`) or N on my turn. `back`: I am away and the key only returns me. Nothing happens in the countdown, after the end,
+    /// Right (`take`) or Left on my turn. `back`: I am away and the key only returns me. Nothing happens in the countdown, after the end,
     /// in my rest after a take, off my turn, for a pass without chips, or twice for one step (the second press may be meant for a
     /// card my screen has not shown yet).
     mutating func chooseChip(take: Bool, now: Date) -> PlazaChipAnswer {

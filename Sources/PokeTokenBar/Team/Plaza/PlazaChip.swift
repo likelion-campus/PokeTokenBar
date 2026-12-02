@@ -100,7 +100,7 @@ struct PlazaChipState: Codable, Hashable, Sendable {
     }
 }
 
-/// One choice (Y takes, N passes), as its sender's screen showed it. Rides that machine's presence.
+/// One choice (Right takes, Left passes), as its sender's screen showed it. Rides that machine's presence.
 struct PlazaChipChoice: Codable, Hashable, Sendable {
     /// `PlazaGameState.id`.
     var game: String
@@ -132,7 +132,11 @@ struct PlazaChipStanding: Equatable {
 extension PlazaChip {
     static let cardsInPlay = 24, awayAfter = 2, ranksLeavers = false, maxStep = 100_000, maxSerial = 1_000_000
     static let turnSeconds: TimeInterval = 15, forcedTakeSeconds: TimeInterval = 1.5, maxPlaySeconds: TimeInterval = 600
-    static let resultSeconds: TimeInterval = 8, chatGraceSeconds: TimeInterval = 1
+    static let resultSeconds: TimeInterval = 8
+    /// The turn seat's spotlight breathes: one step each `turnPulseBeat` through `turnPulse` (how bright, 1 is full), 1.2 s a round. It stays at
+    /// the first level while the pulse does not run (Reduce Motion).
+    static let turnPulseBeat: TimeInterval = 0.2
+    static let turnPulse: [CGFloat] = [1, 0.85, 0.7, 0.55, 0.7, 0.85]
 
     /// 11 chips for 2 to 5 players, 9 for 6, 7 for 7.
     static func startingChips(players: Int) -> Int { players <= 5 ? 11 : (players == 6 ? 9 : 7) }

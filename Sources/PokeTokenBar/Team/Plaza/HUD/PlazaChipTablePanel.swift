@@ -76,6 +76,9 @@ struct PlazaChipBoard: Equatable {
 /// Motion (never under Reduce Motion): a pass flies a chip from the seat to the card over `PlazaChip.passAnimation`; a take slides the card and its
 /// chips to the taker's hand over `takeAnimation`, then the next card unfolds over the rest of `restSeconds`. The clock runs only during such a
 /// motion, only when the step grew by exactly one and the board says what moved; the bar, a bubble and the badge never run it.
+///
+/// Whose turn it is: that seat stands in a gold spotlight and its name sits on a gold plate. The spotlight breathes on a clock of its own
+/// (`pulse`, one step each `PlazaChip.turnPulseBeat`), which runs only while a seat has the turn and never under Reduce Motion.
 @MainActor final class PlazaChipTablePanel: PlazaPanel {
     let id = PlazaPanelID.chipTable
     let anchor = PlazaPanelAnchor.fill
@@ -88,6 +91,8 @@ struct PlazaChipBoard: Equatable {
     private let art: PlazaChipArt
     private let reduceMotion: () -> Bool
     private let clock: PlazaAnimationClock
+    /// The spotlight's clock, on the same timer source as `clock` (a test's hand-driven one stays hand-driven).
+    let pulse: PlazaAnimationClock
     private var observer: PlazaChangeObserver?
 
     private static let gold = PlazaColor(hex: 0xFFD76A)
@@ -102,10 +107,12 @@ struct PlazaChipBoard: Equatable {
         pictures = PlazaPictureCache(source: icons)
         self.reduceMotion = reduceMotion
         self.clock = clock
+        pulse = clock.sibling(interval: PlazaChip.turnPulseBeat)
         observer = PlazaChangeObserver(track: { _ = model.board; _ = model.chip; _ = model.names; _ = chat.bubbles; _ = chat.missed; _ = chat.fieldOpen; _ = chat.logHeight; _ = chat.barHeight },
                                        changed: { [weak self] in self?.modelChanged() })
         pictures.onArrival = { [weak self] in self?.onChange?() }
         self.clock.onTick = { [weak self] in self?.beat() }
+        pulse.onTick = { [weak self] in self?.pulseBeat() }
     }
 
     var isVisible: Bool { model.board != nil }
@@ -134,6 +141,7 @@ struct PlazaChipBoard: Equatable {
     struct Placed {
         enum Kind: Equatable {
             case sprite, name, chips, score, state, tile
+            case spot, namePlate
             case card, deck, pot, bar, seconds
             case event, turn, hint, take, pass
             case mineChip, mineScore, mineNote
@@ -195,7 +203,10 @@ struct PlazaChipBoard: Equatable {
     private func identity(_ image: PlazaImage?) -> Int { image.map { ObjectIdentifier($0).hashValue } ?? 0 }
 
     private func modelChanged() {
-        defer { onChange?() }
+        defer {
+            syncPulse()
+            onChange?()
+        }
         guard let board = model.board else {
             before = nil
             stopMotion()
@@ -228,6 +239,24 @@ struct PlazaChipBoard: Equatable {
     }
 
     private func elapsed(since beat: Int) -> TimeInterval { Double(clock.beats - beat) * clock.interval }
+
+    /// Whether a render happened since the last pulse beat, as `drewSinceBeat` for the motion.
+    private var drewSincePulse = true
+    /// How bright the spotlight is now: the first level while the pulse does not run.
+    private var spotLevel: CGFloat { pulse.isRunning ? PlazaChip.turnPulse[pulse.beats % PlazaChip.turnPulse.count] : PlazaChip.turnPulse[0] }
+
+    /// Runs the pulse while a seat has the turn. A pulse that stopped because nobody drew stays stopped until the next render.
+    private func syncPulse() {
+        var run = false
+        if let board = model.board, case .playing = board.center { run = board.turn != nil && !reduceMotion() }
+        pulse.setRunning(run && (pulse.isRunning || drewSincePulse))
+    }
+
+    private func pulseBeat() {
+        guard drewSincePulse else { return pulse.setRunning(false) }   // nobody draws (no window, plaza hidden)
+        drewSincePulse = false
+        onChange?()
+    }
 
     private func beat() {
         guard drewSinceBeat else {
@@ -377,6 +406,8 @@ struct PlazaChipBoard: Equatable {
             return PlazaPanelDrawing()
         }
         drewSinceBeat = true
+        drewSincePulse = true
+        if !pulse.isRunning { syncPulse() }
         tablePictures.begin()
         defer { tablePictures.end() }
         let layout = layout(viewport: viewport, scale: scale, text: graphics.text)
@@ -659,7 +690,7 @@ struct PlazaChipBoard: Equatable {
         let g = layout.guide, l = s.l
         let mine = board.mine
         // The event row: wrapped at spaces only; rows the guide has no room for are cut with "…". While my field is open on my turn the row says
-        // why Y and N do nothing instead (what just happened is in the chat's wake and the log).
+        // why Left and Right do nothing instead (what just happened is in the chat's wake and the log).
         let hinting = board.chatOpen && mine != nil
         var eventRows: [(text: String, line: PlazaTextLine)] = []
         if let event = hinting ? l.plazaChipChatOpenHint : playing.event {
@@ -668,7 +699,7 @@ struct PlazaChipBoard: Equatable {
             if pieces.count > rows { pieces = Array(pieces[..<(rows - 1)]) + [pieces[(rows - 1)...].joined(separator: " ")] }
             eventRows = pieces.map { s.fit($0, width: layout.guideEvent.width) }
         }
-        let turnRoom = mine == nil ? layout.guideTurn.width : max(0, layout.take.minX - PlazaChipTableLayout.guideRowGap - layout.guideTurn.minX)
+        let turnRoom = mine == nil ? layout.guideTurn.width : max(0, layout.pass.minX - PlazaChipTableLayout.guideRowGap - layout.guideTurn.minX)
         let turn = s.fit(playing.guide, width: turnRoom)
         let takeLabel = s.fit(l.plazaChipTakeButton(chips: mine?.pot ?? 0), width: layout.take.width - 2 * PlazaChipTableLayout.buttonPad)
         let passLabel = s.fit(l.plazaChipPassButton, width: layout.pass.width - 2 * PlazaChipTableLayout.buttonPad)
@@ -679,7 +710,7 @@ struct PlazaChipBoard: Equatable {
             for (k, row) in eventRows.enumerated() {
                 ink.text(row.line, s.ms, x: local(layout.guideEvent).minX, y: local(layout.guideEvent).minY + CGFloat(k) * s.lineS, color: .white)
             }
-            let turnBox = mine == nil ? local(layout.guideTurn) : local(CGRect(x: layout.guideTurn.minX, y: layout.take.minY, width: layout.guideTurn.width, height: layout.take.height))
+            let turnBox = mine == nil ? local(layout.guideTurn) : local(CGRect(x: layout.guideTurn.minX, y: layout.pass.minY, width: layout.guideTurn.width, height: layout.pass.height))
             ink.text(turn.line, s.ms, x: turnBox.minX, y: turnBox.minY + (turnBox.height - s.lineS) / 2, color: mine == nil ? .white : Self.gold)
             if let mine {
                 let dim: CGFloat = mine.canPass ? 1 : 0.45
@@ -702,7 +733,7 @@ struct PlazaChipBoard: Equatable {
         if let event = hinting ? l.plazaChipChatOpenHint : playing.event, !eventRows.isEmpty {
             s.access.append(PlazaAccessibilityItem(frame: layout.guideEvent, role: .staticText, label: event))
         }
-        let turnRow = mine == nil ? layout.guideTurn : CGRect(x: layout.guideTurn.minX, y: layout.take.minY, width: layout.guideTurn.width, height: layout.take.height)
+        let turnRow = mine == nil ? layout.guideTurn : CGRect(x: layout.guideTurn.minX, y: layout.pass.minY, width: layout.guideTurn.width, height: layout.pass.height)
         let turnFrame = CGRect(x: turnRow.minX, y: turnRow.minY + (turnRow.height - s.lineS) / 2, width: turn.line.width, height: s.lineS)
         s.place(.turn, turn.text, turnFrame, width: turn.line.width)
         s.access.append(PlazaAccessibilityItem(frame: turnFrame, role: .staticText, label: playing.guide))
@@ -857,6 +888,21 @@ struct PlazaChipBoard: Equatable {
         let rowW = total(discs, chipD)
         let key = "seat \(seat.name) \(seat.nameColor) \(nameText) \(canMark) \(turn) \(identity(sprite)) \(seat.chips) \(seat.score) \(seat.state) \(rowCount) \(chipKey)"
         let rowY = box.height - rowsH
+        // The seat whose turn it is stands in a spotlight under its feet, a picture of its own so a pulse beat draws nothing else.
+        if turn, side > 0 {
+            let level = spotLevel
+            let w = min(box.width, side * 1.15), h = max(6, side * 0.34)
+            let spot = CGRect(x: s.snap(box.minX + (box.width - w) / 2), y: s.snap(box.minY + spriteRect.maxY - h * 0.62), width: w, height: h)
+            s.part("spot \(level)", spot) { ink in
+                let r = CGRect(origin: .zero, size: spot.size)
+                ink.ellipse(r, PlazaColor(srgbRed: 1, green: 0.84, blue: 0.42, alpha: 0.95 * level))
+                ink.ellipse(r.insetBy(dx: 2.5, dy: 2.5), PlazaColor(srgbRed: 0.75, green: 0.58, blue: 0.15, alpha: 0.85 * level))
+            }
+            s.place(.spot, seat: i, "\(level)", spot)
+        }
+        // Its name sits on a gold plate (dark letters, no outline).
+        let plateW = min(box.width, nameLine.width + 8)
+        let plate = CGRect(x: (box.width - plateW) / 2, y: nameY, width: plateW, height: s.lineS)
         s.part(key, box) { ink in
             if seat.state != .playing { ink.canvas.setAlpha(0.45) }
             if side > 0 {
@@ -866,7 +912,12 @@ struct PlazaChipBoard: Equatable {
                     ink.ellipse(spriteRect.insetBy(dx: side * 0.15, dy: side * 0.15), PlazaColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.2))
                 }
             }
-            ink.text(nameLine, s.ms, x: nameX, y: nameY, color: turn ? Self.gold : seat.nameColor, outline: true)
+            if turn {
+                ink.fill(plate, Self.gold, radius: s.lineS / 2)
+                ink.text(nameLine, s.ms, x: nameX, y: nameY, color: Self.ink)
+            } else {
+                ink.text(nameLine, s.ms, x: nameX, y: nameY, color: seat.nameColor, outline: true)
+            }
             guard rowCount > 0 else { return }
             let statusColor = seat.state == .playing ? PlazaColor(hex: 0xCFE0E6) : PlazaColor.white
             var x = (box.width - rowW) / 2
@@ -883,6 +934,7 @@ struct PlazaChipBoard: Equatable {
         }
         s.place(.sprite, seat: i, "", spriteRect.offsetBy(dx: box.minX, dy: box.minY))
         s.place(.name, seat: i, nameText, CGRect(x: box.minX + nameX, y: box.minY + nameY, width: nameLine.width, height: s.lineS), width: nameLine.width)
+        if turn { s.place(.namePlate, seat: i, "", plate.offsetBy(dx: box.minX, dy: box.minY)) }
         let statusKind: Placed.Kind = seat.state == .playing ? .score : .state
         if rowCount > 0 {
             let left = box.minX + (box.width - (rowCount == 1 ? rowW : chipsW)) / 2
