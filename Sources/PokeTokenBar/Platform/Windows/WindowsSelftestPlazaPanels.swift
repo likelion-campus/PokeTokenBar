@@ -458,7 +458,7 @@ extension WindowsSelftest {
         let hoverResult = await hoverOnce()
         r.add("plaza.hover", hoverResult.ok, hoverResult.line)
 
-        // plaza.drawDrag / plaza.drawBoard / plaza.drawCost: the drawing quiz's board in the drawer's state over FIXTURE text (the word is a fixture). The
+        // plaza.drawDrag / plaza.drawBoard / plaza.drawCost / plaza.drawWord: the drawing quiz's board in the drawer's state over FIXTURE text (the word is a fixture). The
         // controller's own game loop (1 s without a game) clears a board no game owns, so the board is set again until it is shown and the messages are
         // posted in one synchronous run right after (nothing else runs on the main actor in between). Everything is put back at the end.
         let quizText = L(.ko)
@@ -466,12 +466,12 @@ extension WindowsSelftest {
                                        foot: .tools(word: "apple"), canDraw: true)
         let quizModel = c.drawModel
         let quizPanel = hud.panels.first(where: { $0.id == .drawBoard }) as? PlazaDrawPanel
-        func showQuizBoard(_ canvas: PlazaDrawCanvas) async -> WinPlazaPanels.Entry? {
+        func showQuizBoard(_ canvas: PlazaDrawCanvas, board: PlazaDrawBoard) async -> WinPlazaPanels.Entry? {
             for _ in 0..<5 {
                 quizModel.canvas = canvas
-                quizModel.board = quizBoard
+                quizModel.board = board
                 await pumpPanels(0.35)
-                if quizModel.board == quizBoard, let e = panels.entries[.drawBoard] { return e }
+                if quizModel.board == board, let e = panels.entries[.drawBoard] { return e }
             }
             return nil
         }
@@ -480,7 +480,7 @@ extension WindowsSelftest {
             if case .image(_, let frame)? = e.drawing.layers.dropFirst().first { return frame }
             return nil
         }
-        if let quizPanel, let entry = await showQuizBoard(PlazaDrawCanvas()), let canvasFrame = quizCanvasFrame(entry) {
+        if let quizPanel, let entry = await showQuizBoard(PlazaDrawCanvas(), board: quizBoard), let canvasFrame = quizCanvasFrame(entry) {
             let fractions: [CGFloat] = [0.2, 0.4, 0.6, 0.8]
             let along = fractions.map { CGPoint(x: canvasFrame.minX + canvasFrame.width * $0, y: canvasFrame.minY + canvasFrame.height * $0) }   // panel points
             func quizPixel(_ p: CGPoint) -> CGPoint { pixel(shell, CGPoint(x: entry.frame.minX + p.x, y: entry.frame.minY + p.y)) }
@@ -502,7 +502,7 @@ extension WindowsSelftest {
             _ = sample.stroke(points: [20, 52, 20, 30, 50, 30, 50, 52], color: 1, width: 3)
             _ = sample.stroke(points: [16, 30, 35, 14, 54, 30], color: 2, width: 3)
             _ = sample.stroke(points: [78, 10, 78, 10], color: 4, width: 5)
-            if let shown = await showQuizBoard(sample) {
+            if let shown = await showQuizBoard(sample, board: quizBoard) {
                 let picture = shot("plaza-draw-quiz.png")
                 r.add("plaza.drawBoard", panels.entries[.drawBoard] != nil && quizModel.canvas == sample,
                       "FIXTURE drawing and word; board panel \(Int(shown.frame.width))x\(Int(shown.frame.height)) points at (\(Int(shown.frame.minX)), \(Int(shown.frame.minY))); \(picture)")
@@ -521,11 +521,23 @@ extension WindowsSelftest {
             } else {
                 r.add("plaza.drawBoard", false, "the board did not stay on screen for the capture")
             }
+
+            // plaza.drawWord: the wait before my own turn, the cover showing the word the app picked (a fixture here) over the empty sheet.
+            let waitBoard = PlazaDrawBoard(head: quizBoard.head, time: quizText.plazaDrawTime(seconds: 4),
+                                           cover: quizText.plazaDrawNextWord(word: "우산", seconds: 4), foot: .lines([]), canDraw: false)
+            if let shown = await showQuizBoard(PlazaDrawCanvas(), board: waitBoard) {
+                let picture = shot("plaza-draw-quiz-word.png")
+                r.add("plaza.drawWord", panels.entries[.drawBoard] != nil && quizModel.board == waitBoard,
+                      "FIXTURE word on the cover; board panel \(Int(shown.frame.width))x\(Int(shown.frame.height)) points; \(picture)")
+            } else {
+                r.add("plaza.drawWord", false, "the board with the word cover did not stay on screen for the capture")
+            }
         } else {
             let why = "the board did not show (panel \(quizPanel != nil), entry \(panels.entries[.drawBoard] != nil))"
             r.add("plaza.drawDrag", false, why)
             r.add("plaza.drawBoard", false, "no capture: " + why)
             r.add("plaza.drawCost", false, "not measured: " + why)
+            r.add("plaza.drawWord", false, "no capture: " + why)
         }
         quizModel.board = nil
         quizModel.canvas = PlazaDrawCanvas()

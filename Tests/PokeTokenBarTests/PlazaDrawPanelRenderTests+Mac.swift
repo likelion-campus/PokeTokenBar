@@ -10,7 +10,7 @@ import CoreText
     private typealias Rig = PlazaDrawPanelTests.Rig
     private let narrow = CGSize(width: 600, height: 372), wide = CGSize(width: 960, height: 640)
 
-    private enum Role: String { case drawer = "그리는 사람", guesser = "맞히는 사람" }
+    private enum Role: String { case drawer = "그리는 사람", guesser = "맞히는 사람", next = "다음에 그릴 사람" }
 
     /// A few simple strokes: a house with a roof, a sun, a tree and the ground.
     private func sample() -> PlazaDrawCanvas {
@@ -32,8 +32,18 @@ import CoreText
         let small = viewport == narrow
         // The lines are the shipping ones (`L(.ko)`), not sample text.
         let l = L(.ko)
-        let board: PlazaDrawBoard, hint: String
+        let board: PlazaDrawBoard, hint: String?
+        var canvas = sample()
         switch role {
+        case .next:
+            // The 6 s after a turn, on the machine that draws next: the last turn's result under the cover that shows the word the app picked.
+            board = PlazaDrawBoard(head: l.plazaDrawHead(turn: 3, of: 6, drawer: nil), time: l.plazaDrawTime(seconds: 4),
+                                   cover: l.plazaDrawNextWord(word: "우산", seconds: 4),
+                                   foot: .lines([l.plazaDrawResultSolved(word: "오두막", solver: "지은"),
+                                                 l.plazaDrawResultPoints(solver: "지은", solverPoints: PlazaDraw.guessPoints, drawer: "민수",
+                                                                         drawerPoints: PlazaDraw.drawerPoints)]), canDraw: false)
+            hint = nil
+            canvas = PlazaDrawCanvas()
         case .drawer:
             board = PlazaDrawBoard(head: l.plazaDrawHead(turn: 3, of: 6, drawer: nil), time: l.plazaDrawTime(seconds: 52), cover: nil, foot: .tools(word: "사과"), canDraw: true)
             hint = l.plazaDrawMyDrawing
@@ -43,7 +53,7 @@ import CoreText
             hint = l.plazaDrawOtherDrawing
         }
         let r = Rig(viewport: viewport, scale: scale, board: board, full: true, chatLines: small ? 3 : 6, guideFolded: small,
-                    hint: hint, canvas: sample())
+                    hint: hint, canvas: canvas)
         let frames = r.hud.layout(viewport: viewport, scale: scale)
         let ctx = K.context(Int(viewport.width * scale), Int(viewport.height * scale))
         ctx.interpolationQuality = .none
@@ -166,7 +176,8 @@ import CoreText
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let map = try XCTUnwrap(PlatformPlaza.tileSheet().map { PlazaTileArt.mapImage(PlazaMapData.map, sheet: $0, tallGrass: nil) })
         for (name, viewport, role) in [("draw-quiz-drawer-960", wide, Role.drawer), ("draw-quiz-guesser-960", wide, .guesser),
-                                       ("draw-quiz-drawer-600", narrow, .drawer), ("draw-quiz-guesser-600", narrow, .guesser)] {
+                                       ("draw-quiz-drawer-600", narrow, .drawer), ("draw-quiz-guesser-600", narrow, .guesser),
+                                       ("draw-quiz-next-word-960", wide, .next)] {
             try K.write(try composed(role: role, viewport: viewport, scale: 2, map: map), out.appendingPathComponent("\(name).png"))
         }
     }
