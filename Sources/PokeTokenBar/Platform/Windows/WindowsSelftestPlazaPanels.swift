@@ -282,6 +282,92 @@ extension WindowsSelftest {
         c.setChipBoardForTesting(nil)
         hud.suppressed = []
         await pumpPanels(0.3)
+        // The number auction table over a 6-seat FIXTURE board (the capture shows the strips, the pot, the taken rows, my block and my hand);
+        // `plaza.auctionCost` reports (it is not a budget) the mean render after a step (a new pot, a card taken, a new selection).
+        func auctionBoard(step: Int, center: PlazaAuctionBoard.Center? = nil) -> PlazaAuctionBoard {
+            let l = L(.ko)
+            let seats = (0..<6).map { i in
+                PlazaAuctionBoard.Seat(id: "auction\(i)", name: i == 5 ? "Fixture with a long name" : "Fixture \(i)", nameColor: PlazaColor(hex: 0xFF8A80),
+                                       mon: TeamMonSummary(speciesID: 25 + i, isShiny: false, form: nil, speciesName: nil, gender: nil),
+                                       held: Array(1...15).filter { $0 % 4 != i % 4 || step % 2 == 0 }, taken: i == step % 6 ? [8, -3, 10, step % 10 + 1] : [5, -2],
+                                       played: i == 1 || i == 2, state: .playing)
+            }
+            return PlazaAuctionBoard(seats: seats, center: center ?? .playing(pot: [-3, step % 10 + 1], deckLeft: 8, event: nil, line: l.plazaAuctionPickGuide, reveal: nil),
+                                     bar: PlazaTableBar.make(left: Double(4 + step % 8)), selected: 1 + step % 15, canPlay: true, score: 12, twoPlayer: false, chatOpen: false,
+                                     note: nil, revealed: 3)
+        }
+        c.setAuctionBoardForTesting(auctionBoard(step: 0))
+        await expect("number auction table with 6 seats", present: [.auctionTable], png: "plaza-number-auction.png")
+        if let table = hud.panels.first(where: { $0.id == .auctionTable }) {
+            var spent = 0.0
+            for k in 0..<100 {
+                c.setAuctionBoardForTesting(auctionBoard(step: 1 + k))
+                let t0 = Date()
+                _ = table.render(scale: hud.scale, viewport: hud.viewport, graphics: hud.graphics)
+                spent += Date().timeIntervalSince(t0)
+                for _ in 0..<20 { await Task.yield() }
+            }
+            r.add("plaza.auctionCost", true, "FIXTURE 6-seat board, mean of 100 renders after a step: \(pText(spent * 10)) ms (a report, not a budget)")
+        } else {
+            r.add("plaza.auctionCost", false, "the controller's HUD has no auction table panel")
+        }
+        hud.suppressed = []   // the invitation, the roster line and the banner below are what the next capture is about
+        // The game's name in its places at 600x372 (a report with one capture, `plaza-auction-name.png`): the invitation, the roster line and the result
+        // banner together; the table's own head (the countdown plate) is reported. A piece is cut when the invitation leaves the window, a one-line
+        // pill is shorter than its text, a banner has a line wider than its pill, or the head is shortened.
+        do {
+            let l = L(.ko)
+            let name = l.plazaAuctionGameName
+            var original = RECT()
+            _ = GetWindowRect(hwnd, &original)
+            let f = WinPlazaWindow.frame(shell.dpiForTesting, Int32((600.0 * Double(shell.dpiForTesting) / 96).rounded()), Int32((372.0 * Double(shell.dpiForTesting) / 96).rounded()))
+            _ = SetWindowPos(hwnd, nil, 0, 0, f.width, f.height, UINT(SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE))
+            let savedBanner = model.banner, savedStatus = model.gameStatus
+            c.setAuctionBoardForTesting(nil)
+            c.setGameCardForTesting(PlazaGameView.Card(title: l.plazaGameCardTitle(host: "Fixture 1", game: name),
+                                                       lines: ["Fixture rule line one", "Fixture rule line two, a little longer than the first", "Fixture rule line three",
+                                                               l.plazaRecruitingOf(players: 3, of: PlazaAuction.maxPlayers, seconds: 24)],
+                                                       buttons: [PlazaGameView.Button(label: l.plazaGameButtonJoin, action: "join"), PlazaGameView.Button(label: l.plazaGameButtonDecline, action: "decline")]))
+            model.gameStatus = "\(name) Fixture status"
+            model.banner = "\u{1F3C6} \(name) · Fixture 1 · Fixture 2"
+            await pumpPanels(0.6)
+            let viewport = hud.viewport
+            var cut: [String] = []
+            var invitationShown = true
+            if let card = panels.entries[.gameCard] {
+                if card.frame.minX < -1 || card.frame.maxX > viewport.width + 1 { cut.append("invitation \(card.frame)") }
+            } else {
+                invitationShown = false
+                cut.append("invitation absent at the shot")
+            }
+            if let pills = hud.panels.first(where: { $0.id == .pills }) as? PlazaPillsPanel {
+                for pill in pills.stack(in: viewport, scale: hud.scale, text: hud.graphics.text).pills {
+                    let full = hud.graphics.text.line(pill.text, font: pill.style.font).width
+                    let widest = pill.lines.map(\.line.width).max() ?? 0
+                    if pill.lines.count == 1, widest + 0.5 < full { cut.append("one-line pill (\(Int(widest)) of \(Int(full)))") }
+                    if pill.lines.count > 1, widest > PlazaPanelStyle.bannerWidth - 2 * pill.style.padding.width + 0.5 { cut.append("banner line (\(Int(widest)))") }
+                }
+            }
+            let piecesShot = shot("plaza-auction-name.png")
+            model.gameStatus = savedStatus
+            model.banner = savedBanner
+            c.setGameCardForTesting(nil)
+            c.setAuctionBoardForTesting(auctionBoard(step: 0, center: .countdown(3)))
+            await pumpPanels(0.6)
+            var head = "no head drawn"
+            if let table = hud.panels.first(where: { $0.id == .auctionTable }) as? PlazaAuctionTablePanel, let item = table.placed.items.first(where: { $0.kind == .plateHead }) {
+                head = "head \"\(item.text == name ? "whole" : "shortened")\" (text \(Int(item.textWidth)), frame \(item.frame))"
+                if item.text != name { cut.append("table head") }
+            }
+            c.setAuctionBoardForTesting(nil)
+            hud.suppressed = []
+            _ = SetWindowPos(hwnd, nil, original.left, original.top, original.right - original.left, original.bottom - original.top, UINT(SWP_NOZORDER | SWP_NOACTIVATE))
+            await pumpPanels(0.5)
+            r.add("plaza.auctionName", invitationShown, "viewport \(Int(viewport.width))x\(Int(viewport.height)); cut pieces \(cut.count) \(cut); \(head); \(piecesShot) (a report, not a budget)")
+        }
+        c.setAuctionBoardForTesting(nil)
+        hud.suppressed = []
+        await pumpPanels(0.3)
         r.add("plaza.panels", ok, "FIXTURE data; \(lines.joined(separator: "; ")); panel bitmaps \(panels.bitmapBytes / 1024) KB in \(panels.entries.count) panels; "
               + "board panel present: \(boardPanel != nil)")
 

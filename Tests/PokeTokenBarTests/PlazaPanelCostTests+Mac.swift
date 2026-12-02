@@ -185,6 +185,58 @@ import XCTest
         print("COST chip table: render after a step \(String(format: "%.3f", stepMean)) ms, render on an animation beat \(String(format: "%.3f", ms(spent) / 200)) ms (mean of 200 each, 7 seats, 960x640 at 2x)")
     }
 
+    /// What the number auction table costs at its worst size: 6 seats at 960x640 on a 2x screen, after a step (a new round: pot, hands and bar change)
+    /// and on the beats of a reveal's motion (flip, then the fly). A beat mean above 4 ms would put the clock at 20 a second.
+    func testAuctionTableRenderCost() async throws {
+        @MainActor final class Pictures: PlazaIconSource {
+            let image = PlazaImage(bitmap: PlazaBitmap(width: 96, height: 96, fill: PlazaRGBA(r: 240, g: 200, b: 60, a: 255)))
+            func cachedIcon(speciesID: Int?) -> PlazaImage? { image }
+            func icon(speciesID: Int?) async -> PlazaImage? { image }
+            func sprite(speciesID: Int?, shiny: Bool, form: PokemonForm?) async -> PlazaImage? { image }
+        }
+        let model = PlazaAuctionModel()
+        for n in 1...15 { model.names[n] = "포켓몬\(n)" }
+        let clock = PlazaAnimationClock(interval: 1.0 / 30, schedule: { _, _ in {} })
+        let panel = PlazaAuctionTablePanel(model: model, chat: PlazaTableChatModel(), icons: Pictures(), reduceMotion: { false }, clock: clock)
+        func board(step: Int, reveal: Bool) -> PlazaAuctionBoard {
+            var b = PlazaAuctionTablePanelTests.board(seats: 6, kind: reveal ? "reveal" : "late", revealed: step, selected: 2 + step % 4)
+            b.score = step % 40
+            b.seats[1 + step % 5].taken.append(1 + step % 10)
+            return b
+        }
+        let g = PlatformPlaza.graphics, viewport = CGSize(width: 960, height: 640)
+        let clockNow = ContinuousClock()
+        func ms(_ d: Duration) -> Double { Double(d.components.attoseconds) / 1e15 + Double(d.components.seconds) * 1000 }
+        model.board = board(step: 0, reveal: false)
+        for _ in 0..<20 { await Task.yield() }
+        _ = panel.render(scale: 2, viewport: viewport, graphics: g)   // warm: the table is drawn once
+        var spent = Duration.zero
+        for k in 1...200 {
+            model.board = board(step: k, reveal: false)
+            for _ in 0..<20 { await Task.yield() }
+            let t0 = clockNow.now
+            _ = panel.render(scale: 2, viewport: viewport, graphics: g)
+            spent += clockNow.now - t0
+        }
+        let stepMean = ms(spent) / 200
+        spent = .zero
+        var beats = 0
+        var next = 1000
+        while beats < 200 {
+            if !panel.isAnimating {
+                next += 1
+                model.board = board(step: next, reveal: true)
+                for _ in 0..<20 { await Task.yield() }
+            }
+            clock.driveForTesting()
+            let t0 = clockNow.now
+            _ = panel.render(scale: 2, viewport: viewport, graphics: g)
+            spent += clockNow.now - t0
+            beats += 1
+        }
+        print("COST auction table: render after a step \(String(format: "%.3f", stepMean)) ms, render on an animation beat \(String(format: "%.3f", ms(spent) / 200)) ms (mean of 200 each, 6 seats, 960x640 at 2x)")
+    }
+
     /// Both tables with the chat field open and three bubbles showing at the smallest window on a 2x screen: a beat reuses the placement, a render
     /// after a change of the corner lays everything out again. The chip table's layout (a shrink search with my block's place search in each build)
     /// is timed on its own.
