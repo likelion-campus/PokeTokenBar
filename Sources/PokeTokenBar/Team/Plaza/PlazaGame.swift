@@ -556,7 +556,9 @@ struct PlazaGameEngine {
                 } else if s.kind == PlazaGameKind.berry.rawValue {
                     s.berry = PlazaBerryState(seats: s.players.count)
                 } else if s.kind == PlazaGameKind.chip.rawValue {
-                    s.chip = PlazaChipState(players: s.players.count)
+                    var chip = PlazaChipState(players: s.players.count)
+                    chip.turn = PlazaChip.firstSeat(seed: s.seed, players: s.players.count)
+                    s.chip = chip
                 }
                 state = s
             } else if timeUp {

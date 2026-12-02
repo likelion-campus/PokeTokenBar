@@ -30,7 +30,8 @@ final class PlazaChipEngineTests: XCTestCase {
 
         var base: Double { origin + Double(ticks) / 10 }
 
-        init(_ ids: [String], skew: [String: Double] = [:], seed: UInt64 = 7) {
+        /// Seed 348 starts seat 0 at every table size (2 to 7), so a test that does not say otherwise has "a" playing first.
+        init(_ ids: [String], skew: [String: Double] = [:], seed: UInt64 = 348) {
             engines = Dictionary(uniqueKeysWithValues: ids.map { id in
                 var e = PlazaGameEngine(me: id)
                 e.makeSeed = { seed }
@@ -182,7 +183,22 @@ final class PlazaChipEngineTests: XCTestCase {
         XCTAssertEqual(room.wrote["c"] ?? 0, 0)
     }
 
-    func testTheFirstTurnIsTheSmallestIDAfterTheCountdown() {
+    /// Who plays first is drawn from the seed when the host locks (the user's call on 2026-12-02; before, the smallest id always started).
+    /// Seed 7 at a table of three starts seat 1.
+    func testTheFirstTurnIsDrawnFromTheSeed() {
+        XCTAssertEqual(PlazaChip.firstSeat(seed: 7, players: 3), 1, "test precondition")
+        var room = Room(["a", "b", "c"], seed: 7)
+        let lock = room.start()
+        for id in ["a", "b", "c"] { XCTAssertEqual(room.chip(id)?.turn, 1, "\(id) reads the host's draw") }
+        room.run(to: lock + 3.1)
+        XCTAssertEqual(room.choose("a", take: false), .ignored)
+        XCTAssertEqual(room.choose("b", take: false), .sent)
+        room.run(to: lock + 3.5)
+        XCTAssertEqual(room.chip()?.turn, 2, "the turn goes on round the table from the seat that started")
+        XCTAssertEqual(room.chip()?.chips, [11, 10, 11])
+    }
+
+    func testTheFirstTurnWaitsForTheCountdown() {
         var room = Room(["a", "b", "c"])
         let lock = room.start()
         room.run(to: lock + 2.9)

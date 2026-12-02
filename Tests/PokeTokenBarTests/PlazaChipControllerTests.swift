@@ -187,7 +187,8 @@ final class PlazaChipControllerTests: XCTestCase {
     }
 
     /// The host opens, I join (and the third unless told), the lobby closes: the game is locked and the countdown runs.
-    private func lock(_ w: World, seed: UInt64 = 7, meJoins: Bool = true, dJoins: Bool = true, beforeLock: () async -> Void = {}) async {
+    /// Seed 348 starts seat 0 at every table size, as the tests below expect unless they pass their own seed.
+    private func lock(_ w: World, seed: UInt64 = 348, meJoins: Bool = true, dJoins: Bool = true, beforeLock: () async -> Void = {}) async {
         w.b.engine.makeSeed = { seed }
         XCTAssertTrue(w.b.engine.open(.chip, now: now))
         await sync(w)
@@ -205,7 +206,7 @@ final class PlazaChipControllerTests: XCTestCase {
     }
 
     /// Past the countdown: seat 0, the host, has the first turn.
-    private func play(_ w: World, seed: UInt64 = 7) async {
+    private func play(_ w: World, seed: UInt64 = 348) async {
         await lock(w, seed: seed)
         await run(w, seconds: PlazaGame.countdownSeconds + 0.3)
     }
@@ -340,7 +341,7 @@ final class PlazaChipControllerTests: XCTestCase {
     // MARK: - The whole path
 
     /// The real path with no testing hook: M, down three times, Space opens the game; two teammates join with Y; the lobby locks and counts down; my
-    /// table opens; the other machine (seat 0, not the host) passes, I (the host and dealer, seat 1) pass with N, and the third player's table shows my chip on the card; that player takes it and the next
+    /// table opens; from the seat the seed drew, the others pass until my turn, I (the host and dealer, seat 1) pass with N, and the third player's table shows the chips on the card; that player takes it and the next
     /// card is dealt to the taker.
     func testThePlayedPathFromTheMenuToTheNextCard() async throws {
         let w = await world()
@@ -364,29 +365,45 @@ final class PlazaChipControllerTests: XCTestCase {
         XCTAssertNotNil(w.c.gameState?.chip, "and dealt")
         await run(w, seconds: PlazaGame.countdownSeconds + 0.3)
         XCTAssertTrue(w.c.isChipTableOpen, "my table is open")
-        XCTAssertEqual(w.c.gameState?.chip?.turn, 0, "seat 0 begins")
-        XCTAssertEqual(w.b.engine.chooseChip(take: false, now: now), .sent)
-        w.b.tell()
-        let mine = await until(w) { w.c.gameState?.chip?.turn == 1 }
-        XCTAssertTrue(mine, "after the host's pass the turn is mine")
+        // The menu's game draws its own seed, so the test follows the seat that was drawn: the seats before mine (1) pass through their own
+        // engines, then I pass with N, and seat 2 takes.
+        let seed = try XCTUnwrap(w.c.gameState?.seed)
+        var turn = try XCTUnwrap(w.c.gameState?.chip?.turn)
+        XCTAssertEqual(turn, PlazaChip.firstSeat(seed: seed, players: 3), "the seat drawn from the seed begins")
+        let teammates = [0: w.b, 2: w.d]
+        var pot = 0, theirPasses = 0
+        while turn != 1 {
+            let teammate = try XCTUnwrap(teammates[turn])
+            await sync(w)
+            await run(w, seconds: 0.5)
+            XCTAssertEqual(teammate.engine.chooseChip(take: false, now: now), .sent, "seat \(turn) passes")
+            teammate.tell()
+            let next = (turn + 1) % 3
+            let moved = await until(w) { w.c.gameState?.chip?.turn == next }
+            XCTAssertTrue(moved, "seat \(turn)'s pass moved the turn on")
+            if turn == 2 { theirPasses += 1 }
+            turn = next
+            pot += 1
+        }
         await run(w, seconds: 0.5)
         press(w, nKey)
         let passed = await until(w) { w.c.gameState?.chip?.turn == 2 }
         XCTAssertTrue(passed, "my N passed the turn on")
-        XCTAssertEqual(w.c.gameState?.chip?.pot, 2, "two chips lie on the card")
+        pot += 1
+        XCTAssertEqual(w.c.gameState?.chip?.pot, pot, "every pass left a chip on the card")
         // The third player's own engine shows the chips on the card.
         let look: (String) -> (name: String, color: PlazaColor, mon: TeamMonSummary) = { ($0, .white, Self.pikachu) }
         await sync(w)
         await run(w, seconds: 0.5)
-        guard case .playing(let card, let pot, _, _, _)? = PlazaChipBoard.make(engine: w.d.engine, now: now, chatOpen: false, seat: look)?.center else {
+        guard case .playing(let card, let shown, _, _, _)? = PlazaChipBoard.make(engine: w.d.engine, now: now, chatOpen: false, seat: look)?.center else {
             return XCTFail("the third player's table is not playing")
         }
-        XCTAssertEqual(pot, 2, "their table shows both chips on the card")
+        XCTAssertEqual(shown, pot, "their table shows the chips on the card")
         XCTAssertEqual(w.d.engine.chooseChip(take: true, now: now), .sent)
         w.d.tell()
         let took = await until(w) { w.c.gameState?.chip?.takers == [2] }
         XCTAssertTrue(took, "their take reached the dealer")
-        XCTAssertEqual(w.c.gameState?.chip?.chips[2], PlazaChip.startingChips(players: 3) + 2, "they hold the card's chips")
+        XCTAssertEqual(w.c.gameState?.chip?.chips[2], PlazaChip.startingChips(players: 3) - theirPasses + pot, "they hold the card's chips")
         XCTAssertEqual(w.c.chipBoard?.seats.first { $0.id == w.d.id }?.cards, [card], "my table shows the card in their hand")
         await run(w, seconds: 2)
         XCTAssertEqual(w.c.gameState?.chip?.turn, 2, "the taker plays first on the next card")
