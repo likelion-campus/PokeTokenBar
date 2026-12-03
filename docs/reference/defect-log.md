@@ -3929,6 +3929,17 @@ Found before release by three independent read-only reviews (correctness, policy
 - **남은 것:** 사용자가 본 것이 60초(또는 시계 차이만큼 더) 안쪽이었는지 확인하지 못했다. 고친 뒤에도 카드가 20초 넘게 남거나 닫아도 돌아오면 다른 원인이 있는 것이다: 그때는 두 PC의 시계 차이, 판을 누가 끝냈는지, 광장을 닫았다 열었는지를 받는다.
 - **규칙:** 화면에 뜨는 것은 자기 수명을 스스로 정하고, 화면에 뜬 때부터 그 PC의 시계로 센다(동기화용 보관 시간이나 다른 PC가 찍은 시각에 묶지 않는다). 누르기를 먹는 패널에는 닫는 방법이 있다. 뜨는 시간과 닫기는 사용자에게 보이고 정한다.
 
+## 숫자 경매 패널이 칩 패스의 애니메이션 시계를 가로챘다: 시계 하나를 두 패널에 넘겼다 (최종 리뷰 C1, 2026-12-03, feat/auction-screen)
+- **증상:** "싫어요, 아니 좋아요" 에서 카드를 가져가면 가져간 카드가 한가운데에 걸린 채 다음 카드가 그려지지 않고, 가져가기/넘기기 단추가 눌리지 않았다(다음 사람의 키나 15초 제한시간까지). 맥과 윈도우 모두. 칩 쪽은 이미 배포된 게임이다.
+- **직접 원인:** `PlazaWindowController` 가 경매 패널에 칩 패널과 같은 `chipClock` 인스턴스를 넘겼다. `PlazaAnimationClock.onTick` 은 클로저 하나라 패널 init 이 덮어쓰고, HUD 가 칩 패널을 먼저 만들고 경매 패널을 나중에 만들어서 모든 박자가 경매 패널의 `beat()` 로 갔다. 경매 판이 없으니 그 패널은 그린 적이 없고(`drewSinceBeat` 거짓) 첫 박자들에 시계를 멈췄다. 칩 패널의 모션은 0.07초에서 멈춘 채 남았다.
+- **왜 못 걸렀나:** 패널 테스트는 각자 시계를 만들어 쓴다. 컨트롤러 테스트는 전부 박자가 한 번도 울리지 않는 시계를 넘겨서(`{ _, _ in {} }`, "motion is not what these tests measure") 컨트롤러의 실제 배선으로 모션을 돌려 본 테스트가 없었다. 구현 메모는 "한 번에 탁자 하나"라서 시계를 같이 써도 된다고 봤지만, 시계는 탁자가 열릴 때가 아니라 패널이 만들어질 때 한 번 묶인다.
+- **부류:** 박자 시계 한 인스턴스를 두 소유자에게 넘김(`onTick` 은 하나뿐이라 마지막 소유자가 이긴다).
+- **고침:** 경매 패널은 `chipClock.sibling(interval: 1.0 / 30)` 을 쓴다(같은 타이머 원천, 자기 `onTick`).
+- **부류 스윕:** `rg "onTick ="` 와 `PlazaAnimationClock` 을 맥·윈도우 소스 전부에서 봤다. 한 인스턴스를 둘이 쓰는 곳은 이것 하나였다. 나머지는 소유자 하나(`PlazaRosterPanel`, `PlazaBerryTablePanel`, `PlazaScrollIndicator` 의 `hold`/`fade`, `WinCompanionSection` 의 effect/line/bar, `WinHomePage`, `WinCollectionPage`, `PopoverSpritePlayback`)거나 `sibling`(칩의 `pulse`)이다. `Platform/Windows` 에는 `chipClock` 이 없다.
+- **영구 캡처:** `PlazaChipControllerTests.testAChipTakeStillAnimatesAndEndsWithTheAuctionPanelInTheSameHUD`: 손으로 박자를 치는 `chipClock` 으로 컨트롤러를 만들고 HUD 의 두 패널을 둔 채 칩 가져가기 모션이 세 번째 박자 뒤에도 돌고 `restSeconds` 뒤에 끝나는 것을 본다. `clock: chipClock` 으로 되돌리면 실패하는 것을 확인했다.
+- **CI 에서 드러난 둘째 결함:** 첫 회귀 테스트가 호스트의 "동작 줄이기" 설정에 기댔다(`PlatformPlaza.reduceMotion()` 이 켜져 있으면 칩 패널은 모션을 시작하지 않는다). 개발 맥에서는 꺼져 있어 통과했고, 맥 CI 러너와 Windows("Show animations" 끔)에서는 실패했다. 컨트롤러가 `reduceMotion` 을 주입받게 하고 테스트가 `{ false }` 를 넘긴다(`{ true }` 를 넘기면 실패하는 것을 확인했다). 모션을 단언하는 테스트는 동작 줄이기를 직접 끈다.
+- **규칙:** 박자 시계는 한 소유자의 것이다. 두 번째 패널은 `sibling` 을 받는다. 컨트롤러 테스트의 "울리지 않는 시계"는 모션을 검증하지 못한다는 뜻이니, 배선을 건드리면 박자를 손으로 치는 테스트를 더한다.
+
 ## 윈도 CI 에서 풀 레이아웃 스윕 하나가 샤드 제한 시간을 넘겼다: 창 크기 3 x 배율 2 x 엔진 x 좌석 x 열림/닫힘 x 판 을 WARP 소프트웨어 렌더로 약 1080번 그렸다 (PR #424 윈도 런 47047709729·47021365764, 2026-12-02..03, fix/windows-panel-sweep-cost)
 - **증상:** 칩 탁자 패널 클래스가 든 윈도 샤드가 45분 제한에서 취소됐다(앞선 런도 같다). `testSevenSeatsHandsAndTheCentreNeverOverlap` 가 742..1484 초, 클래스 전체 1033..2069 초. 경매 패널 `testTheRevealWithSixSeatsTheFieldAndBubblesNeverOverlaps` 가 249..372 초.
 - **직접 원인:** 두 스윕이 `panel.render` 를 창 3종 x 배율 2 x 엔진 x 좌석 2...7 x 열림/닫힘 x (3+n)판 으로 돌린다. 맥에서는 초 단위지만 윈도 CI 는 `PTB_PLAZA_DEVICE: warp`(소프트웨어 렌더)라 한 번이 훨씬 비싸다.

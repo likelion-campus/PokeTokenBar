@@ -185,13 +185,24 @@ import Observation
     fileprivate var berryPicturesGame: String?
     fileprivate var berryPicturesLoading: Set<String> = []
     private lazy var berryPanel: PlazaBerryTablePanel = {
-        let panel = PlazaBerryTablePanel(model: berryModel, chat: tableChat, icons: iconSource)
+        let panel = PlazaBerryTablePanel(model: berryModel, chat: tableChat, icons: iconSource, reduceMotion: reduceMotion)
         panel.onBell = { [weak self] in self?.ringBerryBell() }   // a press on the bell rings at the press
         return panel
     }()
     private let chipModel = PlazaChipModel()
     private let auctionModel = PlazaAuctionModel()
-    private lazy var auctionPanel = PlazaAuctionTablePanel(model: auctionModel, chat: tableChat, icons: iconSource)
+    private lazy var auctionPanel = PlazaAuctionTablePanel(model: auctionModel, chat: tableChat, icons: iconSource, reduceMotion: reduceMotion, clock: chipClock.sibling(interval: 1.0 / 30))
+    /// The auction game whose pictures and names I asked for (once per game I join), and the lookups in flight.
+    fileprivate var auctionAssetsGame: String?
+    fileprivate var auctionNamesLoading: Set<Int> = []
+    /// The card of my hand that is selected: the board keeps it while held (`PlazaAuction.selection`), the arrows and clicks move it.
+    fileprivate var auctionSelected: Int?
+    /// A selftest's fixture board is on the auction table (`setAuctionBoardForTesting`): the engine has no game, so the sync leaves the table alone.
+    fileprivate var auctionFixtureShown = false
+    fileprivate var auctionEventLayout: (key: String, layout: PlazaAuctionTableLayout)?
+    /// How many ←, → and ↑ reached the open auction table past the chat guard (my field is closed). Counted before the engine is asked, so it does not
+    /// say a card was played: the Windows selftest proves key routing and focus on a fixture table with it.
+    private(set) var auctionTableKeyCount = 0
     /// The Korean species name of a dex number (the card's name); tests hand in a stub.
     private let pokemonName: (Int) async -> String?
     /// The chip game whose pictures and names I asked for (once per game I join), and the lookups in flight.
@@ -205,9 +216,11 @@ import Observation
     private(set) var chipTableKeyCount = 0
     /// The chip table's motion clock (a test hands in one whose beats it fires by hand).
     private let chipClock: PlazaAnimationClock
+    /// Whether the tables' motion is off (the platform's Reduce Motion; a test forces it).
+    private let reduceMotion: () -> Bool
     /// The text engine the typing log's line count is measured with (nil: the platform's; a test hands in fixed metrics so a count does not depend on the system's fonts).
     private let tableText: (any PlazaTextEngine)?
-    private lazy var chipPanel = PlazaChipTablePanel(model: chipModel, chat: tableChat, icons: iconSource, clock: chipClock)
+    private lazy var chipPanel = PlazaChipTablePanel(model: chipModel, chat: tableChat, icons: iconSource, reduceMotion: reduceMotion, clock: chipClock)
     /// The drawing quiz board's model (the game sets `board`; tests read the panel through `hud`).
     let drawModel = PlazaDrawModel()
     /// The log and the guide are held small while the board does not fit with them as they are; see `makeRoomForDrawBoard`.
@@ -382,8 +395,10 @@ import Observation
          icons: (any PlazaIconSource)? = nil,
          pokemonName: @escaping (Int) async -> String? = { await PlazaChip.koreanName(dex: $0) },
          chipClock: PlazaAnimationClock = PlazaAnimationClock(interval: 1.0 / 30),
+         reduceMotion: @escaping () -> Bool = { PlatformPlaza.reduceMotion() },
          tableText: (any PlazaTextEngine)? = nil) {
         self.chipClock = chipClock
+        self.reduceMotion = reduceMotion
         self.tableText = tableText
         self.pokemonName = pokemonName
         self.iconSource = icons ?? PlatformPlaza.iconSource()
@@ -657,9 +672,10 @@ import Observation
             if let r = boardPanel?.reaction(forHit: hit) { session?.react(to: r.eventID, kind: r.kind) }
         case (.drawBoard, _): drawPanel.clicked(hit)
         case (.berryTable, "bell"): ringBerryBell()   // VoiceOver's press; the mouse press rings at `onBell`
-        case (.berryTable, "chat"), (.chipTable, "chat"): openChat()   // the badge of the lines that had no bubble
+        case (.berryTable, "chat"), (.chipTable, "chat"), (.auctionTable, "chat"): openChat()   // the badge of the lines that had no bubble
         case (.chipTable, "take"): chooseChipKey(take: true)   // the buttons act whatever the field and the grace
         case (.chipTable, "pass"): chooseChipKey(take: false)
+        case (.auctionTable, "card"): if let n = hit.index { auctionCardClicked(n) }   // acts whatever the field
         case (.gameCard, _): gameAction(hit.action)   // the plate's own clicks ("card") are taken and do nothing
         case (.chatLog, "toggle"): toggleChatLog()   // the log's own clicks ("log") are taken and do nothing
         case (.shortcuts, "toggle"): toggleShortcuts()
@@ -1288,7 +1304,20 @@ import Observation
             case .up, .down: break
             }
         case .auctionTable:
-            break   // Task 9 fills the keys; Esc and Space do nothing yet
+            // The field has the keyboard while it is open (the arrows move its caret), so none of these is a card. Left and Right select, Up plays;
+            // Enter opens the field. Space and Esc do nothing during play; the result closes at either.
+            if chatInput.isOpen { return }
+            switch key {
+            case .left, .right:
+                auctionTableKeyCount += 1
+                if auctionAway { returnToAuction() } else { moveAuctionSelection(by: key == .right ? 1 : -1) }
+            case .up:
+                auctionTableKeyCount += 1
+                if auctionAway { returnToAuction() } else { playAuctionCard(auctionModel.board?.selected) }
+            case .enter: openChat()
+            case .space, .escape: if game.auctionPhase(now: clock()) == .over { closeTable(.auctionTable) }
+            case .down: break
+            }
         }
     }
 
@@ -1342,11 +1371,10 @@ import Observation
         for m in members.values where m.inPlaza { if let id = m.gameJoin { game.heardPlaying(id) } }
         for m in members.values {
             // A plaza that is closed cannot follow a game: its running copy is whatever it held at the close. A quiz's, a
-            // berry five's or a chip pass's is never taken. A bomb's carries the leave its owner wrote while closing, so it is taken for the
+            // berry five's, a chip pass's or an auction's is never taken. A bomb's carries the leave its owner wrote while closing, so it is taken for the
             // game I already hold, and never starts one here. An ended copy always counts.
             if !m.inPlaza, let g = m.game, g.startsAt != nil, g.endedAt == nil,
-               g.kind == PlazaGameKind.draw.rawValue || g.kind == PlazaGameKind.berry.rawValue || g.kind == PlazaGameKind.chip.rawValue
-                   || g.id != game.state?.id { continue }
+               PlazaGameKind(rawValue: g.kind)?.leavingKeepsTheGame == true || g.id != game.state?.id { continue }
             game.learn(m.game, from: m.memberID, now: now)
         }
         let present = gamePresent
@@ -1354,21 +1382,23 @@ import Observation
         game.tick(now: now, present: present, joins: Set(members.values.filter { $0.inPlaza && id != nil && $0.gameJoin == id }.map(\.memberID)),
                   connected: !members.isEmpty, heard: Set(members.keys),
                   bells: Dictionary(uniqueKeysWithValues: members.values.filter(\.inPlaza).compactMap { m in m.gameBell.map { (m.memberID, $0) } }),
-                  choices: Dictionary(uniqueKeysWithValues: members.values.filter(\.inPlaza).compactMap { m in m.gameChoice.map { (m.memberID, $0) } }))
+                  choices: Dictionary(uniqueKeysWithValues: members.values.filter(\.inPlaza).compactMap { m in m.gameChoice.map { (m.memberID, $0) } }),
+                  bids: auctionBids)
         game.berrySeen(at: hud.isRendering ? uptime() : nil)
-        session?.updateGame(game.state, join: game.joined, bell: game.berryBell, choice: game.chipChoice)
+        session?.updateGame(game.state, join: game.joined, bell: game.berryBell, choice: game.chipChoice, bid: game.auctionBid)
         if game.state != before { gameChanged(from: before, now: now) }
         refreshGame(now: now)
         syncBerryTable(now: now)
         syncChipTable(now: now)
+        syncAuctionTable(now: now)
         if overlayModel.content.isGameTable {
             tableChat.expire(at: uptime())   // the only clock a bubble has
             countUnplacedBubbles()
-            if overlayModel.content == .chipTable { refreshTableChatLogHeight() }   // a resized window moves the corner
+            if overlayModel.content == .chipTable || overlayModel.content == .auctionTable { refreshTableChatLogHeight() }   // a resized window moves the corner
         }
         // After the table has closed, which hides every banner. The quiz and berry five keep their state when I step out, so `gameChanged` does not see it.
         if let lost = game.lostConnection, lost != lostBefore, lost == game.state?.id,
-           game.state?.kind == PlazaGameKind.draw.rawValue || game.state?.kind == PlazaGameKind.berry.rawValue || game.state?.kind == PlazaGameKind.chip.rawValue {
+           game.state.flatMap({ PlazaGameKind(rawValue: $0.kind) })?.leavingKeepsTheGame == true {
             showBanner(game.lostWithTeammates ? L(.ko).plazaGameLostPlayersBanner : L(.ko).plazaGameLostConnectionBanner)
         }
     }
@@ -1424,6 +1454,10 @@ import Observation
         if s.endedAt != nil, !(same && old?.endedAt != nil) {
             if game.lostConnection == s.id {
                 // 연결이 끊겨 내가 빠진 판: 누가 이겼는지는 이 Mac이 알 수 없다.
+            } else if s.kind == PlazaGameKind.auction.rawValue, s.startsAt != nil {
+                // A player reads the result on the table and gets the banner when it closes; a watcher gets it now.
+                if let winner = s.winner { scene.showEmote(memberID: winner == me ? nil : winner, kind: .party) }
+                if !iPlay { showBanner(auctionResultBanner(s)) }
             } else if s.kind == PlazaGameKind.chip.rawValue, s.startsAt != nil {
                 // A player reads the result on the table and gets the banner when it closes; a watcher gets it now.
                 if let winner = s.winner { scene.showEmote(memberID: winner == me ? nil : winner, kind: .party) }
@@ -1552,7 +1586,7 @@ import Observation
         gameLoop?.cancel()
         gameLoop = nil
         game.leave(now: clock(), present: gamePresent)
-        session?.updateGame(game.state, join: game.joined, bell: game.berryBell, choice: game.chipChoice)
+        session?.updateGame(game.state, join: game.joined, bell: game.berryBell, choice: game.chipChoice, bid: game.auctionBid)
         closeTable(restoreFocus: false)
         gameFlashes = []
         gameView = PlazaGameView()
@@ -2076,10 +2110,15 @@ import Observation
     }
     /// The same for the number auction table.
     func setAuctionBoardForTesting(_ board: PlazaAuctionBoard?) {
+        auctionFixtureShown = board != nil
         guard let board else { return closeTable(.auctionTable) }
         openTable(.auctionTable)
         auctionModel.board = board
     }
+    var auctionBoard: PlazaAuctionBoard? { auctionModel.board }
+    var isAuctionTableOpen: Bool { overlayModel.content == .auctionTable }
+    /// The names the controller has loaded for the auction's cards.
+    var auctionNamesForTesting: [Int: String] { auctionModel.names }
     var chipBoard: PlazaChipBoard? { chipModel.board }
     var isChipTableOpen: Bool { overlayModel.content == .chipTable }
     /// The chip names the controller has loaded, and the picture of the chip.
@@ -3022,6 +3061,7 @@ import Observation
         game.berrySeen(at: visible ? uptime() : nil)   // a window shown again stamps its five at that moment
         syncBerryTable(now: clock())
         syncChipTable(now: clock())
+        syncAuctionTable(now: clock())
         guard let scene else { return }
         if !visible { scene.releaseAllKeys() }
         // 가려진 동안은 장면이 돌지 않아 잠수 제한 시간이 흐르지 않는다. 숨기면 잠수를 끝낸다.
@@ -3401,6 +3441,10 @@ extension PlazaWindowController {
             board.chatOpen = chatInput.isOpen
             chipModel.board = board
         }
+        if var board = auctionModel.board, board.chatOpen != chatInput.isOpen {
+            board.chatOpen = chatInput.isOpen
+            auctionModel.board = board
+        }
     }
 
     /// A seated line whose bubble the table found no room for counts once for the badge: by member and the bubble's lifetime, so a bubble that
@@ -3422,7 +3466,7 @@ extension PlazaWindowController {
         chooseTableChatLog()
         guard let table = overlayModel.content.tablePanel else { return }
         var hidden = PlazaTableChat.suppressed(hud.panels.map(\.id), table: table, fieldOpen: chatInput.isOpen)
-        if table == .chipTable, chatInput.isOpen, tableChat.logHeight == 0 { hidden.insert(.chatLog) }
+        if table == .chipTable || table == .auctionTable, chatInput.isOpen, tableChat.logHeight == 0 { hidden.insert(.chatLog) }
         if hud.suppressed != hidden { hud.suppressed = hidden }
     }
 
@@ -3433,18 +3477,28 @@ extension PlazaWindowController {
             return
         }
         let text = tableText ?? PlatformPlaza.graphics.text
-        if overlayModel.content == .chipTable, let seats = chipModel.board?.seats.count, hud.viewport.width > 0, hud.viewport.height > 0 {
-            // The chip table keeps its middle clear of the corner: the most lines (3, 2, 1, none) whose real log, over the real bar, does.
+        let open = overlayModel.content
+        let seatCount = open == .chipTable ? chipModel.board?.seats.count : open == .auctionTable ? auctionModel.board?.seats.count : nil
+        if let seats = seatCount, hud.viewport.width > 0, hud.viewport.height > 0 {
+            // A table whose layout keeps its middle clear of the corner (chip and auction): the most lines (3, 2, 1, none) whose real log, over the real
+            // bar, does.
             let key = "\(hud.viewport) \(hud.scale) \(text.metrics(PlazaChatLogStyle.rowFont).ascender) \(tableChat.barHeight) \(seats) \(chatLog.lines.last?.id ?? -1) \(chatLog.lines.count)"
             if chipLogLinesKey == key { return }
             chipLogLinesKey = key
-            let layout = PlazaChipTableLayout.make(viewport: hud.viewport, seats: seats, scale: hud.scale, text: text, corner: nil)
+            let clears: (CGRect) -> Bool
+            if open == .chipTable {
+                let layout = PlazaChipTableLayout.make(viewport: hud.viewport, seats: seats, scale: hud.scale, text: text, corner: nil)
+                clears = { layout.cornerClearsCentre($0) }
+            } else {
+                let layout = PlazaAuctionTableLayout.make(viewport: hud.viewport, seats: seats, scale: hud.scale, text: text, corner: nil)
+                clears = { layout.cornerClearsCentre($0) }
+            }
             var chosen = 0, height: CGFloat = 0
             for lines in [PlazaChatLog.reducedCount, 2, 1] {
                 chatLog.reducedLines = lines
                 let h = chatLogPanel.size(in: hud.viewport, scale: hud.scale, text: text).height
                 let corner = PlazaTableChat.corner(viewport: hud.viewport, barHeight: tableChat.barHeight, fieldOpen: true, logHeight: h)
-                if let corner, layout.cornerClearsCentre(corner) { chosen = lines; height = h; break }
+                if let corner, clears(corner) { chosen = lines; height = h; break }
             }
             chatLog.reducedLines = chosen
             if tableChat.logHeight != height { tableChat.logHeight = height }
@@ -3489,6 +3543,7 @@ extension PlazaWindowController {
         chipPanel.forgetUnplaced()
         auctionPanel.forgetUnplaced()
         chipLogLinesKey = nil
+        auctionSelected = nil
         if let reduced = tableLogWasReduced { chatLog.isReduced = reduced }
         chatLog.reducedLines = PlazaChatLog.reducedCount
         tableLogWasReduced = nil
@@ -3498,6 +3553,7 @@ extension PlazaWindowController {
             if let s = shown, s.endedAt != nil, s.startsAt != nil, game.lostConnection != s.id {
                 if s.kind == PlazaGameKind.berry.rawValue { showBanner(berryResultBanner(s)) }
                 if s.kind == PlazaGameKind.chip.rawValue { showBanner(chipResultBanner(s)) }
+                if s.kind == PlazaGameKind.auction.rawValue { showBanner(auctionResultBanner(s)) }
             }
         }
         if restoreFocus, !chatInput.isOpen {   // an open field keeps its focus
@@ -3531,6 +3587,17 @@ extension PlazaWindowController {
         let leaders = ranked.filter { $0.score == ranked.first?.score }
         guard leaders.count > 1 else { return l.plazaGameOverBanner(game: l.plazaChipGameName) }
         return l.plazaChipTieBanner(names: leaders.map { name($0.id) })
+    }
+
+    /// The winner; everyone level at the best score among those who stayed; otherwise the plain "game is over" line.
+    fileprivate func auctionResultBanner(_ s: PlazaGameState) -> String {
+        let l = L(.ko), me = memberID()
+        func name(_ id: String) -> String { (id == me ? nickname() : members[id]?.nickname) ?? l.plazaGroupPhotoSomeone }
+        if let winner = s.winner { return l.plazaGameWinBanner(nickname: name(winner), game: l.plazaAuctionGameName) }
+        let ranked = PlazaAuction.standings(s).filter { PlazaAuction.ranksLeavers || !$0.left }
+        let leaders = ranked.filter { $0.score == ranked.first?.score }
+        guard leaders.count > 1 else { return l.plazaGameOverBanner(game: l.plazaAuctionGameName) }
+        return l.plazaAuctionTieBanner(names: leaders.map { name($0.id) })
     }
 
     /// The four berries and the bell, once each per game; a failed one is tried again with the next berry game.
@@ -3605,6 +3672,111 @@ extension PlazaWindowController {
                 let item = await throwItem(PlazaChip.chipItem)
                 chipPictureLoading = false
                 if let item, let picture = PlazaChip.chipPicture(item) { chipModel.chip = picture }
+            }
+        }
+    }
+}
+
+// MARK: - 숫자 경매 탁자
+
+extension PlazaWindowController {
+    /// The bids that ride the presence of the teammates standing in the plaza.
+    fileprivate var auctionBids: [String: PlazaAuctionBid] {
+        Dictionary(uniqueKeysWithValues: members.values.filter(\.inPlaza).compactMap { m in m.gameBid.map { (m.memberID, $0) } })
+    }
+
+    /// Whether a reveal's sentence reads whole in the guide at this window and text size (the layout is kept until one of them changes).
+    fileprivate func auctionEventFits(_ event: String, seats: Int) -> Bool {
+        guard hud.viewport.width > 0, hud.viewport.height > 0, seats >= 2 else { return true }
+        let text = tableText ?? PlatformPlaza.graphics.text
+        let key = "\(hud.viewport) \(hud.scale) \(seats) \(text.metrics(PlazaFont.plaza(.small)).ascender) \(text.metrics(PlazaFont.plaza(.body)).ascender)"
+        if auctionEventLayout?.key != key {
+            auctionEventLayout = (key, PlazaAuctionTableLayout.make(viewport: hud.viewport, seats: seats, scale: hud.scale, text: text, corner: nil))
+        }
+        return auctionEventLayout!.layout.eventFits(event, text: PlazaTableText(text))
+    }
+
+    /// Whether a guide line reads whole in its one row at this window and text size (the same kept layout as `auctionEventFits`).
+    fileprivate func auctionLineFits(_ line: String, seats: Int) -> Bool {
+        guard auctionEventFits("", seats: seats), let layout = auctionEventLayout?.layout else { return true }
+        return layout.lineFits(line, text: PlazaTableText(tableText ?? PlatformPlaza.graphics.text))
+    }
+
+    /// I am away in the running game: a key or a card then only brings me back.
+    fileprivate var auctionAway: Bool { auctionModel.board?.seats.first?.state == .away }
+
+    /// An away player's key or click: the engine sends the return (card 0) when the pick is open.
+    fileprivate func returnToAuction() {
+        stepGame { game, now in _ = game.bidAuction(card: 0, now: now) }
+    }
+
+    /// Plays `card` (the engine decides: it must be the pick, a card I hold, and the first of the round).
+    fileprivate func playAuctionCard(_ card: Int?) {
+        guard let card else { return }
+        stepGame { game, now in _ = game.bidAuction(card: card, now: now) }
+    }
+
+    /// Left or Right: the selection moves along my hand while the pick is open and I have not played.
+    fileprivate func moveAuctionSelection(by step: Int) {
+        guard var board = auctionModel.board, board.canPlay, let selected = board.selected, let hand = board.seats.first?.held else { return }
+        let next = PlazaAuction.moved(selected, by: step, hand: hand)
+        auctionSelected = next
+        board.selected = next
+        auctionModel.board = board
+    }
+
+    /// A click on a hand card: a return while away, a play on the selected card, otherwise it becomes selected.
+    fileprivate func auctionCardClicked(_ card: Int) {
+        if auctionAway { return returnToAuction() }
+        guard var board = auctionModel.board, board.seats.first?.held.contains(card) == true else { return }
+        if board.selected == card { return playAuctionCard(card) }
+        auctionSelected = card
+        board.selected = card
+        auctionModel.board = board
+    }
+
+    /// Opens the table for a player of a game that has begun, closes it when I stop being one or at the end, and draws it from the engine.
+    fileprivate func syncAuctionTable(now: Date) {
+        if auctionFixtureShown { return }
+        guard let s = game.state, s.kind == PlazaGameKind.auction.rawValue else {
+            closeTable(.auctionTable, automatic: tableEnded != nil)   // a result that was showing is closed for the player, not by the player
+            return
+        }
+        if game.joined == s.id { loadAuctionAssets(for: s.id) }
+        let phase = game.auctionPhase(now: now)
+        if !game.isPlayer || phase == nil { closeTable(.auctionTable, automatic: tableEnded != nil); return }
+        if phase == .over, overlayModel.content == .auctionTable, tableOpenFor == s.id { tableEnded = s }
+        if overlayModel.content == .auctionTable, tableOpenFor != s.id { closeTable(.auctionTable) }   // another game: the old table goes first
+        if overlayModel.content != .auctionTable {
+            guard tableClosedGame != s.id else { return }
+            openTable(.auctionTable)
+        }
+        guard hud.isRendering else { return }   // a hidden window keeps the board it had
+        if phase == .over {   // the result's seconds count from when it is on screen
+            let seen = tableResultSeen?.game == s.id ? tableResultSeen!.at : now
+            tableResultSeen = (s.id, seen)
+            if now.timeIntervalSince(seen) >= PlazaAuction.resultSeconds - 1e-6 { return closeTable(.auctionTable, automatic: true) }
+        }
+        let board = PlazaAuctionBoard.make(engine: game, now: now, chatOpen: chatInput.isOpen, selected: auctionSelected, bids: auctionBids,
+                                              eventFits: { [self] in auctionEventFits($0, seats: game.state?.players.count ?? 0) },
+                                              lineFits: { [self] in auctionLineFits($0, seats: game.state?.players.count ?? 0) }) { [self] in seatLook($0) }
+        auctionSelected = board?.selected
+        if auctionModel.board != board { auctionModel.board = board }
+        if board != nil, chipLogLinesKey == nil, tableChat.fieldOpen { tableChatFieldChanged() }   // the first board: the layout needs its seat count
+    }
+
+    /// When I join (or open) an auction: the 15 number cards' pictures and Korean names. A lookup that failed is asked again the next time I join an
+    /// auction, not on a timer. The point cards' art is not loaded yet (`PlazaAuction.pointArt` is the plain card).
+    fileprivate func loadAuctionAssets(for gameID: String) {
+        guard auctionAssetsGame != gameID else { return }
+        auctionAssetsGame = gameID
+        auctionPanel.prefetch(cards: Array(PlazaAuction.lowestCard...PlazaAuction.highestCard))
+        for dex in PlazaAuction.lowestCard...PlazaAuction.highestCard where auctionModel.names[dex] == nil && auctionNamesLoading.insert(dex).inserted {
+            Task { [weak self] in
+                guard let self else { return }
+                let name = await pokemonName(dex)
+                auctionNamesLoading.remove(dex)
+                if let name { auctionModel.names[dex] = name }
             }
         }
     }

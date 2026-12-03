@@ -473,6 +473,27 @@ final class PlazaAuctionTablePanelTests: XCTestCase {
         }
     }
 
+    func testATwoPlayerResultKeepsTheRemovedCardsLineWhole() async throws {
+        let l = L(.ko), close = l.plazaAuctionCloseHint
+        let removed = l.plazaAuctionRemoved(points: [3, -2, 7], cards: [("하늘", [2, 5, 9]), ("지아", [1, 4, 15])])
+        XCTAssertEqual(l.plazaAuctionHandLabel(card: 14, name: "딱충이", selected: true), "14 딱충이, 선택됨")
+        for viewport in [narrow, wide] {
+            for scale: CGFloat in [1, 2] {
+                for (engine, graphics) in engines() {
+                    let tag = "\(Int(viewport.width)) @\(scale) \(engine)"
+                    let lines = ["하늘님이 이겼어요!", "1등 하늘 14점 · +13 +1", "2등 지아 3점 · +3", removed, close]
+                    let r = Rig(viewport: viewport, scale: scale, board: Self.board(seats: 2, center: .result(lines: lines), canPlay: false, bar: nil))
+                    _ = r.panel.render(scale: scale, viewport: viewport, graphics: graphics)
+                    let rows = r.panel.placed.items.filter { $0.kind == .plateRow }
+                    for a in rows { XCTAssertGreaterThanOrEqual(a.frame.width + 0.01, a.textWidth, "\(a.text) is cut: \(tag)") }
+                    let text = rows.map(\.text).joined(separator: " ")
+                    XCTAssertTrue(text.contains(removed), "the removed line reads whole, not shed or cut: \(tag): \(text)")
+                    XCTAssertFalse(text.contains("…"), tag)
+                }
+            }
+        }
+    }
+
     func testTheCountdownFillsThePlate() async throws {
         let l = L(.ko)
         let r = Rig(viewport: narrow, board: Self.board(center: .countdown(3), canPlay: false, bar: nil))
@@ -493,6 +514,34 @@ final class PlazaAuctionTablePanelTests: XCTestCase {
         let pieces = r.panel.placed.items.filter { $0.kind == .event }.map(\.text)
         XCTAssertFalse(pieces.isEmpty)
         XCTAssertEqual(pieces.joined(separator: " "), event, "every break falls at a space")
+    }
+
+    /// An away player's guide says the away note while an event is on the table, and no text is cut at any size: the note steps down (the full note,
+    /// the short one, the shortest) to the first one the layout's guide row holds whole, with six seats at 600x372 and 960x640 in real and 1.5x text.
+    func testTheAwayNoteReadsWholeInTheGuideNextToAnEvent() async throws {
+        let l = L(.ko)
+        let notes = [l.plazaAuctionAwayNote, l.plazaAuctionAwayNoteShort, l.plazaAuctionAwayNoteShortest]
+        var chosen: [String: String] = [:]
+        for (engine, graphics) in engines() {
+            for viewport in [narrow, wide] {
+                let tag = "\(engine) \(Int(viewport.width))"
+                let layout = PlazaAuctionTableLayout.make(viewport: viewport, seats: 6, scale: 2, text: graphics.text, corner: nil)
+                let table = PlazaTableText(graphics.text)
+                let note = try XCTUnwrap(notes.first { layout.lineFits($0, text: table) }, "\(tag): even the shortest note does not fit")
+                chosen[tag] = note
+                var board = Self.board(seats: 6, kind: "reveal")
+                board.center = .playing(pot: [6, 7], deckLeft: 8, event: "가나다님이 15 내고 +13 가져갔어요", line: note, reveal: nil)
+                let r = Rig(viewport: viewport, scale: 2, board: board)
+                await PlazaChipTablePanelTests.settle()
+                _ = r.panel.render(scale: 2, viewport: viewport, graphics: graphics)
+                let rows = r.panel.placed.items.filter { $0.kind == .line }
+                XCTAssertEqual(rows.map(\.text).joined(separator: " "), note, "\(tag): the guide reads whole")
+                XCTAssertFalse(rows.contains { $0.text.hasSuffix("…") }, "\(tag): no ellipsis")
+                for row in rows { XCTAssertGreaterThanOrEqual(row.frame.width + 0.01, row.textWidth, "\(tag): \(row.text) is not cut") }
+            }
+        }
+        XCTAssertEqual(chosen["real 600"], l.plazaAuctionAwayNote, "the full note where it fits")
+        XCTAssertEqual(chosen["1.5x 600"], l.plazaAuctionAwayNoteShortest, "the shortest where only it fits")
     }
 
     func testThePotShowsItsSumWhenCardsAreCarried() async throws {

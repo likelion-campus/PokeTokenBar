@@ -109,7 +109,9 @@ final class PlazaChipControllerTests: XCTestCase {
         var scene: PlazaScene { c.scene! }
     }
 
-    private func controller(_ me: Node, input: PlazaTypingChatInput, shell: any PlazaWindowShell, text: (any PlazaTextEngine)? = nil) -> PlazaWindowController {
+    private func controller(_ me: Node, input: PlazaTypingChatInput, shell: any PlazaWindowShell, text: (any PlazaTextEngine)? = nil,
+                            chipClock: PlazaAnimationClock = PlazaAnimationClock(interval: 1.0 / 30) { _, _ in {} },
+                            reduceMotion: @escaping () -> Bool = { PlatformPlaza.reduceMotion() }) -> PlazaWindowController {
         let prefs = PlazaPreferences(defaults: TestDefaults.make(suite: "plaza.chip.prefs.\(UUID())"))
         prefs.saveLastTile(TilePoint(x: 10, y: 6))
         return PlazaWindowController(preferences: prefs, loader: PlazaCharacterLoader(fetcher: EmptyChipFetcher()),
@@ -122,7 +124,7 @@ final class PlazaChipControllerTests: XCTestCase {
                                      dittoLoopSleep: ParkedDitto.loopSleep, dittoSeed: { ParkedDitto.seed },
                                      shell: shell, chatInput: input, icons: icons,
                                      pokemonName: { [unowned self] dex in names.append(dex); return failing.contains(dex) ? nil : "이름\(dex)" },
-                                     chipClock: PlazaAnimationClock(interval: 1.0 / 30) { _, _ in {} },
+                                     chipClock: chipClock, reduceMotion: reduceMotion,
                                      tableText: text)   // no beat ever fires: motion is not what these tests measure
     }
 
@@ -339,6 +341,40 @@ final class PlazaChipControllerTests: XCTestCase {
         XCTAssertTrue(w.c.hud.suppressed.isEmpty, "the HUD is back")
         await run(w, ticks: 3)
         XCTAssertFalse(w.c.isChipTableOpen, "and the game step does not reopen it")
+    }
+
+    /// The chip table's take and pass motion runs on the controller's chip clock, and the number auction's panel (built after the chip panel in the
+    /// same HUD) must not take that clock's beats: it did once (it was handed `chipClock` and its init overwrote `onTick`), so a take hung mid-air
+    /// and the buttons ignored clicks. Every other controller test passes a clock that never fires, so this drives the beats by hand through the
+    /// controller's real wiring.
+    func testAChipTakeStillAnimatesAndEndsWithTheAuctionPanelInTheSameHUD() async throws {
+        let clock = PlazaAnimationClock(interval: 1.0 / 30) { _, _ in {} }
+        let me = node("나", id: "m-me")
+        let c = controller(me, input: PlazaTypingChatInput(), shell: PlazaHeadlessShell(), chipClock: clock, reduceMotion: { false })
+        c.prepareScene()
+        let host = RecordingPanelHost()   // the HUD holds its host weakly; a beat nobody drew ends the clock, so the host draws between beats
+        c.hud.host = host
+        c.hud.setViewport(CGSize(width: 960, height: 640), scale: 2)
+        let panel = try XCTUnwrap(c.hud.panels.first { $0.id == .chipTable } as? PlazaChipTablePanel)
+        _ = try XCTUnwrap(c.hud.panels.first { $0.id == .auctionTable }, "the auction panel is in the same HUD")
+        let seat = { (i: Int, cards: [Int]) in PlazaChipBoard.Seat(id: "f\(i)", name: "F\(i)", nameColor: PlazaColor(hex: 0xFF8A80), mon: Self.pikachu, chips: 6,
+                                                                 cards: cards, score: 12, state: .playing) }
+        let board = { (step: Int, hand: [Int], last: PlazaChipBoard.Last?) in
+            PlazaChipBoard(seats: [seat(0, []), seat(1, hand), seat(2, [])], center: .playing(card: 22, pot: 0, deckLeft: 11, guide: "g", event: nil), turn: 0, bar: nil,
+                           mine: nil, chatOpen: false, note: nil, step: step, last: last)
+        }
+        c.setChipBoardForTesting(board(4, [], nil))
+        await settle()
+        c.setChipBoardForTesting(board(5, [21], PlazaChipBoard.Last(seat: 1, take: true, chips: 3, step: 5)))
+        await settle()
+        XCTAssertTrue(panel.isAnimating, "a take starts the chip clock")
+        XCTAssertEqual(panel.hit(CGPoint(x: 480, y: 320)), PlazaPanelHit(action: "table", index: nil), "and the table ignores clicks while the card flies")
+        let steps = Int((PlazaChip.restSeconds / clock.interval).rounded(.up))
+        for _ in 0..<3 { clock.driveForTesting(); await settle() }
+        XCTAssertTrue(panel.isAnimating, "the third beat does not end the motion (the auction panel would have stopped the clock)")
+        for _ in 3..<steps { clock.driveForTesting(); await settle() }
+        withExtendedLifetime(host) {}
+        XCTAssertFalse(panel.isAnimating, "the take ends after restSeconds of beats")
     }
 
     // MARK: - The whole path

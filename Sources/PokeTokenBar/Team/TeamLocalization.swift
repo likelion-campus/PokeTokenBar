@@ -599,10 +599,51 @@ extension L {
     func plazaAuctionPotLabel(_ pot: [Int]) -> String {
         "걸린 점수 카드 " + pot.map(PlazaAuction.label).joined(separator: " ") + " · 합 " + PlazaAuction.label(pot.reduce(0, +))
     }
-    /// VoiceOver: "14 딱충이, 고름" (the name once its picture is known; "고름" for the selected card).
+    /// VoiceOver: "14 딱충이, 선택됨" (the name once its picture is known; "선택됨" for the selected card).
     func plazaAuctionHandLabel(card: Int, name: String?, selected: Bool) -> String {
-        (name.map { "\(card) \($0)" } ?? "\(card)") + (selected ? ", 고름" : "")
+        (name.map { "\(card) \($0)" } ?? "\(card)") + (selected ? ", 선택됨" : "")
     }
+    /// The guide's second row after my pick: "냈어요 · 2명 기다리는 중" (`n` seats still waited for; none: "냈어요").
+    func plazaAuctionWaiting(_ n: Int) -> String { n > 0 ? "냈어요 · \(n)명 기다리는 중" : "냈어요" }
+    /// The event row, `nickname` nil is me. "15 내고 +13 가져갔어요": no particle after a number (a number reads 십오 or 열다섯, so it takes no 을/를 choice).
+    func plazaAuctionTook(nickname: String?, card: Int, pot: Int) -> String {
+        "\(nickname.map { "\($0)님이 " } ?? "내가 ")\(card) 내고 \(PlazaAuction.label(pot)) 가져갔어요"
+    }
+    /// A value more than one seat played: "12 꽝(지아, 민수)".
+    func plazaAuctionCancelled(card: Int, names: [String]) -> String { "\(card) 꽝(\(names.joined(separator: ", ")))" }
+    /// The same without who played it, when the full form does not fit the guide.
+    func plazaAuctionCancelledBare(card: Int) -> String { "\(card) 꽝" }
+    var plazaAuctionAllCancelled: String { "모두 꽝 · 다음 카드와 함께 걸려요" }
+    /// The last round's: nothing is carried on.
+    var plazaAuctionNobodyTook: String { "모두 꽝 · 아무도 못 가져가요" }
+    /// Who was played for: `names` are the other seats; empty is me alone.
+    func plazaAuctionTimedOut(names: [String]) -> String {
+        names.isEmpty ? "시간 초과 · 가장 작은 카드를 대신 냈어요" : "\(names.map { "\($0)님" }.joined(separator: ", ")) 시간 초과 · 가장 작은 카드"
+    }
+    var plazaAuctionAwayNote: String { "자리 비움 · ←→나 ↑를 누르면 돌아와요" }
+    /// The away note stepped down for a guide line too narrow for it (the seat itself already says "자리 비움").
+    var plazaAuctionAwayNoteShort: String { "자리 비움 · ←→↑ 누르면 돌아와요" }
+    var plazaAuctionAwayNoteShortest: String { "←→↑ 누르면 돌아와요" }
+    /// A rank row: "유진 14점 · +13 +1" (what the seat took, in the order taken; none: "유진 0점").
+    func plazaAuctionResultLine(name: String, score: Int, taken: [Int]) -> String {
+        "\(name) \(score)점" + (taken.isEmpty ? "" : " · " + taken.map(PlazaAuction.label).joined(separator: " "))
+    }
+    func plazaAuctionResultLeft(name: String) -> String { "\(name) 나감" }
+    /// Two players: the point cards that were not played and each seat's removed number cards, "빠진 점수 카드 +3 -2 +7 · 뺀 숫자 하늘 2 5 9 · 지아 1 4 15".
+    func plazaAuctionRemoved(points: [Int], cards: [(name: String, cards: [Int])]) -> String {
+        (["빠진 점수 카드 " + points.map(PlazaAuction.label).joined(separator: " ")]
+            + cards.enumerated().map { ($0.offset == 0 ? "뺀 숫자 " : "") + "\($0.element.name) " + $0.element.cards.map(String.init).joined(separator: " ") })
+            .joined(separator: " · ")
+    }
+    /// The point cards still on the table at the end, which belong to nobody.
+    func plazaAuctionNobody(_ pot: [Int]) -> String { "아무도 못 가져감 " + pot.map(PlazaAuction.label).joined(separator: " ") }
+    func plazaAuctionWinner(nickname: String?) -> String { nickname.map { "\($0)님이 이겼어요!" } ?? "내가 이겼어요!" }
+    /// The top banner when the game ends level; a single winner gets `plazaGameWinBanner`.
+    func plazaAuctionTieBanner(names: [String]) -> String { "🏆 \(plazaAuctionGameName) 공동 1등: \(names.joined(separator: " · "))" }
+    func plazaAuctionTie(names: [String]) -> String { "공동 1등 \(names.joined(separator: " · "))" }
+    var plazaAuctionCloseHint: String { "스페이스나 Esc로 닫기" }
+    /// The roster line for a teammate who is not at the table. `cardsLeft` is the deck's count as the table shows it; nil for a copy that has no payload.
+    func plazaAuctionStatus(cardsLeft: Int?) -> String { "\(plazaAuctionGameName) 진행 중" + (cardsLeft.map { " · \(plazaAuctionDeckLeft($0))" } ?? "") }
     var plazaGameUnknownName: String { "새 미니게임" }
     func plazaGameRules(_ kind: PlazaGameKind) -> [String] {
         switch kind {
