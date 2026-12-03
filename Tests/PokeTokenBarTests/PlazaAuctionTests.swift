@@ -179,4 +179,96 @@ final class PlazaAuctionTests: XCTestCase {
         XCTAssertNil(bid(card: 16))
         XCTAssertNil(PlazaAuctionBid.accepted(nil))
     }
+
+    // MARK: Moves
+
+    func testARevealPlaysTheBidsAndTheSmallestForTheRest() throws {
+        let s = try XCTUnwrap(A.revealed(game(players: 4), bids: [0: 12, 1: 9], playing: [0, 1, 2], at: 1_800_000_050))
+        XCTAssertEqual(s.auction?.rows, [[12, 9, 1, 0]])
+        XCTAssertEqual(s.auction?.auto, [2])
+        XCTAssertEqual(s.auction?.timeouts, [0, 0, 1, 0])
+        XCTAssertEqual(s.auction?.step, 1)
+        XCTAssertNil(s.endedAt)
+        XCTAssertNil(A.revealed(game(players: 4), bids: [0: 12, 3: 5], playing: [0, 1, 2], at: 1))
+        XCTAssertNil(A.revealed(game(players: 4, rows: [[5, 0, 0, 0]]), bids: [0: 5], playing: [0, 1, 2], at: 1))
+    }
+
+    func testTwoTimeoutsInARowMakeASeatAwayThatIsNotListedAgain() throws {
+        let playing: Set<Int> = [0, 1, 2]
+        var s = game(players: 3)
+        for round in 1...3 {
+            s = try XCTUnwrap(A.revealed(s, bids: [0: 10 + round, 1: 4 + round], playing: playing, at: 1_800_000_050))
+            switch round {
+            case 1: XCTAssertEqual(s.auction?.timeouts[2], 1); XCTAssertEqual(s.auction?.auto, [2])
+            case 2: XCTAssertEqual(s.auction?.timeouts[2], 2); XCTAssertEqual(s.auction?.auto, [2])
+            default: XCTAssertEqual(s.auction?.timeouts[2], 2); XCTAssertEqual(s.auction?.auto, [])
+            }
+        }
+        XCTAssertEqual(s.auction?.rows.map { $0[2] }, [1, 2, 3])
+        XCTAssertEqual(A.active(try XCTUnwrap(s.auction), playing: playing), [0, 1])
+        // A bid from the away seat clears its count; a seat with one timeout that bids starts again too.
+        let back = try XCTUnwrap(A.revealed(s, bids: [0: 14, 1: 8, 2: 6], playing: playing, at: 1_800_000_050))
+        XCTAssertEqual(back.auction?.timeouts, [0, 0, 0])
+        XCTAssertEqual(back.auction?.auto, [])
+    }
+
+    func testAReturnClearsAwayOnceAndTheSameZeroTwiceChangesNothing() throws {
+        var s = game(players: 3)
+        s.auction?.timeouts = [0, 1, 2]
+        XCTAssertNil(A.returned(s, seat: 1))
+        XCTAssertNil(A.returned(s, seat: 5))
+        let back = try XCTUnwrap(A.returned(s, seat: 2))
+        XCTAssertEqual(back.auction?.timeouts, [0, 1, 0])
+        XCTAssertEqual(back.auction?.step, s.auction.map { $0.step + 1 })
+        XCTAssertNil(A.returned(back, seat: 2))
+        var done = s
+        done.endedAt = 1
+        XCTAssertNil(A.returned(done, seat: 2))
+    }
+
+    func testTheLastRevealEndsTheGameInTheSameWrite() throws {
+        let rows = (0..<14).map { r in [r + 1, 0, 0] }
+        let s = try XCTUnwrap(A.revealed(game(players: 3, rows: rows), bids: [0: 15, 1: 3, 2: 4], playing: [0, 1, 2], at: 1_800_000_090))
+        XCTAssertEqual(s.auction?.rows.count, 15)
+        XCTAssertEqual(s.endedAt, 1_800_000_090)
+        XCTAssertEqual(s.auction?.step, 15)
+        XCTAssertEqual(s.auction?.left, [])
+        let best = try XCTUnwrap(A.standings(s).first)
+        XCTAssertEqual(s.winner, best.id)
+        XCTAssertNotNil(PlazaGame.accepted(s, now: Date(timeIntervalSince1970: 1_800_000_091)))
+        XCTAssertNil(A.revealed(s, bids: [:], playing: [0, 1, 2], at: 1))
+    }
+
+    func testTheEndRanksWithoutLeavers() throws {
+        // A seed whose first two point cards are positive and the first the larger: seat 1 (gone) takes it, seat 0 takes the second.
+        let seed = try XCTUnwrap((UInt64(1)...500).first { let p = A.points(seed: $0, players: 3); return p[0] > p[1] && p[1] > 0 })
+        var s = game(players: 3, seed: seed, rows: [[2, 9, 1], [10, 3, 4]])
+        s.auction?.step = 2
+        let ended = A.ended(s, playing: [0, 2], at: 1_800_000_060)
+        XCTAssertEqual(ended.auction?.left, [1])
+        XCTAssertEqual(ended.endedAt, 1_800_000_060)
+        XCTAssertEqual(A.standings(ended).first?.seat, 0, "seat 1 left, so it ranks last whatever it scored")
+        XCTAssertEqual(A.standings(ended).last?.seat, 1)
+        XCTAssertTrue((A.standings(ended).last?.score ?? 0) > (A.standings(ended).first?.score ?? 0))
+        XCTAssertEqual(ended.winner, "p0")
+        XCTAssertNil(A.ended(game(players: 3), playing: [0, 2], at: 1_800_000_060).winner, "a tie of the ranked has no winner")
+    }
+
+    func testTwoPlayersPlayTwelveRoundsWithoutTheRemovedCards() throws {
+        var s = game(players: 2, seed: 11)
+        for _ in 0..<11 {
+            s = try XCTUnwrap(A.revealed(s, bids: [:], playing: [0, 1], at: 1_800_000_050))
+            XCTAssertNil(s.endedAt)
+        }
+        s = try XCTUnwrap(A.revealed(s, bids: [:], playing: [0, 1], at: 1_800_000_070))
+        XCTAssertEqual(s.auction?.rows.count, 12)
+        XCTAssertEqual(s.endedAt, 1_800_000_070)
+        for seat in 0..<2 {
+            let removed = A.removedCards(seed: 11, players: 2, seat: seat)
+            XCTAssertEqual(removed.count, 3)
+            XCTAssertTrue(Set(s.auction?.rows.map { $0[seat] } ?? []).isDisjoint(with: removed))
+            XCTAssertEqual(A.hand(s, seat: seat), [])
+        }
+        XCTAssertNil(A.revealed(s, bids: [:], playing: [0, 1], at: 1))
+    }
 }

@@ -171,6 +171,69 @@ extension PlazaAuction {
         }
     }
 
+    // MARK: Moves
+
+    /// Seats still waited for: playing, and fewer than `awayAfter` timeouts in a row.
+    static func active(_ a: PlazaAuctionState, playing: Set<Int>) -> Set<Int> {
+        Set(a.timeouts.indices.filter { playing.contains($0) && a.timeouts[$0] < awayAfter })
+    }
+
+    /// The dealer's reveal of the round in play: each playing seat's card from `bids` (seat -> a card in its hand), the smallest for every other
+    /// playing seat, 0 for the rest. A seat with a bid: timeouts 0; a waited-for seat without one: +1 (max `awayAfter`) and into `auto`; an away
+    /// seat: unchanged. The last round ends the game in the same write. nil when no round is in play or a bid is not a held card of a playing seat.
+    static func revealed(_ s: PlazaGameState, bids: [Int: Int], playing: Set<Int>, at t: Double) -> PlazaGameState? {
+        guard let a = s.auction, s.endedAt == nil, a.rows.count < rounds(players: s.players.count), a.timeouts.count == s.players.count,
+              bids.allSatisfy({ playing.contains($0.key) && a.timeouts.indices.contains($0.key) && hand(s, seat: $0.key).contains($0.value) }) else { return nil }
+        let waited = active(a, playing: playing)
+        var n = a
+        n.auto = []
+        var row = [Int](repeating: 0, count: s.players.count)
+        for seat in row.indices where playing.contains(seat) {
+            if let card = bids[seat] {
+                row[seat] = card
+                n.timeouts[seat] = 0
+            } else {
+                row[seat] = autoCard(hand(s, seat: seat)) ?? 0
+                if waited.contains(seat) {
+                    n.timeouts[seat] = min(n.timeouts[seat] + 1, awayAfter)
+                    n.auto.append(seat)
+                }
+            }
+        }
+        n.rows.append(row)
+        n.step += 1
+        var next = s
+        next.auction = n
+        guard n.rows.count >= rounds(players: s.players.count) else { return next }
+        next = ended(next, playing: playing, at: t)
+        next.auction?.step = n.step
+        return next
+    }
+
+    /// An away seat pressed a key: it plays again. nil when the seat is not away (the same return twice changes nothing).
+    static func returned(_ s: PlazaGameState, seat: Int) -> PlazaGameState? {
+        guard var a = s.auction, s.endedAt == nil, a.timeouts.indices.contains(seat), a.timeouts[seat] >= awayAfter else { return nil }
+        a.timeouts[seat] = 0
+        a.step += 1
+        var next = s
+        next.auction = a
+        return next
+    }
+
+    /// Ends at `t`. `left` is every seat not in `playing`, written here only; cards on the table stay with nobody. The winner is the single best
+    /// ranked score, nil on a tie.
+    static func ended(_ s: PlazaGameState, playing: Set<Int>, at t: Double) -> PlazaGameState {
+        var next = s
+        next.endedAt = t
+        guard var a = s.auction else { return next }
+        a.left = s.players.indices.filter { !playing.contains($0) }
+        a.step = min(a.step + 1, maxStep)
+        next.auction = a
+        let ranked = standings(next).filter { ranksLeavers || !$0.left }
+        if let first = ranked.first, ranked.dropFirst().first?.score != first.score { next.winner = first.id }
+        return next
+    }
+
     // MARK: Received payload
 
     /// Bounds on a received payload. nil drops the whole game state.
