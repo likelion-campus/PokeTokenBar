@@ -189,8 +189,13 @@ final class PlazaAuctionTests: XCTestCase {
         XCTAssertEqual(s.auction?.timeouts, [0, 0, 1, 0])
         XCTAssertEqual(s.auction?.step, 1)
         XCTAssertNil(s.endedAt)
-        XCTAssertNil(A.revealed(game(players: 4), bids: [0: 12, 3: 5], playing: [0, 1, 2], at: 1))
-        XCTAssertNil(A.revealed(game(players: 4, rows: [[5, 0, 0, 0]]), bids: [0: 5], playing: [0, 1, 2], at: 1))
+        // Bids the auction cannot play (card 0, a card already played, a seat not playing) count as no bid; the reveal still happens.
+        let played = game(players: 4, rows: [[7, 0, 0, 0]])
+        let bad = try XCTUnwrap(A.revealed(played, bids: [0: 7, 1: 0, 2: 99, 3: 5], playing: [0, 1, 2], at: 1_800_000_050))
+        XCTAssertEqual(bad.auction?.rows.last, [1, 1, 1, 0])
+        XCTAssertEqual(bad.auction?.auto, [0, 1, 2])
+        XCTAssertEqual(bad.auction?.timeouts, [1, 1, 1, 0])
+        XCTAssertNil(A.revealed(game(players: 4, ended: true), bids: [:], playing: [0, 1, 2], at: 1))
     }
 
     func testTwoTimeoutsInARowMakeASeatAwayThatIsNotListedAgain() throws {
