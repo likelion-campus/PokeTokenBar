@@ -209,6 +209,14 @@ jobs:
           done
           set -e
           echo "summary: executed $executed, skipped $skipped, failures $failures"
+          # Slowest test cases: a test that takes more than 300 s fails the shard (a WARP-rendered layout sweep once ate the shard's 40 minutes).
+          slow=$(grep -aE "^Test Case .* passed \([0-9.]+ seconds\)" test.log | sed -E "s/^Test Case '([^']*)'.* passed \(([0-9.]+) seconds\).*/\2 \1/" | sort -rn | head -5 || true)
+          if [ -n "$slow" ]; then
+            echo "slowest test cases (seconds):"; echo "$slow"
+            { echo "### shard ${{ matrix.shard }}: slowest test cases (seconds)"; echo '```'; echo "$slow"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            over=$(echo "$slow" | awk '$1 > 300 { t = $1; $1 = ""; print substr($0, 2) " (" t " s)" }')
+            if [ -n "$over" ]; then echo "::error::shard ${{ matrix.shard }}: test took more than 300 s: $over"; exit 1; fi
+          fi
           mkdir -p shard-result
           printf '{ "shard": %d, "executed": %d, "skipped": %d, "failures": %d, "expected": %d }\n' ${{ matrix.shard }} "$executed" "$skipped" "$failures" "$expected" > shard-result/result.json
           cat shard-result/result.json

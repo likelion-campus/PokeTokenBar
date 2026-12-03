@@ -74,6 +74,7 @@ Shards are level by test count, not by time, and one class dominates: `PlazaChip
 took 37.5 min of the old 40-min step limit; adding the number auction's classes (#422) dealt it beside the berry table's slow plate tests and
 the shard hit 40 min with every test passing. The test step's limit is 60 min. If a shard nears that, split or trim the slow class rather than
 raise the limit again; read the per-test seconds in the shard log (`Test Case '...' passed (N seconds)`).
+The shard step lists its five slowest test cases (job log and step summary) and fails the shard with `::error::` when any single test took more than 300 s; the table panel sweeps run only the smallest window (`narrow`) on Windows for that reason.
 
 ## Toolchain install
 `.github/actions/windows-swift` normally takes about 1.4 min (a slow download up to 8). Each calling step has `timeout-minutes: 12` and one retry (a hung download once
