@@ -923,7 +923,9 @@ final class PlazaAuctionControllerTests: XCTestCase {
         await endGame(w, rows: rows(winning: leaver, of: s), playing: Set(s.players.indices).subtracting([leaver]))
         let ended = try XCTUnwrap(w.c.gameState)
         XCTAssertNil(ended.winner, "the two who stayed are level at 0")
-        XCTAssertEqual(PlazaAuction.standings(ended).first { $0.id == "z-last" }?.score != 0, true, "test precondition: the leaver scored most")
+        let scores = PlazaAuction.standings(ended)
+        XCTAssertEqual(scores.first { $0.id == "z-last" }?.score, scores.map(\.score).max(), "test precondition: the leaver scored most")
+        XCTAssertGreaterThan(scores.first { $0.id == "z-last" }?.score ?? 0, 0, "test precondition: and more than the stayers")
         XCTAssertNil(w.c.banner, "the table shows it")
         press(w, spaceKey)
         let stayers = ended.players.filter { $0 != "z-last" }.sorted().map { ["a-host": "가", "m-me": "나"][$0]! }
@@ -937,6 +939,31 @@ final class PlazaAuctionControllerTests: XCTestCase {
         let sv = try XCTUnwrap(v.b.engine.state)
         let gone = try XCTUnwrap(sv.players.firstIndex(of: "z-last"))
         await endGame(v, rows: rows(winning: gone, of: sv), playing: Set(sv.players.indices).subtracting([gone]))
+        XCTAssertEqual(v.c.gameState?.winner, "a-host")
+        XCTAssertEqual(v.c.banner, l.plazaGameWinBanner(nickname: "가", game: l.plazaAuctionGameName))
+    }
+
+    func testALeaverLevelWithTheBestStayersIsNotNamedEither() async throws {
+        let l = L(.ko)
+        // Nothing was taken: the leaver is level at 0 with both who stayed. Only the stayers share first place.
+        let w = await world()
+        await play(w)
+        let s = try XCTUnwrap(w.b.engine.state)
+        let leaver = try XCTUnwrap(s.players.firstIndex(of: "z-last"))
+        await endGame(w, rows: [], playing: Set(s.players.indices).subtracting([leaver]))
+        let ended = try XCTUnwrap(w.c.gameState)
+        XCTAssertEqual(Set(PlazaAuction.standings(ended).map(\.score)), [0], "test precondition: all three are level")
+        XCTAssertNil(ended.winner)
+        press(w, spaceKey)
+        XCTAssertEqual(w.c.banner, l.plazaAuctionTieBanner(names: ["가", "나"]))
+
+        // One stayer who is level with the leaver still wins the game.
+        let v = await world()
+        await lock(v, meJoins: false)
+        await run(v, seconds: PlazaGame.countdownSeconds + 0.3)
+        let sv = try XCTUnwrap(v.b.engine.state)
+        let gone = try XCTUnwrap(sv.players.firstIndex(of: "z-last"))
+        await endGame(v, rows: [], playing: Set(sv.players.indices).subtracting([gone]))
         XCTAssertEqual(v.c.gameState?.winner, "a-host")
         XCTAssertEqual(v.c.banner, l.plazaGameWinBanner(nickname: "가", game: l.plazaAuctionGameName))
     }
@@ -1228,12 +1255,13 @@ final class PlazaAuctionControllerTests: XCTestCase {
         for card in 1...15 { XCTAssertEqual(l.plazaAuctionTook(nickname: nil, card: card, pot: -2), "내가 \(card) 내고 -2 가져갔어요") }
         XCTAssertEqual(l.plazaAuctionCancelled(card: 12, names: ["지아", "민수"]), "12 꽝(지아, 민수)")
         XCTAssertEqual(l.plazaAuctionTimedOut(names: ["지아"]), "지아님 시간 초과 · 가장 작은 카드")
-        XCTAssertEqual(l.plazaAuctionTimedOut(names: []), "시간 초과 · 가장 작은 카드를 냈어요")
+        XCTAssertEqual(l.plazaAuctionTimedOut(names: ["지아", "민수"]), "지아님, 민수님 시간 초과 · 가장 작은 카드")
+        XCTAssertEqual(l.plazaAuctionTimedOut(names: []), "시간 초과 · 가장 작은 카드를 대신 냈어요")
         XCTAssertEqual(l.plazaAuctionWaiting(2), "냈어요 · 2명 기다리는 중")
         XCTAssertEqual(l.plazaAuctionWaiting(0), "냈어요")
         XCTAssertEqual(l.plazaAuctionResultLine(name: "유진", score: 14, taken: [13, 1]), "유진 14점 · +13 +1")
         XCTAssertEqual(l.plazaAuctionResultLeft(name: "하늘"), "하늘 나감")
-        XCTAssertEqual(l.plazaAuctionRemoved(points: [3, -2, 7], cards: [("하늘", [2, 5, 9]), ("지아", [1, 4, 15])]), "빠진 카드 +3 -2 +7 · 하늘 2 5 9 · 지아 1 4 15")
+        XCTAssertEqual(l.plazaAuctionRemoved(points: [3, -2, 7], cards: [("하늘", [2, 5, 9]), ("지아", [1, 4, 15])]), "빠진 점수 카드 +3 -2 +7 · 뺀 숫자 하늘 2 5 9 · 지아 1 4 15")
         XCTAssertEqual(l.plazaAuctionNobody([7]), "아무도 못 가져감 +7")
         XCTAssertEqual(l.plazaAuctionWinner(nickname: "유진"), "유진님이 이겼어요!")
         XCTAssertEqual(l.plazaAuctionWinner(nickname: nil), "내가 이겼어요!")
