@@ -824,8 +824,8 @@ extension PlazaGameTests {
         XCTAssertEqual(PlazaGameKind.bomb.maxPlayers, 20)
     }
 
-    func testTheMenuOffersEveryGame() {
-        XCTAssertEqual(PlazaGameMenu().kinds, PlazaGameKind.allCases)
+    func testTheMenuDoesNotOfferTheNumberAuctionYet() {
+        XCTAssertEqual(PlazaGameMenu().kinds, PlazaGameKind.offered)
         XCTAssertEqual(PlazaGameMenu().kinds, [.bomb, .draw, .berry, .chip])
     }
 
@@ -900,6 +900,86 @@ extension PlazaGameTests {
         eight.chip = nil
         XCTAssertNil(PlazaGame.accepted(eight, now: now))
         XCTAssertEqual(PlazaGameKind.chip.maxPlayers, 7)
+    }
+
+    // MARK: - Number auction payload
+
+    private func auctionState(players: Int = 3, _ edit: (inout PlazaAuctionState) -> Void = { _ in }) -> PlazaGameState {
+        var s = PlazaGameState(id: "a@1", kind: "auction", host: "p0", opensAt: 1_800_000_000)
+        s.startsAt = 1_800_000_030
+        s.players = (0..<players).map { "p\($0)" }
+        var a = PlazaAuctionState(players: players)
+        edit(&a)
+        s.auction = a
+        return s
+    }
+
+    func testAnAuctionStateWithMoreStepsWins() {
+        let slow = auctionState { $0.step = 1 }
+        let fast = auctionState { $0.step = 2 }
+        XCTAssertEqual(PlazaGame.merged(slow, fast), fast)
+        XCTAssertEqual(PlazaGame.merged(fast, slow), fast)
+    }
+
+    func testTwoAuctionDealersWithTheSameStepAgreeEverywhere() {
+        let a = auctionState { $0.step = 4; $0.timeouts = [1, 0, 0] }
+        let b = auctionState { $0.step = 4; $0.timeouts = [0, 1, 0] }
+        XCTAssertNotEqual(a, b)
+        XCTAssertEqual(PlazaGame.merged(a, b), PlazaGame.merged(b, a))
+        XCTAssertNotEqual(PlazaGame.precedes(a, b), PlazaGame.precedes(b, a), "a strict order, never a tie both ways")
+    }
+
+    func testACopyWithoutTheAuctionPayloadLoses() {
+        let full = auctionState()
+        var stripped = full
+        stripped.auction = nil
+        XCTAssertEqual(PlazaGame.merged(stripped, full), full)
+        XCTAssertEqual(PlazaGame.merged(full, stripped), full)
+    }
+
+    func testARecruitingGameCarriesNoAuctionPayload() {
+        let now = Date(timeIntervalSince1970: 1_800_000_010)
+        var s = PlazaGameState(id: "a@1", kind: "auction", host: "p0", opensAt: 1_800_000_000)
+        XCTAssertNotNil(PlazaGame.accepted(s, now: now))
+        s.auction = PlazaAuctionState(players: 2)
+        XCTAssertNil(PlazaGame.accepted(s, now: now))
+    }
+
+    func testAnAuctionPayloadOnAnotherKindIsRefused() {
+        let now = Date(timeIntervalSince1970: 1_800_000_031)
+        var s = auctionState(players: 2)
+        XCTAssertNotNil(PlazaGame.accepted(s, now: now))
+        for kind in [PlazaGameKind.bomb, .draw, .berry, .chip] {
+            s.kind = kind.rawValue
+            XCTAssertNil(PlazaGame.accepted(s, now: now), "\(kind)")
+        }
+        var onAuction = auctionState(players: 2)
+        onAuction.auction = nil
+        onAuction.berry = PlazaBerryState(seats: 2)
+        XCTAssertNil(PlazaGame.accepted(onAuction, now: now), "a berry payload on an auction")
+        onAuction.berry = nil
+        onAuction.draw = PlazaDrawState(order: ["p0", "p1"])
+        XCTAssertNil(PlazaGame.accepted(onAuction, now: now), "a draw payload on an auction")
+        onAuction.draw = nil
+        onAuction.chip = PlazaChipState(players: 2)
+        XCTAssertNil(PlazaGame.accepted(onAuction, now: now), "a chip payload on an auction")
+    }
+
+    func testAnAuctionWithEveryRoundRevealedMustHaveEnded() {
+        let now = Date(timeIntervalSince1970: 1_800_000_031)
+        var s = auctionState(players: 2) { $0.rows = Array(repeating: [0, 0], count: 12); $0.step = 12 }
+        XCTAssertNil(PlazaGame.accepted(s, now: now))
+        s.endedAt = 1_800_000_031
+        XCTAssertNotNil(PlazaGame.accepted(s, now: now))
+    }
+
+    func testTheNumberAuctionIsCappedAtSixPlayers() {
+        let now = Date(timeIntervalSince1970: 1_800_000_031)
+        XCTAssertNotNil(PlazaGame.accepted(auctionState(players: 6), now: now))
+        var seven = auctionState(players: 7)
+        seven.auction = nil
+        XCTAssertNil(PlazaGame.accepted(seven, now: now))
+        XCTAssertEqual(PlazaGameKind.auction.maxPlayers, 6)
     }
 
     /// A joiner the lock left out (9th of a quiz, 21st of a bomb game) is not in the game and keeps no flag for it.

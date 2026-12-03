@@ -523,6 +523,7 @@ extension L {
         case .draw: "그림 퀴즈"
         case .berry: "열매 다섯"
         case .chip: plazaChipGameName
+        case .auction: plazaAuctionGameName
         }
     }
     /// Chip pass's name: the one string the game is called by (code and docs say chip).
@@ -609,6 +610,7 @@ extension L {
         case .draw: ["돌아가며 한 명씩 무작위 제시어를 그림으로 그려요", "나머지는 한마디(Enter)로 맞혀요 · 맞히면 +10점, 그린 사람 +5점", "그림에 글자·숫자로 정답을 쓰면 반칙! · 한 판 2~12분"]
         case .berry: ["탁자에 보이는 같은 열매가 딱 5개면 스페이스로 종을 쳐요", "가장 먼저 치면 +1점, 잘못 치면 −1점이고 1초 쉬어요", "먼저 5점을 내면 이겨요 · 한 판 1~2분"]
         case .chip: ["내 차례에 칩 1개를 올리고 넘기거나(←), 가운데 카드를 가져가요(→)", "카드는 숫자만큼 벌점, 칩은 개당 -1점 · 이어진 숫자는 가장 작은 것만 세요", "가져가면 카드 위 칩도 내 것 · 점수가 가장 낮으면 이겨요 · 한 판 4~6분"]
+        case .auction: ["점수 카드를 걸고 모두 1~15 카드를 몰래 한 장씩 내요", "플러스는 가장 큰 수, 마이너스는 가장 작은 수가 가져가요", "같은 수끼리는 꽝 · 점수가 가장 높으면 이겨요 · 한 판 2~4분"]
         }
     }
     func plazaGameMenuRow(_ kind: PlazaGameKind) -> String { "\(plazaGameName(kind)) 열기" }

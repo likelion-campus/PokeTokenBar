@@ -3,7 +3,7 @@ import Foundation
 /// A plaza minigame. A new game adds a case here, its payload on `PlazaGameState`, and its rules beside `PlazaBomb`.
 /// The lobby (open, join, countdown, result) is shared by every game.
 enum PlazaGameKind: String, CaseIterable, Sendable {
-    case bomb, draw, berry, chip
+    case bomb, draw, berry, chip, auction
 
     /// The most players a game of this kind takes.
     var maxPlayers: Int {
@@ -12,6 +12,7 @@ enum PlazaGameKind: String, CaseIterable, Sendable {
         case .draw: PlazaDraw.maxPlayers
         case .berry: PlazaBerry.maxPlayers
         case .chip: PlazaChip.maxPlayers
+        case .auction: PlazaAuction.maxPlayers
         }
     }
 
@@ -42,6 +43,7 @@ struct PlazaGameState: Codable, Hashable, Sendable {
     var draw: PlazaDrawState?
     var berry: PlazaBerryState?
     var chip: PlazaChipState?
+    var auction: PlazaAuctionState?
 }
 
 /// 폭탄 돌리기. The holder passes the bomb by hitting another player; whoever holds it when the fuse runs out is out.
@@ -110,7 +112,7 @@ enum PlazaGame {
             guard starts.isFinite, starts >= s.opensAt, starts <= s.opensAt + recruitSeconds + hostGrace + countdownSeconds,
                   s.players.count >= minPlayers else { return nil }
         } else {
-            guard s.players.isEmpty, s.bomb == nil, s.draw == nil, s.berry == nil, s.chip == nil else { return nil }
+            guard s.players.isEmpty, s.bomb == nil, s.draw == nil, s.berry == nil, s.chip == nil, s.auction == nil else { return nil }
         }
         if s.kind == PlazaGameKind.draw.rawValue {
             guard s.bomb == nil else { return nil }   // the count is already held to the kind's cap above
@@ -139,6 +141,17 @@ enum PlazaGame {
         } else {
             // Same reason: `precedes` reads the chip keys of every kind.
             guard s.chip == nil else { return nil }
+        }
+        if s.kind == PlazaGameKind.auction.rawValue {
+            if let a = s.auction {
+                guard let kept = PlazaAuction.accepted(a, players: s.players.count, seed: s.seed) else { return nil }
+                // The last round's reveal and the end go in one write: a running state with every round revealed could never be dealt again.
+                guard kept.rows.count < PlazaAuction.rounds(players: s.players.count) || s.endedAt != nil else { return nil }
+                s.auction = kept
+            }
+        } else {
+            // Same reason: `precedes` reads the auction keys of every kind.
+            guard s.auction == nil else { return nil }
         }
         if let ended = s.endedAt { guard okTime(ended, from: s.opensAt) else { return nil } }
         // The 24th take ends the game in its own write: a running state with every card gone could never be dealt again.
@@ -175,6 +188,8 @@ enum PlazaGame {
         for (p, q) in zip(berryA, berryB) where p != q { return p < q }
         let chipA = PlazaChip.keys(a.chip), chipB = PlazaChip.keys(b.chip)
         for (p, q) in zip(chipA, chipB) where p != q { return p < q }
+        let auctionA = PlazaAuction.keys(a.auction), auctionB = PlazaAuction.keys(b.auction)
+        for (p, q) in zip(auctionA, auctionB) where p != q { return p < q }
         let x = a.bomb, y = b.bomb
         let keysA: [Double] = [Double(x?.out.count ?? -1), Double(x?.pass ?? -1), x?.roundStartsAt ?? 0, a.endedAt ?? 0, a.startsAt ?? 0]
         let keysB: [Double] = [Double(y?.out.count ?? -1), Double(y?.pass ?? -1), y?.roundStartsAt ?? 0, b.endedAt ?? 0, b.startsAt ?? 0]
@@ -182,11 +197,13 @@ enum PlazaGame {
         let tieA = [x?.holder ?? "", a.winner ?? "", a.players.joined(separator: ","), String(a.seed)]
         let tieB = [y?.holder ?? "", b.winner ?? "", b.players.joined(separator: ","), String(b.seed)]
         for (p, q) in zip(tieA, tieB) where p != q { return p > q }   // the smaller ID keeps the bomb
-        if a.berry == b.berry && a.chip == b.chip { return false }   // equal payloads: no need to encode them
+        if a.berry == b.berry && a.chip == b.chip && a.auction == b.auction { return false }   // equal payloads: no need to encode them
         let berryTieA = PlazaBerry.tie(a.berry), berryTieB = PlazaBerry.tie(b.berry)
         if berryTieA != berryTieB { return berryTieA < berryTieB }
         let chipTieA = PlazaChip.tie(a.chip), chipTieB = PlazaChip.tie(b.chip)
         if chipTieA != chipTieB { return chipTieA < chipTieB }
+        let auctionTieA = PlazaAuction.tie(a.auction), auctionTieB = PlazaAuction.tie(b.auction)
+        if auctionTieA != auctionTieB { return auctionTieA < auctionTieB }
         return false
     }
 }
