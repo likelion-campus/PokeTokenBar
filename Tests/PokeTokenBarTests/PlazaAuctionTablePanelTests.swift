@@ -507,6 +507,26 @@ final class PlazaAuctionTablePanelTests: XCTestCase {
         XCTAssertEqual(pieces.joined(separator: " "), event, "every break falls at a space")
     }
 
+    /// An away player's guide says the away note while an event is on the table: it reads whole with six seats at the smallest window in real text, and
+    /// in 1.5x text from 960x640 (1.5x below that is a stress proxy that the note's one line does not hold: it ends in an ellipsis, as the pick guide's long
+    /// second lines do).
+    func testTheAwayNoteReadsWholeInTheGuideNextToAnEvent() async throws {
+        let note = L(.ko).plazaAuctionAwayNote
+        for (engine, graphics) in engines() {
+            for viewport in [narrow, wide] where engine == "real" || viewport.width >= 960 {
+                let tag = "\(engine) \(Int(viewport.width))"
+                var board = Self.board(seats: 6, kind: "reveal")
+                board.center = .playing(pot: [6, 7], deckLeft: 8, event: "가나다님이 15 내고 +13 가져갔어요", line: note, reveal: nil)
+                let r = Rig(viewport: viewport, scale: 2, board: board)
+                await PlazaChipTablePanelTests.settle()
+                _ = r.panel.render(scale: 2, viewport: viewport, graphics: graphics)
+                let rows = r.panel.placed.items.filter { $0.kind == .line }
+                XCTAssertEqual(rows.map(\.text).joined(separator: " "), note, "\(tag): the guide reads whole")
+                for row in rows { XCTAssertGreaterThanOrEqual(row.frame.width + 0.01, row.textWidth, "\(tag): \(row.text) is not cut") }
+            }
+        }
+    }
+
     func testThePotShowsItsSumWhenCardsAreCarried() async throws {
         let r = Rig(viewport: wide, board: Self.board(kind: "early"))
         await PlazaChipTablePanelTests.settle()

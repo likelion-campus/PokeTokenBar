@@ -88,6 +88,7 @@ extension PlazaAuctionBoard {
                 let waited = PlazaAuction.active(a, playing: Set(order.filter { state($0) != .left })).filter { !bidDown($0) }
                 line = l.plazaAuctionWaiting(waited.count)
             }
+            if away, picking { line = l.plazaAuctionAwayNote }   // the guide says it, so it shows after a reveal too (the event row takes the note's old place)
             board.center = .playing(pot: pot, deckLeft: max(0, rounds - rows.count - 1), event: event, line: line, reveal: picking ? nil : reveal)
             if picking {
                 board.bar = PlazaTableBar.make(left: engine.auctionPickLeft(now: now))

@@ -191,7 +191,7 @@ import Observation
     }()
     private let chipModel = PlazaChipModel()
     private let auctionModel = PlazaAuctionModel()
-    private lazy var auctionPanel = PlazaAuctionTablePanel(model: auctionModel, chat: tableChat, icons: iconSource, clock: chipClock)
+    private lazy var auctionPanel = PlazaAuctionTablePanel(model: auctionModel, chat: tableChat, icons: iconSource, clock: chipClock.sibling(interval: 1.0 / 30))
     /// The auction game whose pictures and names I asked for (once per game I join), and the lookups in flight.
     fileprivate var auctionAssetsGame: String?
     fileprivate var auctionNamesLoading: Set<Int> = []
