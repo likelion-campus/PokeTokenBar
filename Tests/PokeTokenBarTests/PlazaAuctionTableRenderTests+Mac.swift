@@ -606,6 +606,24 @@ import CoreText
 
     // MARK: entry
 
+    /// The README image: 4 players, the reveal, 960x640 at one pixel per point, sample data, the plain point card. Written only with `PTB_PLAZA_SHOT_OUT`.
+    func testWriteReadmeScreenshot() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["PTB_PLAZA_SHOT_OUT"] else { throw XCTSkip("PTB_PLAZA_SHOT_OUT not set") }
+        let map = try XCTUnwrap(PlatformPlaza.tileSheet().map { PlazaTileArt.mapImage(PlazaMapData.map, sheet: $0, tallGrass: nil) })
+        let env = Env(map: map)
+        for p in Self.people { _ = await env.icons.sprite(speciesID: p.species, shiny: false, form: nil) }
+        for c in 1...15 { _ = await env.icons.sprite(speciesID: c, shiny: false, form: nil) }
+        for c in 1...15 { if let name = await koName(c) { env.names[c] = name } }
+        let rendered = try await render(Spec(viewport: wide, board: board(4, .reveal), scale: 1), env: env)
+        let url = URL(fileURLWithPath: dir).appendingPathComponent("screenshot-plaza-number-auction.png")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, rendered.image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        XCTAssertTrue(rendered.issues.isEmpty, "\(rendered.issues)")
+        print("AUCTION screenshot written to \(url.path)")
+    }
+
     func testWriteTableSheet() async throws {
         guard let dir = ProcessInfo.processInfo.environment["PTB_PLAZA_HUD_OUT"] else { throw XCTSkip("PTB_PLAZA_HUD_OUT not set") }
         let out = URL(fileURLWithPath: dir)
