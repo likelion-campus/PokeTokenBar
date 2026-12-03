@@ -199,6 +199,7 @@ import Observation
     fileprivate var auctionSelected: Int?
     /// A selftest's fixture board is on the auction table (`setAuctionBoardForTesting`): the engine has no game, so the sync leaves the table alone.
     fileprivate var auctionFixtureShown = false
+    fileprivate var auctionEventLayout: (key: String, layout: PlazaAuctionTableLayout)?
     /// How many ←, → and ↑ reached the open auction table past the chat guard (my field is closed). Counted before the engine is asked, so it does not
     /// say a card was played: the Windows selftest proves key routing and focus on a fixture table with it.
     private(set) var auctionTableKeyCount = 0
@@ -3584,12 +3585,15 @@ extension PlazaWindowController {
         return l.plazaChipTieBanner(names: leaders.map { name($0.id) })
     }
 
-    /// The winner, else the plain "game is over" line (a tie has no banner of its own).
+    /// The winner; everyone level at the best score among those who stayed; otherwise the plain "game is over" line.
     fileprivate func auctionResultBanner(_ s: PlazaGameState) -> String {
         let l = L(.ko), me = memberID()
         func name(_ id: String) -> String { (id == me ? nickname() : members[id]?.nickname) ?? l.plazaGroupPhotoSomeone }
         if let winner = s.winner { return l.plazaGameWinBanner(nickname: name(winner), game: l.plazaAuctionGameName) }
-        return l.plazaGameOverBanner(game: l.plazaAuctionGameName)
+        let ranked = PlazaAuction.standings(s).filter { PlazaAuction.ranksLeavers || !$0.left }
+        let leaders = ranked.filter { $0.score == ranked.first?.score }
+        guard leaders.count > 1 else { return l.plazaGameOverBanner(game: l.plazaAuctionGameName) }
+        return l.plazaAuctionTieBanner(names: leaders.map { name($0.id) })
     }
 
     /// The four berries and the bell, once each per game; a failed one is tried again with the next berry game.
@@ -3677,6 +3681,17 @@ extension PlazaWindowController {
         Dictionary(uniqueKeysWithValues: members.values.filter(\.inPlaza).compactMap { m in m.gameBid.map { (m.memberID, $0) } })
     }
 
+    /// Whether a reveal's sentence reads whole in the guide at this window and text size (the layout is kept until one of them changes).
+    fileprivate func auctionEventFits(_ event: String, seats: Int) -> Bool {
+        guard hud.viewport.width > 0, hud.viewport.height > 0, seats >= 2 else { return true }
+        let text = tableText ?? PlatformPlaza.graphics.text
+        let key = "\(hud.viewport) \(hud.scale) \(seats) \(text.metrics(PlazaFont.plaza(.small)).ascender) \(text.metrics(PlazaFont.plaza(.body)).ascender)"
+        if auctionEventLayout?.key != key {
+            auctionEventLayout = (key, PlazaAuctionTableLayout.make(viewport: hud.viewport, seats: seats, scale: hud.scale, text: text, corner: nil))
+        }
+        return auctionEventLayout!.layout.eventFits(event, text: PlazaTableText(text))
+    }
+
     /// I am away in the running game: a key or a card then only brings me back.
     fileprivate var auctionAway: Bool { auctionModel.board?.seats.first?.state == .away }
 
@@ -3732,7 +3747,8 @@ extension PlazaWindowController {
             tableResultSeen = (s.id, seen)
             if now.timeIntervalSince(seen) >= PlazaAuction.resultSeconds - 1e-6 { return closeTable(.auctionTable, automatic: true) }
         }
-        let board = PlazaAuctionBoard.make(engine: game, now: now, chatOpen: chatInput.isOpen, selected: auctionSelected, bids: auctionBids) { [self] in seatLook($0) }
+        let board = PlazaAuctionBoard.make(engine: game, now: now, chatOpen: chatInput.isOpen, selected: auctionSelected, bids: auctionBids,
+                                              eventFits: { [self] in auctionEventFits($0, seats: game.state?.players.count ?? 0) }) { [self] in seatLook($0) }
         auctionSelected = board?.selected
         if auctionModel.board != board { auctionModel.board = board }
         if board != nil, chipLogLinesKey == nil, tableChat.fieldOpen { tableChatFieldChanged() }   // the first board: the layout needs its seat count

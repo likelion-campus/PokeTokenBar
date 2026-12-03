@@ -611,6 +611,8 @@ extension L {
     }
     /// A value more than one seat played: "12 꽝(지아, 민수)".
     func plazaAuctionCancelled(card: Int, names: [String]) -> String { "\(card) 꽝(\(names.joined(separator: ", ")))" }
+    /// The same without who played it, when the full form does not fit the guide.
+    func plazaAuctionCancelledBare(card: Int) -> String { "\(card) 꽝" }
     var plazaAuctionAllCancelled: String { "모두 꽝 · 다음 카드와 함께 걸려요" }
     /// The last round's: nothing is carried on.
     var plazaAuctionNobodyTook: String { "모두 꽝 · 아무도 못 가져가요" }
@@ -632,6 +634,8 @@ extension L {
     /// The point cards still on the table at the end, which belong to nobody.
     func plazaAuctionNobody(_ pot: [Int]) -> String { "아무도 못 가져감 " + pot.map(PlazaAuction.label).joined(separator: " ") }
     func plazaAuctionWinner(nickname: String?) -> String { nickname.map { "\($0)님이 이겼어요!" } ?? "내가 이겼어요!" }
+    /// The top banner when the game ends level; a single winner gets `plazaGameWinBanner`.
+    func plazaAuctionTieBanner(names: [String]) -> String { "🏆 \(plazaAuctionGameName) 공동 1등: \(names.joined(separator: " · "))" }
     func plazaAuctionTie(names: [String]) -> String { "공동 1등 \(names.joined(separator: " · "))" }
     var plazaAuctionCloseHint: String { "스페이스나 Esc로 닫기" }
     /// The roster line for a teammate who is not at the table. `cardsLeft` is the deck's count as the table shows it; nil for a copy that has no payload.
