@@ -676,7 +676,7 @@ final class PlazaChipControllerTests: XCTestCase {
         w.c.hud.host = host
         await play(w)
         await toMyTurn(w)
-        XCTAssertEqual(w.c.chipBoard?.bar, PlazaChipTurnBar(lit: 15, low: false), "15 lit at first sight")
+        XCTAssertEqual(w.c.chipBoard?.bar, PlazaTableBar(lit: 15, low: false), "15 lit at first sight")
         await run(w, seconds: 0.1)
         _ = host.take()
         _ = host.take()

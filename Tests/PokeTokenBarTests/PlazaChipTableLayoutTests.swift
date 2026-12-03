@@ -15,7 +15,7 @@ final class PlazaChipTableLayoutTests: XCTestCase {
     }
 
     func testTheBarLightsOneSegmentPerSecondAndTurnsRedAtFive() async {
-        typealias Bar = PlazaChipTurnBar
+        typealias Bar = PlazaTableBar
         XCTAssertEqual(Bar.make(left: 15), Bar(lit: 15, low: false))
         XCTAssertEqual(Bar.make(left: 14.01), Bar(lit: 15, low: false))
         XCTAssertEqual(Bar.make(left: 14.0), Bar(lit: 14, low: false))

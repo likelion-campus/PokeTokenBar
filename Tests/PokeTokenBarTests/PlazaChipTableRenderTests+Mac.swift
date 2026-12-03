@@ -162,7 +162,7 @@ import CoreText
         }
         var mine: PlazaChipBoard.Mine?
         if myTurn { mine = PlazaChipBoard.Mine(canPass: phase != .noChips, pot: pot, scoreIfTaken: PlazaChip.score(cards: hands[0] + [card], chips: chips[0] + pot)) }
-        let bar: PlazaChipTurnBar? = phase == .early || phase == .noChips ? PlazaChipTurnBar.make(left: 11) : (turn == nil ? nil : PlazaChipTurnBar.make(left: 4))
+        let bar: PlazaTableBar? = phase == .early || phase == .noChips ? PlazaTableBar.make(left: 11) : (turn == nil ? nil : PlazaTableBar.make(left: 4))
         return PlazaChipBoard(seats: seats, center: center, turn: turn, bar: bar, mine: mine, chatOpen: chatOpen && myTurn,
                               note: phase == .noChips ? "칩이 없어요 · 곧 자동으로 가져가요" : nil, step: 12, last: nil)
     }
@@ -699,7 +699,7 @@ import CoreText
         XCTAssertEqual(seats.map(\.score), [33, 22, 16, 16, 28])
         XCTAssertEqual(chips.reduce(0, +) + 3, 5 * PlazaChip.startingChips(players: 5))
         let table = PlazaChipBoard(seats: seats, center: .playing(card: 21, pot: 3, deckLeft: 11, guide: l.plazaChipMyTurn, event: l.plazaChipPassed(nickname: Self.people[4].name)),
-                                   turn: 0, bar: PlazaChipTurnBar.make(left: 11),
+                                   turn: 0, bar: PlazaTableBar.make(left: 11),
                                    mine: PlazaChipBoard.Mine(canPass: true, pot: 3, scoreIfTaken: PlazaChip.score(cards: hands[0] + [21], chips: chips[0] + 3)),
                                    chatOpen: false, note: nil, step: 12, last: PlazaChipBoard.Last(seat: 4, take: false, chips: 0, step: 12))
         XCTAssertEqual(table.mine?.scoreIfTaken, 51)

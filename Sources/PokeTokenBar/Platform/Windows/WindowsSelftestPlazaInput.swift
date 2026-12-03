@@ -165,7 +165,7 @@ extension WindowsSelftest {
                                        cards: cards, score: PlazaChip.score(cards: cards, chips: 6), state: .playing)
         }
         c.setChipBoardForTesting(PlazaChipBoard(seats: seats, center: .playing(card: 21, pot: 3, deckLeft: 11, guide: L(.ko).plazaChipMyTurn, event: nil), turn: 0,
-                                                bar: PlazaChipTurnBar.make(left: 11), mine: PlazaChipBoard.Mine(canPass: true, pot: 3, scoreIfTaken: 70),
+                                                bar: PlazaTableBar.make(left: 11), mine: PlazaChipBoard.Mine(canPass: true, pot: 3, scoreIfTaken: 70),
                                                 chatOpen: false, note: nil, step: 0, last: nil))
         await pumpFor(0.5)
         let closedDrawn = panels.drawList.count

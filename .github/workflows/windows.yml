@@ -175,7 +175,8 @@ jobs:
           ./scripts/windows/restore-mtimes.ps1
           ./scripts/windows/build-seed.ps1 -Unpack seed-in/seed.tar.zst
       - name: Test (shard ${{ matrix.shard }} of 4)
-        timeout-minutes: 40
+        # 60, not 40: shards are dealt by test count, and PlazaChipTablePanelTests alone runs 22-25 min here (docs/reference/windows-ci-build-seed.md).
+        timeout-minutes: 60
         shell: bash
         env:
           # Where the bundled plaza art and fonts are in the checkout (the Windows build has no SwiftPM resources; a packaged

@@ -52,4 +52,16 @@ enum PlazaTableGeometry {
         }
         return false
     }
+
+    /// A box of `size` centred at `centre`, kept in the window, shrunk by `k` away from `middle` (its outer edge stays put).
+    static func seatBox(centre: CGPoint, size: CGSize, middle: CGPoint, viewport: CGSize, shrink k: CGFloat, snap: (CGRect) -> CGRect) -> CGRect {
+        var full = snap(CGRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height))
+        // A box the stage's edge would cut off stays in the window.
+        full.origin.x = min(max(full.minX, 0), viewport.width - full.width)
+        full.origin.y = min(max(full.minY, 0), viewport.height - full.height)
+        func pick(_ d: CGFloat, _ lo: CGFloat, _ mid: CGFloat, _ hi: CGFloat, _ dead: CGFloat) -> CGFloat { d < -dead ? lo : (d > dead ? hi : mid) }
+        let dx = full.midX - middle.x, dy = full.midY - middle.y
+        let anchor = CGPoint(x: pick(dx, full.minX, full.midX, full.maxX, full.width * 0.1), y: pick(dy, full.minY, full.midY, full.maxY, full.height * 0.1))
+        return snap(CGRect(x: anchor.x + (full.minX - anchor.x) * k, y: anchor.y + (full.minY - anchor.y) * k, width: full.width * k, height: full.height * k))
+    }
 }

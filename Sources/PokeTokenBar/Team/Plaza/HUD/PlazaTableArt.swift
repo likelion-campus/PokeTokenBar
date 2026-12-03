@@ -95,3 +95,82 @@ import Foundation
         return image
     }
 }
+
+/// Drawing in top-left coordinates into a canvas of `size` (the canvas's own origin is at the bottom).
+@MainActor struct PlazaTableInk {
+    let canvas: any PlazaCanvas
+    let size: CGSize
+
+    func flip(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: size.height - r.maxY, width: r.width, height: r.height) }
+    func fill(_ r: CGRect, _ color: PlazaColor, radius: CGFloat = 0) {
+        canvas.setFillColor(color)
+        if radius > 0 { canvas.fillRoundedRect(flip(r), radius: radius) } else { canvas.fill(flip(r)) }
+    }
+    func stroke(_ r: CGRect, _ color: PlazaColor, radius: CGFloat, width: CGFloat) {
+        canvas.setStrokeColor(color)
+        canvas.strokeRoundedRect(flip(r), radius: radius, lineWidth: width)
+    }
+    func ellipse(_ r: CGRect, _ color: PlazaColor) {
+        canvas.setFillColor(color)
+        canvas.fillEllipse(in: flip(r))
+    }
+    /// A line whose box has its top-left corner at (`x`, `y`), `magnify` times as big (a pixel font, so no smoothing).
+    func text(_ line: PlazaTextLine, _ m: PlazaFontMetrics, x: CGFloat, y: CGFloat, color: PlazaColor, outline: Bool = false, magnify: CGFloat = 1) {
+        let lineH = (m.ascender - m.descender).rounded()
+        canvas.saveState()
+        canvas.translate(x: x, y: size.height - y - lineH * magnify)
+        if magnify != 1 {
+            canvas.scale(x: magnify, y: magnify)
+            canvas.setShouldAntialias(false)
+            canvas.setShouldSmoothFonts(false)
+        }
+        PlazaTableArt.drawText(line, at: CGPoint(x: 0, y: -m.descender), color: color, outline: outline, on: canvas)
+        canvas.restoreState()
+    }
+}
+
+/// The text half of a table panel's scene: the two fonts, their metrics and the measuring helpers.
+@MainActor struct PlazaTableText {
+    let engine: any PlazaTextEngine
+    let small = PlazaFont.plaza(.small), body = PlazaFont.plaza(.body)
+    let ms: PlazaFontMetrics, mb: PlazaFontMetrics
+    let lineS: CGFloat, lineB: CGFloat
+
+    init(_ text: any PlazaTextEngine) {
+        engine = text
+        ms = text.metrics(small)
+        mb = text.metrics(body)
+        lineS = (ms.ascender - ms.descender).rounded()
+        lineB = (mb.ascender - mb.descender).rounded()
+    }
+
+    func line(_ s: String, _ font: PlazaFont) -> PlazaTextLine { engine.line(s, font: font) }
+    func words(_ s: String, width: CGFloat) -> [String] { PlazaTableArt.wordLines(s, width: width) { engine.line($0, font: small).width } }
+    func fit(_ s: String, width: CGFloat, _ font: PlazaFont? = nil) -> (text: String, line: PlazaTextLine) {
+        PlazaTableArt.fitName(s, width: max(0, width), text: engine, font: font ?? small)
+    }
+}
+
+/// What the turn bar shows; nil: no running turn. One segment per second left, red (with the seconds as a number) from `lowSegments` lit.
+struct PlazaTableBar: Equatable {
+    static let segments = 15, lowSegments = 5
+    /// Segments lit from the left, 0...`segments`; the rest are dark.
+    var lit: Int
+    /// `lit <= lowSegments`: red, with `lit` written as the seconds left.
+    var low: Bool
+
+    /// One segment per second left, rounded up: a turn with 14.01 s left still shows all 15.
+    static func make(left: TimeInterval?) -> PlazaTableBar? {
+        guard let left else { return nil }
+        let lit = min(max(Int(left.rounded(.up)), 0), segments)
+        return PlazaTableBar(lit: lit, low: lit <= lowSegments)
+    }
+
+    /// The segments in `ink`, whose height is the strip's.
+    @MainActor func draw(on ink: PlazaTableInk, segment: CGSize, gap: CGFloat) {
+        for i in 0..<Self.segments {
+            let r = CGRect(x: CGFloat(i) * (segment.width + gap), y: (ink.size.height - segment.height) / 2, width: segment.width, height: segment.height)
+            ink.fill(r, i < lit ? (low ? PlazaColor(hex: 0xFF6B57) : PlazaColor(hex: 0xF8F8F0)) : PlazaColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.35), radius: 1)
+        }
+    }
+}
