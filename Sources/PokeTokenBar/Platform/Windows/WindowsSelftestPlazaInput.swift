@@ -210,6 +210,76 @@ extension WindowsSelftest {
               + "\(countWhileOpen) -> \(afterClose) (expected +1)")
     }
 
+    /// plaza.auctionKeys: real keys (CI only) at a FIXTURE number auction table (`setAuctionBoardForTesting` opens it as a game does, so the keys go
+    /// through the controller's own guards; there is no game behind it, so a counted key only moves `auctionTableKeyCount`). Left, Right and Up count
+    /// once each, a held Up once; Enter opens my chat field with the keyboard, a typed Left lands in it (the caret) and the count stays; Esc closes it
+    /// and Up counts at once; the drawn panels are the table alone while the field is closed and the table plus the chat log (when it has lines) while
+    /// it is open. The field and the fixture are closed on every way out.
+    @MainActor static func plazaAuctionKeysCheck(_ r: Recorder, _ c: PlazaWindowController, _ shell: WinPlazaWindow, _ hwnd: HWND) async {
+        guard onCI else {
+            r.add("plaza.auctionKeys", true, "skipped: real keys are injected on CI only; the PC checklist has Left, Right, Up, Enter and Esc at the table")
+            return
+        }
+        guard let panels = shell.panelsForTesting, let router = shell.input, let chat = shell.chatForTesting, let edit = chat.editHWND else {
+            r.add("plaza.auctionKeys", false, "the window has no panel host, input router or chat field")
+            return
+        }
+        defer {
+            if chat.isOpen { chat.close() }
+            c.setAuctionBoardForTesting(nil)
+        }
+        router.forwardToStage = true
+        forceForeground(hwnd)
+        _ = SetFocus(hwnd)
+        let hands = [[1, 4, 7, 12, 15], [2, 5, 9], [3, 6, 10]]
+        let seats: [PlazaAuctionBoard.Seat] = (0..<3).map { i in
+            PlazaAuctionBoard.Seat(id: "auction\(i)", name: "Fixture \(i)", nameColor: PlazaColor(hex: 0xFF8A80),
+                                   mon: TeamMonSummary(speciesID: 25 + i, isShiny: false, form: nil, speciesName: nil, gender: nil),
+                                   held: hands[i], taken: [5, -2], played: i != 0, state: .playing)
+        }
+        c.setAuctionBoardForTesting(PlazaAuctionBoard(seats: seats, center: .playing(pot: [-3, 4], deckLeft: 8, event: nil, line: L(.ko).plazaAuctionPickGuide, reveal: nil),
+                                                      bar: PlazaTableBar.make(left: 9), selected: 4, canPlay: true, score: 12, twoPlayer: false, chatOpen: false,
+                                                      note: nil, revealed: 3))
+        await pumpFor(0.5)
+        let closedDrawn = panels.drawList.count
+        let start = c.auctionTableKeyCount
+        await tap(PlazaKeyCode.left)
+        await pumpFor(0.2)
+        await tap(PlazaKeyCode.right)
+        await pumpFor(0.2)
+        await tap(PlazaKeyCode.up)
+        await pumpFor(0.2)
+        let afterThree = c.auctionTableKeyCount
+        await tap(PlazaKeyCode.up, hold: 0.9)
+        await pumpFor(0.2)
+        let afterHold = c.auctionTableKeyCount
+        await tap(PlazaKeyCode.returnKey)
+        await pumpFor(0.4)
+        let opened = chat.isOpen, focused = GetFocus() == edit
+        let openDrawn = panels.drawList.count, hasLog = panels.entries[.chatLog] != nil, hasTable = panels.entries[.auctionTable] != nil
+        let expectedOpen = c.chatLogLines.isEmpty ? 1 : 2
+        await tap(PlazaKeyCode.y)
+        await pumpFor(0.2)
+        await tap(PlazaKeyCode.left)
+        await pumpFor(0.2)
+        let typed = chat.text, countWhileOpen = c.auctionTableKeyCount
+        await tap(PlazaKeyCode.escape)
+        await pumpFor(0.2)
+        let closed = !chat.isOpen, stillOpen = c.isAuctionTableOpen
+        if chat.isOpen { chat.close() }   // a failed Esc must not leave the field open for the checks that follow
+        await tap(PlazaKeyCode.up)
+        await pumpFor(0.2)
+        let afterClose = c.auctionTableKeyCount
+        r.add("plaza.auctionKeys", opened && focused && hasTable && hasLog == !c.chatLogLines.isEmpty && openDrawn == expectedOpen && closedDrawn == 1
+              && afterThree == start + 3 && afterHold == start + 4 && typed.lowercased() == "y" && countWhileOpen == afterHold
+              && closed && stillOpen && afterClose == afterHold + 1,
+              "Left, Right then Up counted \(start) -> \(afterThree) (expected +3), a 0.9 s hold of Up \(afterHold) (expected +1); "
+              + "drawn panels closed \(closedDrawn) (expected the table alone), open \(openDrawn) (expected \(expectedOpen): the table, plus the chat log when it has lines; "
+              + "log \(hasLog), table \(hasTable)); Enter opened the field \(opened) and it has the keyboard \(focused); a typed Y is in the field (\"\(typed)\") and with Left "
+              + "the count stayed \(afterHold) -> \(countWhileOpen); Esc closed the field \(closed), the table stayed \(stillOpen); Up then counted at once "
+              + "\(countWhileOpen) -> \(afterClose) (expected +1)")
+    }
+
     /// plaza.keys, plaza.repeat, plaza.walk, plaza.altAlone, plaza.altGr, plaza.resignReleasesKeys, plaza.imeOff, plaza.click.
     @MainActor static func plazaInputChecks(_ r: Recorder, _ shell: WinPlazaWindow, _ hwnd: HWND, scene: PlazaScene) async {
         guard let router = shell.input else {

@@ -269,8 +269,3 @@ extension PlazaAuction {
         return (try? encoder.encode(a)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
     }
 }
-
-extension PlazaGameKind {
-    /// The kinds the menu lists. The number auction is hidden until its table and controller are wired (Task 12 deletes this).
-    static var offered: [PlazaGameKind] { allCases.filter { $0 != .auction } }
-}
