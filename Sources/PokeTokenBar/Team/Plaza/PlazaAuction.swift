@@ -28,3 +28,185 @@ enum PlazaAuction {
         return hand[min(max(at + step, 0), hand.count - 1)]
     }
 }
+
+// MARK: - Shared state
+
+/// The dealer's record of a number auction, carried in `PlazaGameState.auction`. The point cards, the cards taken out at two players, who took what and
+/// every hand and score are worked out by every Mac from the seed and `rows`; a pick stays hidden on its sender's presence until the dealer writes the reveal.
+struct PlazaAuctionState: Codable, Hashable, Sendable {
+    /// One per revealed round, by seat; 0: no card (not playing at that reveal). `rows.count` is the round in play.
+    var rows: [[Int]] = []
+    /// Seats the dealer waited for and played the smallest card for in the last reveal, ascending.
+    var auto: [Int] = []
+    /// By seat: timeouts in a row; `PlazaAuction.awayAfter` means away.
+    var timeouts: [Int]
+    /// Seats out of the game, ascending; written once, with the end.
+    var left: [Int] = []
+    /// +1 with every write.
+    var step = 0
+
+    init(players: Int) {
+        timeouts = Array(repeating: 0, count: max(players, 0))
+    }
+}
+
+/// One pick, as its sender's screen showed it. Rides that machine's presence.
+struct PlazaAuctionBid: Codable, Hashable, Sendable {
+    /// `PlazaGameState.id`.
+    var game: String
+    /// The revealed rounds on the sender's screen: the round in play.
+    var round: Int
+    /// 1...15; 0 only says "I'm back".
+    var card: Int
+
+    /// A received bid, or nil when any field is out of bounds.
+    static func accepted(_ b: PlazaAuctionBid?) -> PlazaAuctionBid? {
+        guard let b, !b.game.isEmpty, b.game.utf8.count <= TeamWire.maxFieldBytes,
+              (0..<PlazaAuction.maxRounds).contains(b.round), (0...PlazaAuction.highestCard).contains(b.card) else { return nil }
+        return b
+    }
+}
+
+/// What every seat took, by seat, in the order won; `pot` is what cancelled rounds carry to the next; `nobody` is what belongs to no one at the end.
+struct PlazaAuctionOutcome: Equatable {
+    var taken: [[Int]]
+    var pot: [Int]
+    var nobody: [Int]
+}
+
+struct PlazaAuctionStanding: Equatable {
+    var id: String
+    var seat: Int
+    var taken: [Int]
+    var score: Int
+    var left: Bool
+}
+
+// MARK: - Rules
+
+extension PlazaAuction {
+    static let pointCards = Array(1...10) + Array(-5 ... -1), twoPlayerRemoved = 3
+    static let maxRounds = 15
+    static let pickSeconds: TimeInterval = 15, revealSeconds: TimeInterval = 2.5, resultSeconds: TimeInterval = 8
+    static let awayAfter = 2, ranksLeavers = false, maxStep = 1_000
+
+    /// 15 rounds; 12 at two players, whose 3 removed point cards are not played.
+    static func rounds(players: Int) -> Int { players == 2 ? maxRounds - twoPlayerRemoved : maxRounds }
+
+    /// The point cards shuffled by the seed. Integer arithmetic only, so every system deals the same.
+    private static func shuffledPoints(seed: UInt64) -> [Int] {
+        var a = pointCards
+        var g = PlazaSplitMix64(seed: seed ^ 0xA0C7_10A5)
+        for i in stride(from: a.count - 1, to: 0, by: -1) { a.swapAt(i, Int(g.next() % UInt64(i + 1))) }
+        return a
+    }
+
+    /// The point cards in play, in the order they are turned.
+    static func points(seed: UInt64, players: Int) -> [Int] { Array(shuffledPoints(seed: seed).prefix(rounds(players: players))) }
+
+    /// The point cards nobody sees, ascending; empty above two players.
+    static func removedPoints(seed: UInt64, players: Int) -> [Int] { shuffledPoints(seed: seed).dropFirst(rounds(players: players)).sorted() }
+
+    /// The number cards a seat does not hold, ascending: 3 at two players, none above.
+    static func removedCards(seed: UInt64, players: Int, seat: Int) -> [Int] {
+        guard players == 2 else { return [] }
+        var a = Array(lowestCard...highestCard)
+        var g = PlazaSplitMix64(seed: seed ^ 0x5EA7_C0DE &+ UInt64(seat))
+        for i in stride(from: a.count - 1, to: 0, by: -1) { a.swapAt(i, Int(g.next() % UInt64(i + 1))) }
+        return a.suffix(twoPlayerRemoved).sorted()
+    }
+
+    /// The cards a seat still holds, ascending: 1...15 minus the removed and the played.
+    static func hand(_ s: PlazaGameState, seat: Int) -> [Int] {
+        let gone = Set(removedCards(seed: s.seed, players: s.players.count, seat: seat) + (s.auction?.rows ?? []).compactMap { $0.indices.contains(seat) ? $0[seat] : nil })
+        return (lowestCard...highestCard).filter { !gone.contains($0) }
+    }
+
+    /// The card played for a seat that did not pick: the smallest.
+    static func autoCard(_ hand: [Int]) -> Int? { hand.min() }
+
+    /// The seat that takes the pot. A value played by more than one seat is cancelled; of those left, the highest wins when `potSum` is 0 or more
+    /// and the lowest when it is below 0. 0 is no card. nil: every card cancelled.
+    static func winner(bids: [Int], potSum: Int) -> Int? {
+        var counts: [Int: Int] = [:]
+        for v in bids where v != 0 { counts[v, default: 0] += 1 }
+        let alive = bids.indices.filter { bids[$0] != 0 && counts[bids[$0]] == 1 }
+        return potSum >= 0 ? alive.max { bids[$0] < bids[$1] } : alive.min { bids[$0] < bids[$1] }
+    }
+
+    /// Replays the revealed rows: the pot is the carried cards plus the round's card, the winner takes all, a cancelled round carries it on.
+    /// With `ended` the carried cards and the card of the round in play belong to nobody.
+    static func outcome(rows: [[Int]], points: [Int], ended: Bool) -> PlazaAuctionOutcome {
+        var taken = [[Int]](repeating: [], count: rows.map(\.count).max() ?? 0)
+        var pot: [Int] = []
+        for (round, bids) in rows.enumerated() where points.indices.contains(round) {
+            pot.append(points[round])
+            if let seat = winner(bids: bids, potSum: pot.reduce(0, +)), taken.indices.contains(seat) {
+                taken[seat] += pot
+                pot = []
+            }
+        }
+        guard ended else { return PlazaAuctionOutcome(taken: taken, pot: pot, nobody: []) }
+        if points.indices.contains(rows.count) { pot.append(points[rows.count]) }
+        return PlazaAuctionOutcome(taken: taken, pot: [], nobody: pot)
+    }
+
+    static func outcome(_ s: PlazaGameState) -> PlazaAuctionOutcome {
+        guard let a = s.auction else { return PlazaAuctionOutcome(taken: [], pot: [], nobody: []) }
+        var o = outcome(rows: a.rows, points: points(seed: s.seed, players: s.players.count), ended: s.endedAt != nil)
+        o.taken += [[Int]](repeating: [], count: max(0, s.players.count - o.taken.count))
+        return o
+    }
+
+    /// Highest score first, then id; seats that left come last unless `ranksLeavers`.
+    static func standings(_ s: PlazaGameState) -> [PlazaAuctionStanding] {
+        guard let a = s.auction else { return [] }
+        let taken = outcome(s).taken
+        let rows = s.players.indices.map { seat in
+            PlazaAuctionStanding(id: s.players[seat], seat: seat, taken: taken[seat], score: taken[seat].reduce(0, +), left: a.left.contains(seat))
+        }
+        return rows.sorted {
+            if !ranksLeavers, $0.left != $1.left { return !$0.left }
+            return $0.score != $1.score ? $0.score > $1.score : $0.id < $1.id
+        }
+    }
+
+    // MARK: Received payload
+
+    /// Bounds on a received payload. nil drops the whole game state.
+    static func accepted(_ a: PlazaAuctionState, players: Int, seed: UInt64) -> PlazaAuctionState? {
+        func ascending(_ v: [Int]) -> Bool {
+            v.allSatisfy { (0..<players).contains($0) } && zip(v, v.dropFirst()).allSatisfy { $0 < $1 }
+        }
+        guard (2...maxPlayers).contains(players), a.rows.count <= rounds(players: players),
+              a.rows.allSatisfy({ $0.count == players && $0.allSatisfy { (0...highestCard).contains($0) } }),
+              a.timeouts.count == players, a.timeouts.allSatisfy({ (0...awayAfter).contains($0) }),
+              ascending(a.auto), ascending(a.left), (a.rows.count...maxStep).contains(a.step) else { return nil }
+        for seat in 0..<players {
+            let played = a.rows.map { $0[seat] }.filter { $0 != 0 }
+            guard Set(played).count == played.count, Set(played).isDisjoint(with: removedCards(seed: seed, players: players, seat: seat)) else { return nil }
+        }
+        return a
+    }
+
+    // MARK: Ordering
+
+    /// For `PlazaGame.precedes`: [step]; [-1] for no payload.
+    static func keys(_ a: PlazaAuctionState?) -> [Double] {
+        guard let a else { return [-1] }
+        return [Double(a.step)]
+    }
+
+    /// The last tie-break of `precedes`: the payload's own text, so two different copies never tie both ways.
+    static func tie(_ a: PlazaAuctionState?) -> String {
+        guard let a else { return "" }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        return (try? encoder.encode(a)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    }
+}
+
+extension PlazaGameKind {
+    /// The kinds the menu lists. The number auction is hidden until its table and controller are wired (Task 12 deletes this).
+    static var offered: [PlazaGameKind] { allCases.filter { $0 != .auction } }
+}
