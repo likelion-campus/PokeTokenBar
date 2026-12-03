@@ -185,13 +185,13 @@ import Observation
     fileprivate var berryPicturesGame: String?
     fileprivate var berryPicturesLoading: Set<String> = []
     private lazy var berryPanel: PlazaBerryTablePanel = {
-        let panel = PlazaBerryTablePanel(model: berryModel, chat: tableChat, icons: iconSource)
+        let panel = PlazaBerryTablePanel(model: berryModel, chat: tableChat, icons: iconSource, reduceMotion: reduceMotion)
         panel.onBell = { [weak self] in self?.ringBerryBell() }   // a press on the bell rings at the press
         return panel
     }()
     private let chipModel = PlazaChipModel()
     private let auctionModel = PlazaAuctionModel()
-    private lazy var auctionPanel = PlazaAuctionTablePanel(model: auctionModel, chat: tableChat, icons: iconSource, clock: chipClock.sibling(interval: 1.0 / 30))
+    private lazy var auctionPanel = PlazaAuctionTablePanel(model: auctionModel, chat: tableChat, icons: iconSource, reduceMotion: reduceMotion, clock: chipClock.sibling(interval: 1.0 / 30))
     /// The auction game whose pictures and names I asked for (once per game I join), and the lookups in flight.
     fileprivate var auctionAssetsGame: String?
     fileprivate var auctionNamesLoading: Set<Int> = []
@@ -216,9 +216,11 @@ import Observation
     private(set) var chipTableKeyCount = 0
     /// The chip table's motion clock (a test hands in one whose beats it fires by hand).
     private let chipClock: PlazaAnimationClock
+    /// Whether the tables' motion is off (the platform's Reduce Motion; a test forces it).
+    private let reduceMotion: () -> Bool
     /// The text engine the typing log's line count is measured with (nil: the platform's; a test hands in fixed metrics so a count does not depend on the system's fonts).
     private let tableText: (any PlazaTextEngine)?
-    private lazy var chipPanel = PlazaChipTablePanel(model: chipModel, chat: tableChat, icons: iconSource, clock: chipClock)
+    private lazy var chipPanel = PlazaChipTablePanel(model: chipModel, chat: tableChat, icons: iconSource, reduceMotion: reduceMotion, clock: chipClock)
     /// The drawing quiz board's model (the game sets `board`; tests read the panel through `hud`).
     let drawModel = PlazaDrawModel()
     /// The log and the guide are held small while the board does not fit with them as they are; see `makeRoomForDrawBoard`.
@@ -393,8 +395,10 @@ import Observation
          icons: (any PlazaIconSource)? = nil,
          pokemonName: @escaping (Int) async -> String? = { await PlazaChip.koreanName(dex: $0) },
          chipClock: PlazaAnimationClock = PlazaAnimationClock(interval: 1.0 / 30),
+         reduceMotion: @escaping () -> Bool = { PlatformPlaza.reduceMotion() },
          tableText: (any PlazaTextEngine)? = nil) {
         self.chipClock = chipClock
+        self.reduceMotion = reduceMotion
         self.tableText = tableText
         self.pokemonName = pokemonName
         self.iconSource = icons ?? PlatformPlaza.iconSource()

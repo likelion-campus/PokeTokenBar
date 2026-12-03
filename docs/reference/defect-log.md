@@ -3937,6 +3937,7 @@ Found before release by three independent read-only reviews (correctness, policy
 - **고침:** 경매 패널은 `chipClock.sibling(interval: 1.0 / 30)` 을 쓴다(같은 타이머 원천, 자기 `onTick`).
 - **부류 스윕:** `rg "onTick ="` 와 `PlazaAnimationClock` 을 맥·윈도우 소스 전부에서 봤다. 한 인스턴스를 둘이 쓰는 곳은 이것 하나였다. 나머지는 소유자 하나(`PlazaRosterPanel`, `PlazaBerryTablePanel`, `PlazaScrollIndicator` 의 `hold`/`fade`, `WinCompanionSection` 의 effect/line/bar, `WinHomePage`, `WinCollectionPage`, `PopoverSpritePlayback`)거나 `sibling`(칩의 `pulse`)이다. `Platform/Windows` 에는 `chipClock` 이 없다.
 - **영구 캡처:** `PlazaChipControllerTests.testAChipTakeStillAnimatesAndEndsWithTheAuctionPanelInTheSameHUD`: 손으로 박자를 치는 `chipClock` 으로 컨트롤러를 만들고 HUD 의 두 패널을 둔 채 칩 가져가기 모션이 세 번째 박자 뒤에도 돌고 `restSeconds` 뒤에 끝나는 것을 본다. `clock: chipClock` 으로 되돌리면 실패하는 것을 확인했다.
+- **CI 에서 드러난 둘째 결함:** 첫 회귀 테스트가 호스트의 "동작 줄이기" 설정에 기댔다(`PlatformPlaza.reduceMotion()` 이 켜져 있으면 칩 패널은 모션을 시작하지 않는다). 개발 맥에서는 꺼져 있어 통과했고, 맥 CI 러너와 Windows("Show animations" 끔)에서는 실패했다. 컨트롤러가 `reduceMotion` 을 주입받게 하고 테스트가 `{ false }` 를 넘긴다(`{ true }` 를 넘기면 실패하는 것을 확인했다). 모션을 단언하는 테스트는 동작 줄이기를 직접 끈다.
 - **규칙:** 박자 시계는 한 소유자의 것이다. 두 번째 패널은 `sibling` 을 받는다. 컨트롤러 테스트의 "울리지 않는 시계"는 모션을 검증하지 못한다는 뜻이니, 배선을 건드리면 박자를 손으로 치는 테스트를 더한다.
 
 ## 윈도 CI 에서 풀 레이아웃 스윕 하나가 샤드 제한 시간을 넘겼다: 창 크기 3 x 배율 2 x 엔진 x 좌석 x 열림/닫힘 x 판 을 WARP 소프트웨어 렌더로 약 1080번 그렸다 (PR #424 윈도 런 47047709729·47021365764, 2026-12-02..03, fix/windows-panel-sweep-cost)

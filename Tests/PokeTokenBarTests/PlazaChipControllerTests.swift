@@ -110,7 +110,8 @@ final class PlazaChipControllerTests: XCTestCase {
     }
 
     private func controller(_ me: Node, input: PlazaTypingChatInput, shell: any PlazaWindowShell, text: (any PlazaTextEngine)? = nil,
-                            chipClock: PlazaAnimationClock = PlazaAnimationClock(interval: 1.0 / 30) { _, _ in {} }) -> PlazaWindowController {
+                            chipClock: PlazaAnimationClock = PlazaAnimationClock(interval: 1.0 / 30) { _, _ in {} },
+                            reduceMotion: @escaping () -> Bool = { PlatformPlaza.reduceMotion() }) -> PlazaWindowController {
         let prefs = PlazaPreferences(defaults: TestDefaults.make(suite: "plaza.chip.prefs.\(UUID())"))
         prefs.saveLastTile(TilePoint(x: 10, y: 6))
         return PlazaWindowController(preferences: prefs, loader: PlazaCharacterLoader(fetcher: EmptyChipFetcher()),
@@ -123,7 +124,7 @@ final class PlazaChipControllerTests: XCTestCase {
                                      dittoLoopSleep: ParkedDitto.loopSleep, dittoSeed: { ParkedDitto.seed },
                                      shell: shell, chatInput: input, icons: icons,
                                      pokemonName: { [unowned self] dex in names.append(dex); return failing.contains(dex) ? nil : "이름\(dex)" },
-                                     chipClock: chipClock,
+                                     chipClock: chipClock, reduceMotion: reduceMotion,
                                      tableText: text)   // no beat ever fires: motion is not what these tests measure
     }
 
@@ -349,7 +350,7 @@ final class PlazaChipControllerTests: XCTestCase {
     func testAChipTakeStillAnimatesAndEndsWithTheAuctionPanelInTheSameHUD() async throws {
         let clock = PlazaAnimationClock(interval: 1.0 / 30) { _, _ in {} }
         let me = node("나", id: "m-me")
-        let c = controller(me, input: PlazaTypingChatInput(), shell: PlazaHeadlessShell(), chipClock: clock)
+        let c = controller(me, input: PlazaTypingChatInput(), shell: PlazaHeadlessShell(), chipClock: clock, reduceMotion: { false })
         c.prepareScene()
         let host = RecordingPanelHost()   // the HUD holds its host weakly; a beat nobody drew ends the clock, so the host draws between beats
         c.hud.host = host
