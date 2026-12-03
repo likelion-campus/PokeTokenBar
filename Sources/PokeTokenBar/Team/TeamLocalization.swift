@@ -603,6 +603,39 @@ extension L {
     func plazaAuctionHandLabel(card: Int, name: String?, selected: Bool) -> String {
         (name.map { "\(card) \($0)" } ?? "\(card)") + (selected ? ", 고름" : "")
     }
+    /// The guide's second row after my pick: "냈어요 · 2명 기다리는 중" (`n` seats still waited for; none: "냈어요").
+    func plazaAuctionWaiting(_ n: Int) -> String { n > 0 ? "냈어요 · \(n)명 기다리는 중" : "냈어요" }
+    /// The event row, `nickname` nil is me. "15 내고 +13 가져갔어요": no particle after a number (a number reads 십오 or 열다섯, so it takes no 을/를 choice).
+    func plazaAuctionTook(nickname: String?, card: Int, pot: Int) -> String {
+        "\(nickname.map { "\($0)님이 " } ?? "내가 ")\(card) 내고 \(PlazaAuction.label(pot)) 가져갔어요"
+    }
+    /// A value more than one seat played: "12 꽝(지아, 민수)".
+    func plazaAuctionCancelled(card: Int, names: [String]) -> String { "\(card) 꽝(\(names.joined(separator: ", ")))" }
+    var plazaAuctionAllCancelled: String { "모두 꽝 · 다음 카드와 함께 걸려요" }
+    /// The last round's: nothing is carried on.
+    var plazaAuctionNobodyTook: String { "모두 꽝 · 아무도 못 가져가요" }
+    /// Who was played for: `names` are the other seats; empty is me alone.
+    func plazaAuctionTimedOut(names: [String]) -> String {
+        names.isEmpty ? "시간 초과 · 가장 작은 카드를 냈어요" : "\(names.joined(separator: ", "))님 시간 초과 · 가장 작은 카드"
+    }
+    var plazaAuctionAwayNote: String { "자리 비움 · ←→나 ↑를 누르면 돌아와요" }
+    /// A rank row: "유진 14점 · +13 +1" (what the seat took, in the order taken; none: "유진 0점").
+    func plazaAuctionResultLine(name: String, score: Int, taken: [Int]) -> String {
+        "\(name) \(score)점" + (taken.isEmpty ? "" : " · " + taken.map(PlazaAuction.label).joined(separator: " "))
+    }
+    func plazaAuctionResultLeft(name: String) -> String { "\(name) 나감" }
+    /// Two players: the point cards that were not played and each seat's removed number cards, "빠진 카드 +3 -2 +7 · 하늘 2 5 9 · 지아 1 4 15".
+    func plazaAuctionRemoved(points: [Int], cards: [(name: String, cards: [Int])]) -> String {
+        (["빠진 카드 " + points.map(PlazaAuction.label).joined(separator: " ")] + cards.map { "\($0.name) " + $0.cards.map(String.init).joined(separator: " ") })
+            .joined(separator: " · ")
+    }
+    /// The point cards still on the table at the end, which belong to nobody.
+    func plazaAuctionNobody(_ pot: [Int]) -> String { "아무도 못 가져감 " + pot.map(PlazaAuction.label).joined(separator: " ") }
+    func plazaAuctionWinner(nickname: String?) -> String { nickname.map { "\($0)님이 이겼어요!" } ?? "내가 이겼어요!" }
+    func plazaAuctionTie(names: [String]) -> String { "공동 1등 \(names.joined(separator: " · "))" }
+    var plazaAuctionCloseHint: String { "스페이스나 Esc로 닫기" }
+    /// The roster line for a teammate who is not at the table. `cardsLeft` is the deck's count as the table shows it; nil for a copy that has no payload.
+    func plazaAuctionStatus(cardsLeft: Int?) -> String { "\(plazaAuctionGameName) 진행 중" + (cardsLeft.map { " · \(plazaAuctionDeckLeft($0))" } ?? "") }
     var plazaGameUnknownName: String { "새 미니게임" }
     func plazaGameRules(_ kind: PlazaGameKind) -> [String] {
         switch kind {
