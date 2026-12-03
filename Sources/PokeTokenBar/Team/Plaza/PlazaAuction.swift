@@ -180,10 +180,11 @@ extension PlazaAuction {
 
     /// The dealer's reveal of the round in play: each playing seat's card from `bids` (seat -> a card in its hand), the smallest for every other
     /// playing seat, 0 for the rest. A seat with a bid: timeouts 0; a waited-for seat without one: +1 (max `awayAfter`) and into `auto`; an away
-    /// seat: unchanged. The last round ends the game in the same write. nil when no round is in play or a bid is not a held card of a playing seat.
+    /// seat: unchanged. The last round ends the game in the same write. A bid that is not a playing seat's held card counts as no bid. nil only when the state allows no reveal.
     static func revealed(_ s: PlazaGameState, bids: [Int: Int], playing: Set<Int>, at t: Double) -> PlazaGameState? {
-        guard let a = s.auction, s.endedAt == nil, a.rows.count < rounds(players: s.players.count), a.timeouts.count == s.players.count,
-              bids.allSatisfy({ playing.contains($0.key) && a.timeouts.indices.contains($0.key) && hand(s, seat: $0.key).contains($0.value) }) else { return nil }
+        guard let a = s.auction, s.endedAt == nil, a.rows.count < rounds(players: s.players.count), a.timeouts.count == s.players.count else { return nil }
+        // A bid that is not a playing seat's held card counts as no bid: that seat gets its smallest card and a timeout.
+        let bids = bids.filter { playing.contains($0.key) && a.timeouts.indices.contains($0.key) && hand(s, seat: $0.key).contains($0.value) }
         let waited = active(a, playing: playing)
         var n = a
         n.auto = []
