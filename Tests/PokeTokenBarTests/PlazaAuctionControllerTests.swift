@@ -866,6 +866,151 @@ final class PlazaAuctionControllerTests: XCTestCase {
         XCTAssertEqual(w.c.banner, s.winner.map { l.plazaGameWinBanner(nickname: name($0), game: l.plazaAuctionGameName) } ?? l.plazaGameOverBanner(game: l.plazaAuctionGameName))
     }
 
+    // MARK: - Watchers, the result and the lobby
+
+    func testWatchersSeeTheCardsLeftAndNoTable() async throws {
+        let l = L(.ko)
+        // Two players play 12 rounds: 11 cards left, then 10 after a reveal.
+        let w = await world()
+        await lock(w, meJoins: false)
+        await run(w, seconds: PlazaGame.countdownSeconds + 0.3)
+        XCTAssertFalse(w.c.isAuctionTableOpen, "no table for a watcher")
+        XCTAssertEqual(w.c.gameStatus, l.plazaAuctionStatus(cardsLeft: 11))
+        XCTAssertTrue(w.c.gameStatus?.hasPrefix("\(l.plazaAuctionGameName) 진행 중") == true)
+        XCTAssertTrue(w.c.gameStatus?.hasSuffix("· 남은 11장") == true, "\(String(describing: w.c.gameStatus))")
+        XCTAssertNil(w.c.gameTitle)
+        XCTAssertNil(w.c.gameCard)
+        XCTAssertNil(w.c.gameView.hint)
+        XCTAssertNil(w.c.gameView.holder)
+        bid(w, w.b)
+        bid(w, w.d)
+        let revealed = await until(w) { w.c.gameState?.auction?.rows.count == 1 }
+        XCTAssertTrue(revealed)
+        XCTAssertEqual(w.c.gameStatus, l.plazaAuctionStatus(cardsLeft: 10))
+        XCTAssertFalse(w.c.isAuctionTableOpen)
+
+        // Three players play 15: the line a teammate outside the game reads, 14 then 13.
+        let v = await world()
+        await play(v)
+        var outsider = PlazaGameEngine(me: "outsider")
+        outsider.learn(v.b.engine.state!, now: now)
+        func line() -> String? {
+            PlazaGameView.make(engine: outsider, now: now, joinedCount: 0, canPlay: true, flash: nil, name: { _ in "가" }).status
+        }
+        XCTAssertEqual(line(), l.plazaAuctionStatus(cardsLeft: 14))
+        XCTAssertTrue(line()?.hasSuffix("· 남은 14장") == true)
+        await stage(v) { $0.rows = [[3, 9, 3]] }
+        outsider.learn(v.b.engine.state!, now: now)
+        XCTAssertEqual(line(), l.plazaAuctionStatus(cardsLeft: 13))
+        XCTAssertTrue(line()?.hasSuffix("· 남은 13장") == true)
+    }
+
+    /// Rows in which the seat of `leaver` wins the first pot alone (the best card for the pot's sign) and the others tie.
+    private func rows(winning leaver: Int, of s: PlazaGameState) -> [[Int]] {
+        let pot = PlazaAuction.points(seed: s.seed, players: s.players.count)[0]
+        var row = [Int](repeating: 5, count: s.players.count)
+        row[leaver] = pot >= 0 ? 15 : 1
+        return [row]
+    }
+
+    func testALeaverIsNeverNamedInATieOrAsAWinner() async throws {
+        let l = L(.ko)
+        // A tie among the two who stayed, while the leaver holds the best score: only the stayers are named.
+        let w = await world()
+        await play(w)
+        let s = try XCTUnwrap(w.b.engine.state)
+        let leaver = try XCTUnwrap(s.players.firstIndex(of: "z-last"))
+        await endGame(w, rows: rows(winning: leaver, of: s), playing: Set(s.players.indices).subtracting([leaver]))
+        let ended = try XCTUnwrap(w.c.gameState)
+        XCTAssertNil(ended.winner, "the two who stayed are level at 0")
+        XCTAssertEqual(PlazaAuction.standings(ended).first { $0.id == "z-last" }?.score != 0, true, "test precondition: the leaver scored most")
+        XCTAssertNil(w.c.banner, "the table shows it")
+        press(w, spaceKey)
+        let stayers = ended.players.filter { $0 != "z-last" }.sorted().map { ["a-host": "가", "m-me": "나"][$0]! }
+        XCTAssertEqual(w.c.banner, l.plazaAuctionTieBanner(names: stayers))
+        XCTAssertFalse(w.c.banner?.contains("다") == true)
+
+        // A single stayer wins although the leaver scored more.
+        let v = await world()
+        await lock(v, meJoins: false)
+        await run(v, seconds: PlazaGame.countdownSeconds + 0.3)
+        let sv = try XCTUnwrap(v.b.engine.state)
+        let gone = try XCTUnwrap(sv.players.firstIndex(of: "z-last"))
+        await endGame(v, rows: rows(winning: gone, of: sv), playing: Set(sv.players.indices).subtracting([gone]))
+        XCTAssertEqual(v.c.gameState?.winner, "a-host")
+        XCTAssertEqual(v.c.banner, l.plazaGameWinBanner(nickname: "가", game: l.plazaAuctionGameName))
+    }
+
+    func testTheInvitationClosesAtSixPlayers() async {
+        let me = node("나", id: "m-me")
+        let others = (0..<6).map { node("가\($0)", id: "o\($0)") }
+        let input = PlazaTypingChatInput()
+        let c = controller(me, input: input, shell: PlazaHeadlessShell())
+        c.prepareScene()
+        for o in others { hub.connect(me.transport, to: o.transport) }
+        await settle()
+        for (i, o) in others.enumerated() {
+            o.session.updatePlazaPosition(inPlaza: true, tile: TilePoint(x: 11 + i, y: 6), facing: .left, isWalking: false, isFlushed: false)
+        }
+        await settle()
+        let host = others[0]
+        XCTAssertTrue(host.engine.open(.auction, now: now))
+        host.tell()
+        await settle()
+        c.advanceGame()
+        await settle()
+        let state = host.engine.state!
+        func join(_ n: Int) async {
+            for o in others.dropFirst().prefix(n) { o.session.updateGame(state, join: state.id) }
+            await settle()
+            c.advanceGame()
+            await settle()
+        }
+        let l = L(.ko), seconds = Int(PlazaGame.recruitSeconds)
+        await join(4)   // the host and four: five
+        var button = c.gameCard?.buttons.first { $0.action == "join" }
+        XCTAssertEqual(button?.isEnabled, true)
+        XCTAssertEqual(c.gameCard?.lines.last, l.plazaRecruitingOf(players: 5, of: PlazaAuction.maxPlayers, seconds: seconds))
+        await join(5)   // six
+        button = c.gameCard?.buttons.first { $0.action == "join" }
+        XCTAssertEqual(button?.isEnabled, false)
+        XCTAssertEqual(c.gameCard?.lines.last, l.plazaDrawFull)
+        XCTAssertTrue(c.gameCard?.lines.contains(l.plazaRecruitingOf(players: 6, of: PlazaAuction.maxPlayers, seconds: seconds)) == true)
+        c.scene?.handleKeyDown(keyCode: yKey, characters: "ㅛ", isRepeat: false)
+        XCTAssertNil(c.gameJoined, "the Y key honours the disabled button")
+    }
+
+    func testPlayersAreRingedDuringTheGame() async {
+        let w = await world()
+        await lock(w)
+        XCTAssertEqual(w.scene.gameMarks, ["": .alive, w.b.id: .alive, w.d.id: .alive])
+        await run(w, seconds: PlazaGame.countdownSeconds + 0.3)
+        XCTAssertEqual(w.scene.gameMarks, ["": .alive, w.b.id: .alive, w.d.id: .alive])
+        XCTAssertFalse(w.scene.gameMarks.values.contains(.holder))
+        XCTAssertNil(w.c.gameView.holder)
+
+        let v = await world()
+        await lock(v, meJoins: false)
+        XCTAssertEqual(v.scene.gameMarks, [v.b.id: .alive, v.d.id: .alive], "a watcher sees the players ringed, not themself")
+    }
+
+    func testBeingIsolatedMidGameShowsTheLostConnectionBannerAndClosesTheTable() async {
+        let w = await world()
+        await play(w)
+        XCTAssertTrue(w.c.isAuctionTableOpen, "test precondition")
+        for link in w.links { hub.disconnect(link) }
+        await settle()
+        XCTAssertTrue(w.me.session.members.isEmpty, "test precondition: I hear nobody")
+        now += 1
+        w.c.advanceGame()
+        XCTAssertTrue(w.c.isAuctionTableOpen, "not yet")
+        now += PlazaGame.isolationLimit
+        w.c.advanceGame()
+        XCTAssertEqual(w.c.banner, L(.ko).plazaGameLostConnectionBanner)
+        XCTAssertFalse(w.c.isAuctionTableOpen)
+        XCTAssertNil(w.c.gameJoined)
+    }
+
     // MARK: - Chat
 
     func testASeatedLineIsABubbleAndOtherLinesStayInTheLog() async {
