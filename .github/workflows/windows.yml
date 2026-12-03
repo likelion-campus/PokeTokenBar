@@ -175,8 +175,9 @@ jobs:
           ./scripts/windows/restore-mtimes.ps1
           ./scripts/windows/build-seed.ps1 -Unpack seed-in/seed.tar.zst
       - name: Test (shard ${{ matrix.shard }} of 4)
-        # 60, not 40: shards are dealt by test count, and PlazaChipTablePanelTests alone runs 22-25 min here (docs/reference/windows-ci-build-seed.md).
-        timeout-minutes: 60
+        # Under the job's 45. Shards are dealt by test count; the slow panel sweeps run at one window size here and a test over 300 s fails the
+        # shard (docs/reference/windows-ci-build-seed.md), so a shard takes 6-13 min. Trim a slow test rather than raise this.
+        timeout-minutes: 40
         shell: bash
         env:
           # Where the bundled plaza art and fonts are in the checkout (the Windows build has no SwiftPM resources; a packaged
@@ -209,6 +210,14 @@ jobs:
           done
           set -e
           echo "summary: executed $executed, skipped $skipped, failures $failures"
+          # Slowest test cases: a test that takes more than 300 s fails the shard (a WARP-rendered layout sweep once ate the shard's 40 minutes).
+          slow=$(grep -aE "^Test Case .* passed \([0-9.]+ seconds\)" test.log | sed -E "s/^Test Case '([^']*)'.* passed \(([0-9.]+) seconds\).*/\2 \1/" | sort -rn | head -5 || true)
+          if [ -n "$slow" ]; then
+            echo "slowest test cases (seconds):"; echo "$slow"
+            { echo "### shard ${{ matrix.shard }}: slowest test cases (seconds)"; echo '```'; echo "$slow"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            over=$(echo "$slow" | awk '$1 > 300 { t = $1; $1 = ""; print substr($0, 2) " (" t " s)" }')
+            if [ -n "$over" ]; then echo "::error::shard ${{ matrix.shard }}: test took more than 300 s: $over"; exit 1; fi
+          fi
           mkdir -p shard-result
           printf '{ "shard": %d, "executed": %d, "skipped": %d, "failures": %d, "expected": %d }\n' ${{ matrix.shard }} "$executed" "$skipped" "$failures" "$expected" > shard-result/result.json
           cat shard-result/result.json
