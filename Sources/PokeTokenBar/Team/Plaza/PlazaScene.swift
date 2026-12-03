@@ -841,8 +841,8 @@ struct PlazaSceneMember: Equatable, Sendable {
         if isOverlayOpen {
             // 판이 열린 동안에는 판의 키만 넘긴다. 이후 키 분기(사진 등)도 이 아래에 둔다.
             if !isRepeat, let key = Self.overlayKey(keyCode) {
-                // Left and Right (the chip table's answers) are plain keys: with Cmd, Ctrl or Opt they are not the table's.
-                let isAnswer = key == .left || key == .right
+                // Left, Right and Up (the tables' keys) are plain keys: with Cmd, Ctrl or Opt they are not the table's, so a system shortcut never plays a card.
+                let isAnswer = key == .left || key == .right || key == .up
                 if !isAnswer || modifiers.isDisjoint(with: Self.emoteBlockingModifiers) { onOverlayKey?(key) }
             }
             return .swallowed
