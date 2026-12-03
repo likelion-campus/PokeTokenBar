@@ -507,14 +507,19 @@ final class PlazaAuctionTablePanelTests: XCTestCase {
         XCTAssertEqual(pieces.joined(separator: " "), event, "every break falls at a space")
     }
 
-    /// An away player's guide says the away note while an event is on the table: it reads whole with six seats at the smallest window in real text, and
-    /// in 1.5x text from 960x640 (1.5x below that is a stress proxy that the note's one line does not hold: it ends in an ellipsis, as the pick guide's long
-    /// second lines do).
+    /// An away player's guide says the away note while an event is on the table, and no text is cut at any size: the note steps down (the full note,
+    /// the short one, the shortest) to the first one the layout's guide row holds whole, with six seats at 600x372 and 960x640 in real and 1.5x text.
     func testTheAwayNoteReadsWholeInTheGuideNextToAnEvent() async throws {
-        let note = L(.ko).plazaAuctionAwayNote
+        let l = L(.ko)
+        let notes = [l.plazaAuctionAwayNote, l.plazaAuctionAwayNoteShort, l.plazaAuctionAwayNoteShortest]
+        var chosen: [String: String] = [:]
         for (engine, graphics) in engines() {
-            for viewport in [narrow, wide] where engine == "real" || viewport.width >= 960 {
+            for viewport in [narrow, wide] {
                 let tag = "\(engine) \(Int(viewport.width))"
+                let layout = PlazaAuctionTableLayout.make(viewport: viewport, seats: 6, scale: 2, text: graphics.text, corner: nil)
+                let table = PlazaTableText(graphics.text)
+                let note = try XCTUnwrap(notes.first { layout.lineFits($0, text: table) }, "\(tag): even the shortest note does not fit")
+                chosen[tag] = note
                 var board = Self.board(seats: 6, kind: "reveal")
                 board.center = .playing(pot: [6, 7], deckLeft: 8, event: "가나다님이 15 내고 +13 가져갔어요", line: note, reveal: nil)
                 let r = Rig(viewport: viewport, scale: 2, board: board)
@@ -522,9 +527,12 @@ final class PlazaAuctionTablePanelTests: XCTestCase {
                 _ = r.panel.render(scale: 2, viewport: viewport, graphics: graphics)
                 let rows = r.panel.placed.items.filter { $0.kind == .line }
                 XCTAssertEqual(rows.map(\.text).joined(separator: " "), note, "\(tag): the guide reads whole")
+                XCTAssertFalse(rows.contains { $0.text.hasSuffix("…") }, "\(tag): no ellipsis")
                 for row in rows { XCTAssertGreaterThanOrEqual(row.frame.width + 0.01, row.textWidth, "\(tag): \(row.text) is not cut") }
             }
         }
+        XCTAssertEqual(chosen["real 600"], l.plazaAuctionAwayNote, "the full note where it fits")
+        XCTAssertEqual(chosen["1.5x 600"], l.plazaAuctionAwayNoteShortest, "the shortest where only it fits")
     }
 
     func testThePotShowsItsSumWhenCardsAreCarried() async throws {

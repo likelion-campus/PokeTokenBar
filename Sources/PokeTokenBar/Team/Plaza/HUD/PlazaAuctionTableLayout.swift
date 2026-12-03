@@ -322,6 +322,9 @@ struct PlazaAuctionTableLayout: Equatable {
         return pieces.count <= rows + 1 && pieces.allSatisfy { text.line($0, text.small).width <= guideEvent.width + 0.01 }
     }
 
+    /// Whether `line` reads whole in the guide's one follow-up row (what `PlazaAuctionTablePanel` draws without "…").
+    @MainActor func lineFits(_ line: String, text: PlazaTableText) -> Bool { text.line(line, text.small).width <= guideLine.width + 0.01 }
+
     /// Whether a corner (the open field and its log) leaves the card, the carried cards, the bar and the guide alone: the player clicks them while typing.
     func cornerClearsCentre(_ corner: CGRect) -> Bool { [card, carry, bar, guide].allSatisfy { Self.apart(corner, $0) } }
 

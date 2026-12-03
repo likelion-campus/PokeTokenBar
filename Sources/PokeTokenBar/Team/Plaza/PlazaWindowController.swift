@@ -3692,6 +3692,12 @@ extension PlazaWindowController {
         return auctionEventLayout!.layout.eventFits(event, text: PlazaTableText(text))
     }
 
+    /// Whether a guide line reads whole in its one row at this window and text size (the same kept layout as `auctionEventFits`).
+    fileprivate func auctionLineFits(_ line: String, seats: Int) -> Bool {
+        guard auctionEventFits("", seats: seats), let layout = auctionEventLayout?.layout else { return true }
+        return layout.lineFits(line, text: PlazaTableText(tableText ?? PlatformPlaza.graphics.text))
+    }
+
     /// I am away in the running game: a key or a card then only brings me back.
     fileprivate var auctionAway: Bool { auctionModel.board?.seats.first?.state == .away }
 
@@ -3748,7 +3754,8 @@ extension PlazaWindowController {
             if now.timeIntervalSince(seen) >= PlazaAuction.resultSeconds - 1e-6 { return closeTable(.auctionTable, automatic: true) }
         }
         let board = PlazaAuctionBoard.make(engine: game, now: now, chatOpen: chatInput.isOpen, selected: auctionSelected, bids: auctionBids,
-                                              eventFits: { [self] in auctionEventFits($0, seats: game.state?.players.count ?? 0) }) { [self] in seatLook($0) }
+                                              eventFits: { [self] in auctionEventFits($0, seats: game.state?.players.count ?? 0) },
+                                              lineFits: { [self] in auctionLineFits($0, seats: game.state?.players.count ?? 0) }) { [self] in seatLook($0) }
         auctionSelected = board?.selected
         if auctionModel.board != board { auctionModel.board = board }
         if board != nil, chipLogLinesKey == nil, tableChat.fieldOpen { tableChatFieldChanged() }   // the first board: the layout needs its seat count

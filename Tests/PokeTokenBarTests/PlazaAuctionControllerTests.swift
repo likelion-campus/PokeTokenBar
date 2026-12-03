@@ -523,7 +523,11 @@ final class PlazaAuctionControllerTests: XCTestCase {
     /// A seat goes away the real way: two timeouts through two reveals, so the table already has events. The guide (the drawn `.line`) says it, not
     /// only the board's model (after a reveal the event row takes the note's old place, so the guide is the only place left).
     func testAnAwaySeatReadsTheAwayNoteInTheDrawnGuideAfterRealReveals() async throws {
-        let w = await world(size: CGSize(width: 960, height: 640))
+        for size in [CGSize(width: 960, height: 640), CGSize(width: 600, height: 372), CGSize(width: 420, height: 300)] { try await awayNoteInGuide(size) }
+    }
+
+    private func awayNoteInGuide(_ size: CGSize) async throws {
+        let w = await world(size: size)
         let host = RecordingPanelHost()   // the HUD holds its host weakly
         w.c.hud.host = host
         await play(w)
@@ -536,9 +540,12 @@ final class PlazaAuctionControllerTests: XCTestCase {
         }
         XCTAssertEqual(w.c.auctionBoard?.seats.first?.state, .away, "test precondition: two timeouts made me away")
         XCTAssertNotNil(playing(w)?.event, "test precondition: the table has an event, so the board's note is not drawn")
-        XCTAssertEqual(playing(w)?.line, L(.ko).plazaAuctionAwayNote)
+        let l = L(.ko)
         let guide = try XCTUnwrap(try panel(w).placed.items.first { $0.kind == .line }, "the guide is drawn")
-        XCTAssertEqual(guide.text, L(.ko).plazaAuctionAwayNote, "and it says I am away")
+        XCTAssertTrue([l.plazaAuctionAwayNote, l.plazaAuctionAwayNoteShort, l.plazaAuctionAwayNoteShortest].contains(guide.text), "\(size): it says I am away: \(guide.text)")
+        XCTAssertEqual(playing(w)?.line, guide.text, "\(size): the board's line is what is drawn")
+        XCTAssertFalse(guide.text.hasSuffix("…"), "\(size): not cut")
+        if size.width == 960 { XCTAssertEqual(guide.text, l.plazaAuctionAwayNote, "the full note where it fits") }
         withExtendedLifetime(host) {}
     }
 

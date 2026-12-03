@@ -9,7 +9,7 @@ extension PlazaAuctionBoard {
     /// `selected` is the card selected before this board; the board keeps it while held, else moves to the nearest held one (the middle at first).
     /// Read-only on the engine.
     @MainActor static func make(engine: PlazaGameEngine, now: Date, chatOpen: Bool, selected: Int?, bids: [String: PlazaAuctionBid] = [:],
-                                eventFits: (String) -> Bool = { _ in true },
+                                eventFits: (String) -> Bool = { _ in true }, lineFits: (String) -> Bool = { _ in true },
                                 seat look: (String) -> (name: String, color: PlazaColor, mon: TeamMonSummary)) -> PlazaAuctionBoard? {
         guard engine.isPlayer, let s = engine.state, let a = s.auction, let phase = engine.auctionPhase(now: now),
               let mySeat = s.players.firstIndex(of: engine.me) else { return nil }
@@ -88,7 +88,7 @@ extension PlazaAuctionBoard {
                 let waited = PlazaAuction.active(a, playing: Set(order.filter { state($0) != .left })).filter { !bidDown($0) }
                 line = l.plazaAuctionWaiting(waited.count)
             }
-            if away, picking { line = l.plazaAuctionAwayNote }   // the guide says it, so it shows after a reveal too (the event row takes the note's old place)
+            if away, picking { line = [l.plazaAuctionAwayNote, l.plazaAuctionAwayNoteShort].first(where: lineFits) ?? l.plazaAuctionAwayNoteShortest }   // the guide says it, so it shows after a reveal too (the event row takes the note's old place)
             board.center = .playing(pot: pot, deckLeft: max(0, rounds - rows.count - 1), event: event, line: line, reveal: picking ? nil : reveal)
             if picking {
                 board.bar = PlazaTableBar.make(left: engine.auctionPickLeft(now: now))

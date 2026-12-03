@@ -621,6 +621,9 @@ extension L {
         names.isEmpty ? "시간 초과 · 가장 작은 카드를 대신 냈어요" : "\(names.map { "\($0)님" }.joined(separator: ", ")) 시간 초과 · 가장 작은 카드"
     }
     var plazaAuctionAwayNote: String { "자리 비움 · ←→나 ↑를 누르면 돌아와요" }
+    /// The away note stepped down for a guide line too narrow for it (the seat itself already says "자리 비움").
+    var plazaAuctionAwayNoteShort: String { "자리 비움 · ←→↑ 누르면 돌아와요" }
+    var plazaAuctionAwayNoteShortest: String { "←→↑ 누르면 돌아와요" }
     /// A rank row: "유진 14점 · +13 +1" (what the seat took, in the order taken; none: "유진 0점").
     func plazaAuctionResultLine(name: String, score: Int, taken: [Int]) -> String {
         "\(name) \(score)점" + (taken.isEmpty ? "" : " · " + taken.map(PlazaAuction.label).joined(separator: " "))
