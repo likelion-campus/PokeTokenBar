@@ -69,6 +69,11 @@ error 206). Every shard checks it executed exactly what its filters list, and `r
 the floor (`MIN_EXECUTED` in `scripts/team_release.py`, one source): a test dropped or run twice fails the run. Tests must not depend on
 another class having run first: the shard step creates `plaza-preview`, `photo-out` and `canvas-out` up front because
 `testFetchedSpritesDrawInTheScene` writes into the first without creating it.
+Shards are level by test count, not by time, and one class dominates: `PlazaChipTablePanelTests` takes 22-25 min on the runner
+(`testSevenSeatsHandsAndTheCentreNeverOverlap` alone 1,316-1,475 s, real GDI text over every seat count, size and scale). On `main` its shard
+took 37.5 min of the old 40-min step limit; adding the number auction's classes (#422) dealt it beside the berry table's slow plate tests and
+the shard hit 40 min with every test passing. The test step's limit is 60 min. If a shard nears that, split or trim the slow class rather than
+raise the limit again; read the per-test seconds in the shard log (`Test Case '...' passed (N seconds)`).
 
 ## Toolchain install
 `.github/actions/windows-swift` normally takes about 1.4 min (a slow download up to 8). Each calling step has `timeout-minutes: 12` and one retry (a hung download once
