@@ -1037,6 +1037,28 @@ final class TeamSessionTests: XCTestCase {
         XCTAssertEqual(a.session.makePresence().gameChoice, choice)
     }
 
+    func testMyBidReachesTeammatesAtOnce() async {
+        let a = node("A"), b = node("B")
+        connect(a, b)
+        let state = recruiting(host: a.memberID)
+        let bid = PlazaAuctionBid(game: state.id, round: 2, card: 9)
+        a.session.updateGame(state, join: state.id, bid: bid)
+        XCTAssertEqual(b.session.members[a.memberID]?.gameBid, bid)
+        XCTAssertEqual(b.session.members[a.memberID]?.game, state)
+    }
+
+    func testABidIsNotSentWithoutItsGame() async {
+        let a = node("A")
+        let state = recruiting(host: a.memberID)
+        let bid = PlazaAuctionBid(game: state.id, round: 2, card: 9)
+        a.session.updateGame(nil, join: nil, bid: bid)
+        XCTAssertNil(a.session.makePresence().gameBid)
+        a.session.updateGame(state, join: nil, bid: PlazaAuctionBid(game: "other", round: 2, card: 9))
+        XCTAssertNil(a.session.makePresence().gameBid)
+        a.session.updateGame(state, join: nil, bid: bid)
+        XCTAssertEqual(a.session.makePresence().gameBid, bid)
+    }
+
     func testPresenceCarriesFlushedOnlyWhileOn() async {
         let a = node("A"), b = node("B")
         connect(a, b)

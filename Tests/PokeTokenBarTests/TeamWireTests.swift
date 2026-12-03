@@ -489,6 +489,38 @@ final class TeamWireTests: XCTestCase {
         XCTAssertEqual(back.nickname, "Ash")
     }
 
+    private let bid = PlazaAuctionBid(game: "g1", round: 3, card: 7)
+
+    func testAPresenceWithABidRoundTrips() throws {
+        var p = presence
+        p.gameBid = bid
+        var decoder = TeamWire.FrameDecoder()
+        let got = try decoder.append(try TeamWire.encode(.presence(p)))
+        XCTAssertEqual(got, [.presence(p)])
+        guard case .presence(let back) = got[0] else { return XCTFail() }
+        XCTAssertEqual(back.gameBid, bid)
+    }
+
+    func testAPresenceWithoutABidDecodesAsBefore() throws {
+        let text = String(decoding: try TeamWire.encode(.presence(presence)).dropFirst(4), as: UTF8.self)
+        XCTAssertFalse(text.contains("gameBid"))
+        var decoder = TeamWire.FrameDecoder()
+        let got = try decoder.append(try TeamWire.encode(.presence(presence)))
+        guard case .presence(let back) = got[0] else { return XCTFail() }
+        XCTAssertNil(back.gameBid)
+        XCTAssertEqual(back.nickname, "Ash")
+    }
+
+    func testALaterBidShapeIsDroppedAndTheFrameKept() throws {
+        let json = #"{"presence":{"_0":{"nickname":"Ash","character":{"speciesID":25,"isShiny":false,"speciesName":"P"},"inPlaza":true,"tile":{"x":3,"y":4},"facing":"left","isWalking":true,"gameBid":{"game":3}}}}"#
+        var decoder = TeamWire.FrameDecoder()
+        let got = try decoder.append(frame(json))
+        guard case .presence(let back) = got.first else { return XCTFail("frame lost") }
+        XCTAssertNil(back.gameBid)
+        XCTAssertEqual(back.nickname, "Ash")
+        XCTAssertEqual(back.tile, TilePoint(x: 3, y: 4))
+    }
+
     func testALaterChoiceShapeIsDroppedAndTheFrameKept() throws {
         let json = #"{"presence":{"_0":{"nickname":"Ash","character":{"speciesID":25,"isShiny":false,"speciesName":"P"},"inPlaza":true,"tile":{"x":3,"y":4},"facing":"left","isWalking":true,"gameChoice":{"game":3}}}}"#
         var decoder = TeamWire.FrameDecoder()

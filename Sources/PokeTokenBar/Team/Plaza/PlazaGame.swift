@@ -3,7 +3,7 @@ import Foundation
 /// A plaza minigame. A new game adds a case here, its payload on `PlazaGameState`, and its rules beside `PlazaBomb`.
 /// The lobby (open, join, countdown, result) is shared by every game.
 enum PlazaGameKind: String, CaseIterable, Sendable {
-    case bomb, draw, berry, chip
+    case bomb, draw, berry, chip, auction
 
     /// The most players a game of this kind takes.
     var maxPlayers: Int {
@@ -12,6 +12,7 @@ enum PlazaGameKind: String, CaseIterable, Sendable {
         case .draw: PlazaDraw.maxPlayers
         case .berry: PlazaBerry.maxPlayers
         case .chip: PlazaChip.maxPlayers
+        case .auction: PlazaAuction.maxPlayers
         }
     }
 
@@ -42,6 +43,7 @@ struct PlazaGameState: Codable, Hashable, Sendable {
     var draw: PlazaDrawState?
     var berry: PlazaBerryState?
     var chip: PlazaChipState?
+    var auction: PlazaAuctionState?
 }
 
 /// 폭탄 돌리기. The holder passes the bomb by hitting another player; whoever holds it when the fuse runs out is out.
@@ -110,7 +112,7 @@ enum PlazaGame {
             guard starts.isFinite, starts >= s.opensAt, starts <= s.opensAt + recruitSeconds + hostGrace + countdownSeconds,
                   s.players.count >= minPlayers else { return nil }
         } else {
-            guard s.players.isEmpty, s.bomb == nil, s.draw == nil, s.berry == nil, s.chip == nil else { return nil }
+            guard s.players.isEmpty, s.bomb == nil, s.draw == nil, s.berry == nil, s.chip == nil, s.auction == nil else { return nil }
         }
         if s.kind == PlazaGameKind.draw.rawValue {
             guard s.bomb == nil else { return nil }   // the count is already held to the kind's cap above
@@ -139,6 +141,17 @@ enum PlazaGame {
         } else {
             // Same reason: `precedes` reads the chip keys of every kind.
             guard s.chip == nil else { return nil }
+        }
+        if s.kind == PlazaGameKind.auction.rawValue {
+            if let a = s.auction {
+                guard let kept = PlazaAuction.accepted(a, players: s.players.count, seed: s.seed) else { return nil }
+                // The last round's reveal and the end go in one write: a running state with every round revealed could never be dealt again.
+                guard kept.rows.count < PlazaAuction.rounds(players: s.players.count) || s.endedAt != nil else { return nil }
+                s.auction = kept
+            }
+        } else {
+            // Same reason: `precedes` reads the auction keys of every kind.
+            guard s.auction == nil else { return nil }
         }
         if let ended = s.endedAt { guard okTime(ended, from: s.opensAt) else { return nil } }
         // The 24th take ends the game in its own write: a running state with every card gone could never be dealt again.
@@ -175,6 +188,8 @@ enum PlazaGame {
         for (p, q) in zip(berryA, berryB) where p != q { return p < q }
         let chipA = PlazaChip.keys(a.chip), chipB = PlazaChip.keys(b.chip)
         for (p, q) in zip(chipA, chipB) where p != q { return p < q }
+        let auctionA = PlazaAuction.keys(a.auction), auctionB = PlazaAuction.keys(b.auction)
+        for (p, q) in zip(auctionA, auctionB) where p != q { return p < q }
         let x = a.bomb, y = b.bomb
         let keysA: [Double] = [Double(x?.out.count ?? -1), Double(x?.pass ?? -1), x?.roundStartsAt ?? 0, a.endedAt ?? 0, a.startsAt ?? 0]
         let keysB: [Double] = [Double(y?.out.count ?? -1), Double(y?.pass ?? -1), y?.roundStartsAt ?? 0, b.endedAt ?? 0, b.startsAt ?? 0]
@@ -182,11 +197,13 @@ enum PlazaGame {
         let tieA = [x?.holder ?? "", a.winner ?? "", a.players.joined(separator: ","), String(a.seed)]
         let tieB = [y?.holder ?? "", b.winner ?? "", b.players.joined(separator: ","), String(b.seed)]
         for (p, q) in zip(tieA, tieB) where p != q { return p > q }   // the smaller ID keeps the bomb
-        if a.berry == b.berry && a.chip == b.chip { return false }   // equal payloads: no need to encode them
+        if a.berry == b.berry && a.chip == b.chip && a.auction == b.auction { return false }   // equal payloads: no need to encode them
         let berryTieA = PlazaBerry.tie(a.berry), berryTieB = PlazaBerry.tie(b.berry)
         if berryTieA != berryTieB { return berryTieA < berryTieB }
         let chipTieA = PlazaChip.tie(a.chip), chipTieB = PlazaChip.tie(b.chip)
         if chipTieA != chipTieB { return chipTieA < chipTieB }
+        let auctionTieA = PlazaAuction.tie(a.auction), auctionTieB = PlazaAuction.tie(b.auction)
+        if auctionTieA != auctionTieB { return auctionTieA < auctionTieB }
         return false
     }
 }
@@ -278,6 +295,17 @@ enum PlazaChipPhase: Equatable, Sendable {
 /// What a press on Left or Right did. `back`: an away player's key, which only returns them to the game.
 enum PlazaChipAnswer: Equatable, Sendable { case ignored, sent, back }
 
+/// Where a number auction is, as this Mac sees it. The countdown and the reveal scene are counted from when this Mac saw them.
+enum PlazaAuctionPhase: Equatable, Sendable {
+    case countdown(left: TimeInterval)
+    case picking
+    case reveal(left: TimeInterval)
+    case over
+}
+
+/// What a press on a card did. `back`: an away player's key, which only returns them to the game.
+enum PlazaAuctionAnswer: Equatable, Sendable { case ignored, sent, back }
+
 /// What a press on the bell did.
 enum PlazaBerryRing: Equatable, Sendable { case ignored, right, wrong }
 
@@ -315,6 +343,8 @@ struct PlazaGameEngine {
     fileprivate var berryLocal: PlazaBerryLocal?
     /// Same for the chip pass game I hold.
     fileprivate var chipLocal: PlazaChipLocal?
+    /// Same for the number auction I hold.
+    fileprivate var auctionLocal: PlazaAuctionLocal?
     /// The word I chose as the drawer. Never part of `state` before the turn ends.
     fileprivate var secret: DrawSecret?
     /// The game I dropped out of because this Mac lost every teammate (the plaza says so instead of naming a loser).
@@ -388,6 +418,7 @@ struct PlazaGameEngine {
         observeDraw(now: now)
         observeBerry(now: now)
         observeChip(now: now)
+        observeAuction(now: now)
         let t = now.timeIntervalSince1970
         if let s = state, s.startsAt == nil, let ended = s.endedAt { cancelled[s.host] = max(cancelled[s.host] ?? ended, ended) }
         cancelled = cancelled.filter { t < $0.value + PlazaGame.reopenDelay }
@@ -493,7 +524,8 @@ struct PlazaGameEngine {
     /// `state` changed (publish it).
     @discardableResult
     mutating func tick(now: Date, present: Set<String>, joins: Set<String>, connected: Bool = true, heard: Set<String>? = nil,
-                       bells: [String: PlazaBerryBell] = [:], choices: [String: PlazaChipChoice] = [:]) -> Bool {
+                       bells: [String: PlazaBerryBell] = [:], choices: [String: PlazaChipChoice] = [:],
+                       bids: [String: PlazaAuctionBid] = [:]) -> Bool {
         let before = state
         state = PlazaGame.accepted(state, now: now)
         settle(now: now)
@@ -511,6 +543,10 @@ struct PlazaGameEngine {
         }
         if s.kind == PlazaGameKind.chip.rawValue, s.startsAt != nil {
             tickChip(now: now, joins: joins, connected: connected, heard: heard, choices: choices)
+            return state != before
+        }
+        if s.kind == PlazaGameKind.auction.rawValue, s.startsAt != nil {
+            tickAuction(now: now, joins: joins, connected: connected, heard: heard, bids: bids)
             return state != before
         }
         if phase == .countdown || phase == .playing, PlazaBomb.alive(s).contains(me) {
@@ -559,6 +595,8 @@ struct PlazaGameEngine {
                     var chip = PlazaChipState(players: s.players.count)
                     chip.turn = PlazaChip.firstSeat(seed: s.seed, players: s.players.count)
                     s.chip = chip
+                } else if s.kind == PlazaGameKind.auction.rawValue {
+                    s.auction = PlazaAuctionState(players: s.players.count)
                 }
                 state = s
             } else if timeUp {
@@ -588,6 +626,7 @@ struct PlazaGameEngine {
         if state?.bomb?.holder != s.bomb?.holder || state?.bomb?.round != s.bomb?.round { holderAbsentSince = nil }
         observeBerry(now: now)   // a lock I just wrote is seen now, not a tick later
         observeChip(now: now)
+        observeAuction(now: now)
         return state != before
     }
 
@@ -725,7 +764,7 @@ extension PlazaGameEngine {
     /// and remember its id; nothing shared is written. Players who are out do not count, mine or theirs: a bomb player who
     /// left keeps their yes, and two of them would hold a dead game up for each other.
     fileprivate mutating func dropAbandoned(now: Date, joins: Set<String>, hearing: Bool) -> Bool {
-        guard let s = state, s.startsAt != nil, s.endedAt == nil, s.bomb != nil || s.draw != nil || s.berry != nil || s.chip != nil,
+        guard let s = state, s.startsAt != nil, s.endedAt == nil, s.bomb != nil || s.draw != nil || s.berry != nil || s.chip != nil || s.auction != nil,
               case let alive = PlazaBomb.alive(s), !(joined == s.id && alive.contains(me)), hearing, joins.isDisjoint(with: alive) else {
             abandonedSince = nil
             return false
@@ -1122,6 +1161,134 @@ extension PlazaGameEngine {
             return
         }
         if !broke, Self.reached(start, PlazaChip.turnSeconds, t), let next = PlazaChip.timedOut(cur, playing: seatSet, at: t) {
+            commit(next)
+            return
+        }
+        if cur != s { commit(cur) }
+    }
+}
+
+// MARK: - 숫자 경매
+
+/// The number auction's engine, built like chip pass's. The dealer (the host while it plays, else the smallest id playing once the host has been out
+/// for `absenceGrace`) is the only writer. It measures only its own intervals: a pick runs `pickSeconds` from the end of the countdown or of the
+/// reveal scene, both counted from when this machine first saw that count of rows. A bid rides its sender's presence with the round its screen
+/// showed, and the dealer plays it only in that round; the others never see it until the dealer writes the reveal.
+extension PlazaGameEngine {
+    private var isAuctionGame: Bool { state?.kind == PlazaGameKind.auction.rawValue && state?.startsAt != nil && state?.auction != nil }
+
+    func auctionPhase(now: Date) -> PlazaAuctionPhase? {
+        guard isAuctionGame, let s = state, let a = s.auction, let c = auctionLocal, c.game == s.id, PlazaGame.phase(s, now: now) != nil else { return nil }
+        let t = now.timeIntervalSince1970
+        if s.endedAt != nil {
+            // The last reveal shows before the result when the end came with it (not when the game was cut short).
+            if a.rows.count >= PlazaAuction.rounds(players: s.players.count), let seen = c.roundSeen {
+                let left = PlazaAuction.revealSeconds - (t - seen)
+                if left > 1e-5 { return .reveal(left: left) }
+            }
+            return .over
+        }
+        guard let start = c.pickStart else { return nil }
+        let left = start - t
+        if left > 1e-5 { return c.revealed == 0 ? .countdown(left: left) : .reveal(left: left) }
+        return .picking
+    }
+
+    /// Who deals, as this machine saw it at the last tick.
+    var auctionDealer: String? { auctionLocal?.dealer }
+
+    /// `playing` at the last tick.
+    var auctionPlaying: Set<String> { auctionLocal?.playing ?? [] }
+
+    /// My last bid for this game; my presence carries it.
+    var auctionBid: PlazaAuctionBid? { auctionLocal?.bid }
+
+    /// Seconds left of the pick on my clock; nil outside picking.
+    func auctionPickLeft(now: Date) -> TimeInterval? {
+        guard auctionPhase(now: now) == .picking, let start = auctionLocal?.pickStart else { return nil }
+        return min(PlazaAuction.pickSeconds, max(0, PlazaAuction.pickSeconds - (now.timeIntervalSince1970 - start)))
+    }
+
+    /// Remembers when this machine first saw the lock and each count of revealed rows; forgets everything of another game.
+    fileprivate mutating func observeAuction(now: Date) {
+        guard isAuctionGame, let s = state, let a = s.auction else {
+            auctionLocal = nil
+            return
+        }
+        var c = auctionLocal?.game == s.id ? auctionLocal! : PlazaAuctionLocal(game: s.id)
+        c.observe(rows: a.rows.count, at: now.timeIntervalSince1970)
+        auctionLocal = c
+    }
+
+    /// A card key during my pick. Nothing happens outside it, for a card I do not hold, or after a card for this round (the second press may be
+    /// meant for a hand my screen has not shown yet). `back`: I am away and the key only returns me.
+    mutating func bidAuction(card: Int, now: Date) -> PlazaAuctionAnswer {
+        guard auctionPhase(now: now) == .picking, let s = state, s.endedAt == nil, let a = s.auction, var c = auctionLocal, c.game == s.id,
+              joined == s.id, let seat = s.players.firstIndex(of: me), a.timeouts.indices.contains(seat) else { return .ignored }
+        if let last = c.bid, last.game == s.id, last.round == a.rows.count, last.card != 0 { return .ignored }
+        let away = a.timeouts[seat] >= PlazaAuction.awayAfter
+        if !away, !PlazaAuction.hand(s, seat: seat).contains(card) { return .ignored }
+        c.bid = PlazaAuctionBid(game: s.id, round: a.rows.count, card: away ? 0 : card)
+        auctionLocal = c
+        return away ? .back : .sent
+    }
+
+    fileprivate mutating func tickAuction(now: Date, joins: Set<String>, connected: Bool, heard: Set<String>?, bids: [String: PlazaAuctionBid]) {
+        // A state without its `auction` (an old app's relay) is passed on and never played or dealt.
+        guard let s = state, let a = s.auction, var c = auctionLocal, c.game == s.id else { return }
+        let t = now.timeIntervalSince1970
+        let playing = joins.intersection(s.players).union(joined == s.id && s.players.contains(me) ? [me] : [])
+        c.playing = playing
+        auctionLocal = c
+        guard s.endedAt == nil, s.players.contains(me), joined == s.id else { return }
+        // Cut off from everyone I cannot tell who is still here: I write nothing, and after a while I step out myself.
+        guard !isolated(s, playing: playing, connected: connected, heard: heard, at: t) else {
+            auctionLocal?.lackSince = nil
+            auctionLocal?.hostAbsentSince = nil
+            auctionLocal?.dealer = nil
+            return
+        }
+        let seats = Dictionary(uniqueKeysWithValues: s.players.enumerated().map { ($1, $0) })
+        let seatSet = Set(playing.compactMap { seats[$0] })
+        let running: Bool
+        switch auctionPhase(now: now) {
+        case .picking?, .reveal?: running = true
+        default: running = false
+        }
+        c.hostAbsentSince = playing.contains(s.host) ? nil : (c.hostAbsentSince ?? t)
+        c.lackSince = running && PlazaAuction.active(a, playing: seatSet).count < 2 ? (c.lackSince ?? t) : nil
+        c.dealer = Self.dealer(host: s.host, playing: playing, hostAbsentSince: c.hostAbsentSince, at: t)
+        auctionLocal = c
+        guard c.dealer == me, running, let start = c.pickStart else { return }
+
+        func commit(_ next: PlazaGameState) {
+            state = next
+            observeAuction(now: now)
+        }
+        if Self.reached(c.lackSince, PlazaBomb.absenceGrace, t) {
+            commit(PlazaAuction.ended(s, playing: seatSet, at: t))
+            return
+        }
+        // Every bid I know of for this round: the others' (from their presences) and mine. Only those of players count.
+        var all = bids.filter { $0.key != me && playing.contains($0.key) }
+        if let mine = c.bid { all[me] = mine }
+        all = all.filter { $0.value.game == s.id && $0.value.round == a.rows.count }
+        var cur = s
+        // An away seat's bid for this round returns it, whatever the card.
+        for id in all.keys.sorted() {
+            if let seat = seats[id], let next = PlazaAuction.returned(cur, seat: seat) { cur = next }
+        }
+        guard t >= start - 1e-5, let curAuction = cur.auction else {
+            if cur != s { commit(cur) }
+            return
+        }
+        var cards: [Int: Int] = [:]
+        for (id, bid) in all {
+            if let seat = seats[id], PlazaAuction.hand(cur, seat: seat).contains(bid.card) { cards[seat] = bid.card }
+        }
+        let waited = PlazaAuction.active(curAuction, playing: seatSet)
+        let everyone = !waited.isEmpty && waited.allSatisfy { cards[$0] != nil }
+        if everyone || Self.reached(start, PlazaAuction.pickSeconds, t), let next = PlazaAuction.revealed(cur, bids: cards, playing: seatSet, at: t) {
             commit(next)
             return
         }
