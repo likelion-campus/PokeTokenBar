@@ -314,6 +314,14 @@ struct PlazaAuctionTableLayout: Equatable {
         inner.minX >= outer.minX - 0.01 && inner.minY >= outer.minY - 0.01 && inner.maxX <= outer.maxX + 0.01 && inner.maxY <= outer.maxY + 0.01
     }
 
+    /// Whether `event` reads whole in the guide's event rows: as many rows as the box holds plus the follow-up line's row, none of them wider than the box
+    /// (what `PlazaAuctionTablePanel` draws without "…").
+    @MainActor func eventFits(_ event: String, text: PlazaTableText) -> Bool {
+        let rows = max(1, Int((guideEvent.height / text.lineS).rounded(.down)))
+        let pieces = text.words(event, width: guideEvent.width)
+        return pieces.count <= rows + 1 && pieces.allSatisfy { text.line($0, text.small).width <= guideEvent.width + 0.01 }
+    }
+
     /// Whether a corner (the open field and its log) leaves the card, the carried cards, the bar and the guide alone: the player clicks them while typing.
     func cornerClearsCentre(_ corner: CGRect) -> Bool { [card, carry, bar, guide].allSatisfy { Self.apart(corner, $0) } }
 

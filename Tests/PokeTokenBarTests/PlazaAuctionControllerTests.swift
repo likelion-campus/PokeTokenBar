@@ -1107,31 +1107,65 @@ final class PlazaAuctionControllerTests: XCTestCase {
         for s in all { XCTAssertFalse(s.contains("\u{2212}"), s) }
     }
 
-    /// The longest lines the plaza builds with six seats (the longest nicknames it keeps, two-digit cards and pot) read whole in the guide's three rows
-    /// at the smallest window, in real text: a winner with one pair cancelled, and with three seats cancelled on one card. (Two pairs cancelled in the
-    /// same round with seven-character names need a fourth row there, and at 1.5x even one pair does: see the report.)
+    private func eventRows(_ event: String, size: CGSize, seats: Int, graphics: any PlazaGraphics) async -> [String] {
+        let r = PlazaAuctionTablePanelTests.Rig(viewport: size, board: nil, pictures: true)
+        var board = PlazaAuctionTablePanelTests.board(seats: seats, selected: 8)
+        board.center = .playing(pot: [3], deckLeft: 8, event: event, line: L(.ko).plazaAuctionPickGuide, reveal: nil)
+        r.model.board = board
+        await PlazaChipTablePanelTests.settle()
+        _ = r.panel.render(scale: 2, viewport: size, graphics: graphics)
+        await PlazaChipTablePanelTests.settle()
+        _ = r.panel.render(scale: 2, viewport: size, graphics: graphics)
+        return r.panel.placed.items.filter { $0.kind == .event }.map(\.text)
+    }
+
+    /// The reveal's line uses the first form that fits the guide: the full one with names, else the cancelled groups without them. The longest real lines
+    /// (seven-character names, two cancelled pairs or one group of three, two-digit cards and the widest pot) read whole in three rows at the smallest
+    /// window with six seats, in real and 1.5x text; a roomy window keeps the names. Which form each case uses is checked against the full form's fit.
     func testTheLongestEventLinesFitThreeRowsAtTheSmallestWindow() async throws {
         let l = L(.ko)
         let name = PlazaAuctionBoard.lineName("가나다라마바사아자차카타")
         XCTAssertEqual(name, "가나다라마바…")
         let took = l.plazaAuctionTook(nickname: name, card: 15, pot: -15)
-        let events = [[took, l.plazaAuctionCancelled(card: 14, names: [name, name])].joined(separator: " · "),
-                      [took, l.plazaAuctionCancelled(card: 14, names: [name, name, name])].joined(separator: " · ")]
-        for event in events {
-            // 1.5x text: these do not fit in three rows with seven-character names (see the report), so only the real text is held here.
-            for (engine, graphics) in [("real", PlatformPlaza.graphics)] {
-                let r = PlazaAuctionTablePanelTests.Rig(viewport: CGSize(width: 600, height: 372), board: nil, pictures: true)
-                var board = PlazaAuctionTablePanelTests.board(seats: 6, selected: 8)
-                board.center = .playing(pot: [3], deckLeft: 8, event: event, line: l.plazaAuctionPickGuide, reveal: nil)
-                r.model.board = board
-                await PlazaChipTablePanelTests.settle()
-                _ = r.panel.render(scale: 2, viewport: CGSize(width: 600, height: 372), graphics: graphics)
-                await PlazaChipTablePanelTests.settle()
-                _ = r.panel.render(scale: 2, viewport: CGSize(width: 600, height: 372), graphics: graphics)
-                let rows = r.panel.placed.items.filter { $0.kind == .event }
+        let cases: [[(card: Int, names: [String])]] = [[(14, [name, name]), (13, [name, name])], [(14, [name, name, name])], [(14, [name, name])]]
+        let small = CGSize(width: 600, height: 372)
+        for (engine, graphics) in [("real", PlatformPlaza.graphics), ("1.5x", PlazaBerryTablePanelTests.EnlargedGraphics(factor: 1.5) as any PlazaGraphics)] {
+            let text = PlazaTableText(graphics.text)
+            let layout = PlazaAuctionTableLayout.make(viewport: small, seats: 6, scale: 2, text: graphics.text, corner: nil)
+            for cancelled in cases {
+                let event = PlazaAuctionBoard.eventLine(took: took, cancelled: cancelled) { layout.eventFits($0, text: text) }
+                let full = ([took] + cancelled.map { l.plazaAuctionCancelled(card: $0.card, names: $0.names) }).joined(separator: " · ")
+                XCTAssertEqual(event.contains("("), layout.eventFits(full, text: text), "\(engine): the names stay exactly when the full form fits: \(event)")
+                let rows = await eventRows(event, size: small, seats: 6, graphics: graphics)
                 XCTAssertLessThanOrEqual(rows.count, 3, "\(engine): three rows at most: \(event)")
-                XCTAssertEqual(rows.map(\.text).joined(separator: " "), event, "\(engine): the event reads whole")
+                XCTAssertEqual(rows.joined(separator: " "), event, "\(engine): whole, no ellipsis: \(event)")
             }
         }
+        // 1.5x needs the nameless form for the longest case, so the step-down is what keeps it whole.
+        let big = PlazaTableText(PlazaBerryTablePanelTests.EnlargedGraphics(factor: 1.5).text)
+        let bigLayout = PlazaAuctionTableLayout.make(viewport: small, seats: 6, scale: 2, text: PlazaBerryTablePanelTests.EnlargedGraphics(factor: 1.5).text, corner: nil)
+        let longest = PlazaAuctionBoard.eventLine(took: took, cancelled: cases[0]) { bigLayout.eventFits($0, text: big) }
+        XCTAssertEqual(longest, [took, l.plazaAuctionCancelledBare(card: 14), l.plazaAuctionCancelledBare(card: 13)].joined(separator: " · "))
+    }
+
+    func testARoomyWindowKeepsTheNamesInTheEventLine() async throws {
+        let l = L(.ko)
+        let name = PlazaAuctionBoard.lineName("가나다라마바사아자차카타")
+        let took = l.plazaAuctionTook(nickname: name, card: 15, pot: -15)
+        let text = PlatformPlaza.graphics.text
+        let layout = PlazaAuctionTableLayout.make(viewport: CGSize(width: 960, height: 640), seats: 6, scale: 2, text: text, corner: nil)
+        let event = PlazaAuctionBoard.eventLine(took: took, cancelled: [(14, [name, name])]) { layout.eventFits($0, text: PlazaTableText(text)) }
+        XCTAssertEqual(event, [took, l.plazaAuctionCancelled(card: 14, names: [name, name])].joined(separator: " · "))
+    }
+
+    func testALevelEndGetsATieBanner() async throws {
+        let l = L(.ko)
+        let v = await world()
+        await lock(v, meJoins: false)
+        await run(v, seconds: PlazaGame.countdownSeconds + 0.3)
+        await endGame(v, rows: [], playing: [0, 1])
+        XCTAssertNil(v.c.gameState?.winner)
+        XCTAssertEqual(v.c.banner, l.plazaAuctionTieBanner(names: ["가", "다"]))
+        XCTAssertEqual(l.plazaAuctionTieBanner(names: ["유진", "지아"]), "🏆 숫자 경매 공동 1등: 유진 · 지아")
     }
 }

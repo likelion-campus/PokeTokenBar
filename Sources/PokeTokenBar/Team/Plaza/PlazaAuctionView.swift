@@ -9,6 +9,7 @@ extension PlazaAuctionBoard {
     /// `selected` is the card selected before this board; the board keeps it while held, else moves to the nearest held one (the middle at first).
     /// Read-only on the engine.
     @MainActor static func make(engine: PlazaGameEngine, now: Date, chatOpen: Bool, selected: Int?, bids: [String: PlazaAuctionBid] = [:],
+                                eventFits: (String) -> Bool = { _ in true },
                                 seat look: (String) -> (name: String, color: PlazaColor, mon: TeamMonSummary)) -> PlazaAuctionBoard? {
         guard engine.isPlayer, let s = engine.state, let a = s.auction, let phase = engine.auctionPhase(now: now),
               let mySeat = s.players.firstIndex(of: engine.me) else { return nil }
@@ -56,16 +57,13 @@ extension PlazaAuctionBoard {
             for v in last where v != 0 { counts[v, default: 0] += 1 }
             let cancelled = Set(counts.filter { $0.value > 1 }.keys)
             reveal = Reveal(cards: order.map { last[$0] }, cancelled: cancelled, winner: winnerSeat.map(rotated), pot: pot)
-            var parts: [String] = []
             if let w = winnerSeat {
-                parts.append(l.plazaAuctionTook(nickname: w == mySeat ? nil : lineName(of: w), card: last[w], pot: pot.reduce(0, +)))
+                event = eventLine(took: l.plazaAuctionTook(nickname: w == mySeat ? nil : lineName(of: w), card: last[w], pot: pot.reduce(0, +)),
+                                  cancelled: cancelled.sorted(by: >).map { value in (value, last.indices.filter { last[$0] == value }.map(lineName(of:))) },
+                                  fits: eventFits)
             } else {
-                parts.append(rows.count >= rounds ? l.plazaAuctionNobodyTook : l.plazaAuctionAllCancelled)
+                event = rows.count >= rounds ? l.plazaAuctionNobodyTook : l.plazaAuctionAllCancelled
             }
-            for value in cancelled.sorted(by: >) where winnerSeat != nil {
-                parts.append(l.plazaAuctionCancelled(card: value, names: last.indices.filter { last[$0] == value }.map(lineName(of:))))
-            }
-            event = parts.joined(separator: " · ")
             if a.auto.contains(mySeat) {
                 timedOut = l.plazaAuctionTimedOut(names: [])
             } else if !a.auto.isEmpty {
@@ -98,6 +96,15 @@ extension PlazaAuctionBoard {
             if away { board.note = l.plazaAuctionAwayNote }
         }
         return board
+    }
+
+    /// The reveal's sentence: who took what, then each cancelled card. The full form names who played the cancelled cards; when that does not fit the
+    /// guide's rows (`fits`) the groups lose their names (each seat's own card already shows the X). There is no third form.
+    @MainActor static func eventLine(took: String, cancelled: [(card: Int, names: [String])], fits: (String) -> Bool) -> String {
+        let l = L(.ko)
+        let full = ([took] + cancelled.map { l.plazaAuctionCancelled(card: $0.card, names: $0.names) }).joined(separator: " · ")
+        if cancelled.isEmpty || fits(full) { return full }
+        return ([took] + cancelled.map { l.plazaAuctionCancelledBare(card: $0.card) }).joined(separator: " · ")
     }
 
     /// The headline, the ranks, the removed cards (two players), what belongs to nobody and the close hint.
