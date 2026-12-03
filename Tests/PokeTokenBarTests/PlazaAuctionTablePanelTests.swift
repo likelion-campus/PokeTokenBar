@@ -106,6 +106,50 @@ final class PlazaAuctionTablePanelTests: XCTestCase {
         return found
     }
 
+    // MARK: the real strings, whole (fix round 1 of the sheet: "남은 …", "이 가운데 3장은 빠져 있…", "어니…")
+
+    /// The labels the panel fits into a box are measured as their real strings in the panel's own fonts (the test above compares a drawn text with its
+    /// frame, and a text cut with "…" is always as wide as that frame, so it can never fail there): the deck's count with two digits, the two-player
+    /// note and the selected card's name read whole at the smallest window, in real and 1.5x text; an unselected card carries a name only when it is whole.
+    func testTheRealStringsAreWholeAtTheSmallestWindow() async throws {
+        let names: [Int: String] = [1: "이상해씨", 8: "어니부기", 14: "딱충이", 15: "독침붕"]
+        for (engine, graphics) in engines() {
+            let text = PlazaTableText(graphics.text)
+            for n in [2, 6] {
+                let tag = "\(engine) \(n) seats"
+                let r = Rig(viewport: narrow, board: nil, pictures: true)
+                r.model.names = names
+                for left in [14, 10] {
+                    var board = Self.board(seats: n, selected: 8)
+                    board.center = .playing(pot: [3], deckLeft: left, event: nil, line: "", reveal: nil)
+                    r.model.board = board
+                    await PlazaChipTablePanelTests.settle()
+                    _ = r.panel.render(scale: 2, viewport: narrow, graphics: graphics)
+                    await PlazaChipTablePanelTests.settle()
+                    _ = r.panel.render(scale: 2, viewport: narrow, graphics: graphics)
+                    let placed = r.panel.placed, layout = try XCTUnwrap(placed.layout, tag)
+                    let whole = L(.ko).plazaAuctionDeckLeft(left)
+                    XCTAssertEqual(placed.items.first { $0.kind == .deckCount }?.text, whole, "\(tag): the deck's count reads whole")
+                    for k in 0...PlazaAuction.highestCard {
+                        XCTAssertGreaterThanOrEqual(layout.deckCount.width + 0.01, text.line(L(.ko).plazaAuctionDeckLeft(k), text.small).width, "\(tag): the count box holds \"\(L(.ko).plazaAuctionDeckLeft(k))\"")
+                    }
+                    if n == 2 {
+                        let rows = placed.items.filter { $0.kind == .removedNote && $0.seat == 1 }
+                        XCTAssertEqual(rows.map(\.text).joined(separator: " "), L(.ko).plazaAuctionRemovedNote, "\(tag): the note reads whole")
+                        for row in rows { XCTAssertGreaterThanOrEqual(row.frame.width + 0.01, row.textWidth, "\(tag): a note row fits its frame") }
+                    }
+                    let selected = try XCTUnwrap(placed.handNames.first { $0.text == "어니부기" }, "\(tag): the selected card shows its whole name")
+                    XCTAssertGreaterThanOrEqual(selected.frame.width + 0.01, selected.textWidth, "\(tag): the selected name fits its band")
+                    XCTAssertTrue(placed.handPictures.contains(8), "\(tag): the selected card shows its picture")
+                    for name in placed.handNames { XCTAssertGreaterThanOrEqual(name.frame.width + 0.01, name.textWidth, "\(tag): \(name.text) is whole in its band") }
+                    for card in placed.items where card.kind == .handCard && Int(card.text) != 8 && names[Int(card.text) ?? 0] != nil && !placed.handNames.contains(where: { names.values.contains($0.text) && $0.text == names[Int(card.text) ?? 0] }) {
+                        XCTAssertFalse(placed.handPictures.contains(Int(card.text) ?? 0), "\(tag): card \(card.text) shows no picture without its whole name")
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: shown
 
     func testThePanelShowsOnlyWithABoard() async {

@@ -140,12 +140,15 @@ import CoreText
         for (i, a) in placed.items.enumerated() {
             if a.textWidth > a.frame.width + 0.01 { found.append(("text wider than its frame: \(a.kind) \(a.text)", a.frame)) }
             if !PlazaTestGeometry.inside(a.frame, window) { found.append(("off the window: \(a.kind) \(a.text)", a.frame)) }
-            if a.text.hasSuffix("…"), a.text != L(.ko).plazaAuctionPicking { found.append(("cut with an ellipsis: \(a.kind) \(a.text)", a.frame)) }
+            if a.text.hasSuffix("…"), a.text != L(.ko).plazaAuctionPicking, a.kind != .name {   // a long seat name ends in an ellipsis by convention
+                found.append(("cut with an ellipsis: \(a.kind) \(a.text)", a.frame))
+            }
             for b in placed.items[(i + 1)...] where PlazaTestGeometry.overlaps(a.frame, b.frame) {
                 if (a.kind == .bubble && b.kind == .cell) || (a.kind == .cell && b.kind == .bubble) { continue }
                 found.append(("overlap: \(a.kind) \(a.text) / \(b.kind) \(b.text)", a.frame.union(b.frame)))
             }
         }
+        for name in placed.handNames where name.textWidth > name.frame.width + 0.01 { found.append(("hand card name wider than its band: \(name.text)", name.frame)) }
         return found
     }
 
@@ -250,7 +253,8 @@ import CoreText
     private func describe(_ label: String, _ r: Rendered) -> [String] {
         var out = ["== \(label)"]
         if let layout = r.placed.layout { out.append("  hand shrink \(String(format: "%.2f", layout.handShrink)), seat shrink \(String(format: "%.2f", layout.seatShrink))") }
-        out.append("  hand pictures on \(r.placed.handPictures.sorted())")
+        out.append("  hand pictures on \(r.placed.handPictures.sorted()); hand names whole: \(r.placed.handNames.map(\.text))")
+        for name in r.placed.items where name.kind == .name && name.text.hasSuffix("…") { out.append("  name elided (convention): \(name.text)") }
         if r.logLines > 0 { out.append("  chat log lines shown: \(r.logLines)") }
         out += r.issues.map { "  ISSUE \($0.what) \($0.frame)" }
         if r.issues.isEmpty { out.append("  no overlap or cut found") }

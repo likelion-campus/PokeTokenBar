@@ -159,6 +159,8 @@ struct PlazaAuctionBoard: Equatable {
         var dimmed: Set<Int> = []
         /// The hand's cards that carry a picture.
         var handPictures: Set<Int> = []
+        /// The name band of each hand card that shows a name: the whole name, its measured width and the band's room (not in `items`: it lies inside its card).
+        var handNames: [Item] = []
         /// The reveal the render drew, and how far its motion was (0 without motion; flip and fly are settled then).
         var reveal: PlazaAuctionBoard.Reveal?
     }
@@ -226,15 +228,20 @@ struct PlazaAuctionBoard: Equatable {
 
     // MARK: layout
 
-    private struct LayoutKey: Equatable { let viewport: CGSize, scale: CGFloat, seats: Int, corner: CGRect?, small: PlazaFontMetrics, body: PlazaFontMetrics }
+    private struct LayoutKey: Equatable { let viewport: CGSize, scale: CGFloat, seats: Int, corner: CGRect?, small: PlazaFontMetrics, body: PlazaFontMetrics, name: CGFloat }
     private var laidOut: (key: LayoutKey, layout: PlazaAuctionTableLayout)?
+
+    /// The widest whole name of the Pokémon the hand cards show: the selected card is made wide enough for it.
+    private func longestName(_ text: any PlazaTextEngine) -> CGFloat {
+        (PlazaAuction.lowestCard...PlazaAuction.highestCard).compactMap { model.names[$0] }.map { text.line($0, font: .plaza(.small)).width }.max() ?? 0
+    }
 
     private func layout(viewport: CGSize, scale: CGFloat, text: any PlazaTextEngine) -> PlazaAuctionTableLayout {
         let corner = PlazaTableChat.corner(viewport: viewport, barHeight: chat.barHeight, fieldOpen: chat.fieldOpen, logHeight: chat.logHeight)
         let key = LayoutKey(viewport: viewport, scale: scale, seats: max(1, model.board?.seats.count ?? 0), corner: corner,
-                            small: text.metrics(.plaza(.small)), body: text.metrics(.plaza(.body)))
+                            small: text.metrics(.plaza(.small)), body: text.metrics(.plaza(.body)), name: longestName(text))
         if let laidOut, laidOut.key == key { return laidOut.layout }
-        let made = PlazaAuctionTableLayout.make(viewport: viewport, seats: key.seats, scale: scale, text: text, corner: corner)
+        let made = PlazaAuctionTableLayout.make(viewport: viewport, seats: key.seats, scale: scale, text: text, corner: corner, selectedName: key.name)
         laidOut = (key, made)
         return made
     }
@@ -612,9 +619,15 @@ struct PlazaAuctionBoard: Equatable {
         let score = mine ? l.plazaAuctionMyScore(board.score) : ""
         let scoreLine = mine ? s.fit(score, width: ly.strip.width) : nil
         let held = Set(seat.held)
-        let note = !mine && board.twoPlayer ? s.fit(l.plazaAuctionRemovedNote, width: box.width) : nil
-        let noteFrame = note.map { CGRect(x: ly.note.minX + (ly.note.width - $0.line.width) / 2, y: ly.note.minY, width: $0.line.width, height: s.lineS) }
-        let key = "seat \(i) \(name.text) \(seat.nameColor) \(identity(sprite)) \(seat.state) \(seat.held) \(pieces.map(\.label)) \(score) \(note?.text ?? "") "
+        // The note wraps at spaces into the rows the layout reserved; a row is fitted only when one word is wider than the box.
+        var noteRows: [(text: String, line: PlazaTextLine)] = []
+        if !mine && board.twoPlayer {
+            let rows = max(1, Int((ly.note.height / s.lineS).rounded()))
+            var pieces = s.words(l.plazaAuctionRemovedNote, width: box.width)
+            if pieces.count > rows { pieces = Array(pieces[..<(rows - 1)]) + [pieces[(rows - 1)...].joined(separator: " ")] }
+            noteRows = pieces.map { s.fit($0, width: box.width) }
+        }
+        let key = "seat \(i) \(name.text) \(seat.nameColor) \(identity(sprite)) \(seat.state) \(seat.held) \(pieces.map(\.label)) \(score) \(noteRows.map(\.text)) "
             + "\(local(ly.sprite)) \(local(ly.name)) \(local(ly.strip)) \(ly.stripRows) \(ly.stripGap) \(local(ly.taken)) \(local(ly.note)) \(layout.cell)"
         s.part(key, box) { ink in
             if faded { ink.canvas.setAlpha(0.45) }
@@ -641,8 +654,8 @@ struct PlazaAuctionBoard: Equatable {
                 ink.fill(r, colors.body, radius: max(2, r.height * 0.2))
                 ink.text(line, s.ms, x: r.midX - line.width / 2, y: r.minY + (r.height - s.lineS) / 2, color: colors.text)
             }
-            if let note {
-                ink.text(note.line, s.ms, x: (box.width - note.line.width) / 2, y: local(ly.note).minY, color: PlazaColor(hex: 0xCFE0E6), outline: true)
+            for (k, row) in noteRows.enumerated() {
+                ink.text(row.line, s.ms, x: (box.width - row.line.width) / 2, y: local(ly.note).minY + CGFloat(k) * s.lineS, color: PlazaColor(hex: 0xCFE0E6), outline: true)
             }
         }
         s.place(.sprite, seat: i, "", ly.sprite)
@@ -658,7 +671,9 @@ struct PlazaAuctionBoard: Equatable {
             }
         }
         for piece in pieces { s.place(.taken, seat: i, piece.label, piece.frame, width: s.line(piece.label, s.small).width) }
-        if let note, let noteFrame { s.place(.removedNote, seat: i, note.text, noteFrame, width: note.line.width) }
+        for (k, row) in noteRows.enumerated() {
+            s.place(.removedNote, seat: i, row.text, CGRect(x: ly.note.minX + (ly.note.width - row.line.width) / 2, y: ly.note.minY + CGFloat(k) * s.lineS, width: row.line.width, height: s.lineS), width: row.line.width)
+        }
         s.access.append(PlazaAccessibilityItem(frame: box, role: .staticText, label: l.plazaAuctionSeatLabel(name: seat.name, held: seat.held.count, taken: seat.taken, played: seat.played), key: seat.id))
         drawStatus(s, i, seat: seat, ly: ly, faded: faded, scene: scene)
     }
@@ -725,8 +740,16 @@ struct PlazaAuctionBoard: Equatable {
         for (n, frame) in frames {
             let isSelected = n == board.selected
             // A narrow card carries no picture, the selected one always does.
-            let picture = frame.width >= Self.pictureWidth || isSelected ? sprite(Self.mon(n)) : nil
-            let name = picture == nil ? nil : model.names[n]
+            var picture = frame.width >= Self.pictureWidth || isSelected ? sprite(Self.mon(n)) : nil
+            var name = picture == nil ? nil : model.names[n]
+            // A card shows its picture and name only when the whole name fits its band; else number and colour bands only. The selected card is
+            // made wide enough by the layout.
+            let border = max(1, (frame.width * 0.04).rounded())
+            let band = CGRect(x: frame.minX + border + 1, y: frame.maxY - border - 1 - s.lineS, width: frame.width - 2 * border - 2, height: s.lineS)
+            if let whole = name {
+                let width = s.line(whole, s.small).width
+                if width > band.width + 0.01 && !isSelected { picture = nil; name = nil } else { s.placed.handNames.append(Placed.Item(kind: .handCard, seat: nil, text: whole, frame: band, textWidth: width)) }
+            }
             if picture != nil { s.placed.handPictures.insert(n) }
             let margin: CGFloat = 3
             let outer = frame.insetBy(dx: -margin, dy: -margin)

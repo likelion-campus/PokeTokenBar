@@ -76,6 +76,8 @@ struct PlazaAuctionTableLayout: Equatable {
     /// The sizes text decides.
     private struct Metrics {
         var lineS: CGFloat, lineB: CGFloat, number15S: CGFloat, number15B: CGFloat, plus10: CGFloat, more14: CGFloat
+        /// The widest "남은 N장" the deck's count can say (0 to 15 left), and how many rows the two-player note takes in a width (spaces only).
+        var deckLeft: CGFloat, noteWidth: CGFloat, noteRows: (CGFloat) -> Int
         @MainActor init(_ text: any PlazaTextEngine) {
             let t = PlazaTableText(text)
             lineS = t.lineS
@@ -84,15 +86,20 @@ struct PlazaAuctionTableLayout: Equatable {
             number15B = t.line("15", t.body).width
             plus10 = t.line(PlazaAuction.label(10), t.small).width
             more14 = t.line(L(.ko).plazaAuctionTakenMore(14), t.small).width
+            deckLeft = (0...PlazaAuction.highestCard).map { t.line(L(.ko).plazaAuctionDeckLeft($0), t.small).width }.max() ?? 0
+            let note = L(.ko).plazaAuctionRemovedNote
+            noteWidth = t.line(note, t.small).width
+            noteRows = { max(1, t.words(note, width: $0).count) }
         }
     }
 
     /// The layout for `n` seats. `corner` is what the open chat field and log take (`PlazaTableChat.corner`; nil while the field is closed).
-    @MainActor static func make(viewport: CGSize, seats n: Int, scale: CGFloat, text: any PlazaTextEngine, corner: CGRect?) -> PlazaAuctionTableLayout {
+    @MainActor static func make(viewport: CGSize, seats n: Int, scale: CGFloat, text: any PlazaTextEngine, corner: CGRect?,
+                                  selectedName: CGFloat = 0) -> PlazaAuctionTableLayout {
         let m = Metrics(text)
         let badge = PlazaTableChat.badge(viewport: viewport)
         func build(_ hand: CGFloat, _ small: Bool, _ seat: CGFloat) -> PlazaAuctionTableLayout {
-            Self.build(viewport: viewport, seats: n, scale: scale, metrics: m, badge: badge, corner: corner, hand: hand, smallSprite: small, seat: seat)
+            Self.build(viewport: viewport, seats: n, scale: scale, metrics: m, badge: badge, corner: corner, hand: hand, smallSprite: small, seat: seat, selectedName: selectedName)
         }
         // 1. The hand cards, against the middle.
         var hand: CGFloat = 1
@@ -117,7 +124,7 @@ struct PlazaAuctionTableLayout: Equatable {
     }
 
     private static func build(viewport: CGSize, seats n: Int, scale: CGFloat, metrics m: Metrics, badge: CGRect, corner: CGRect?,
-                              hand hf: CGFloat, smallSprite: Bool, seat fs: CGFloat) -> PlazaAuctionTableLayout {
+                              hand hf: CGFloat, smallSprite: Bool, seat fs: CGFloat, selectedName: CGFloat) -> PlazaAuctionTableLayout {
         let stage = PlazaTableStage(viewport: viewport)
         let u = stage.unit, stageH = stage.height
         func snap(_ v: CGFloat) -> CGFloat { (v * scale).rounded() / scale }
@@ -132,7 +139,8 @@ struct PlazaAuctionTableLayout: Equatable {
         let carry = rect(CGRect(x: card.maxX + 1.4 * u, y: card.midY - (m.lineS + 1), width: 13 * u, height: 2 * m.lineS + 2))
         let ds = size(deckSize)
         let deck = rect(CGRect(x: card.minX - 2.3 * u - ds.width, y: card.midY - ds.height / 2, width: ds.width, height: ds.height))
-        let countW = max(deck.width, snap(7.4 * u))
+        // The count is as wide as its whole text needs ("남은 10장"), never cut.
+        let countW = max(deck.width, snap(7.4 * u), ceil((m.deckLeft + 2) * scale) / scale)
         let deckCount = rect(CGRect(x: deck.midX - countW / 2, y: deck.maxY + 0.3 * u, width: countW, height: m.lineS))
         let segments = CGFloat(PlazaTableBar.segments) * segmentSize.width + CGFloat(PlazaTableBar.segments - 1) * segmentGap
         let seconds = max(2.4 * u, m.number15S + 2)
@@ -163,8 +171,13 @@ struct PlazaAuctionTableLayout: Equatable {
         // The other seats: a box that shrinks away from the middle, its parts top to bottom.
         func seat(_ i: Int) -> Seat {
             let a = PlazaTableStage.angle(seat: i, of: n)
-            let box = PlazaTableGeometry.seatBox(centre: CGPoint(x: stage.x(50 + 35.1 * cos(a)), y: stage.y(40 + 26.3 * sin(a))), size: size(seatSize),
+            var box = PlazaTableGeometry.seatBox(centre: CGPoint(x: stage.x(50 + 35.1 * cos(a)), y: stage.y(40 + 26.3 * sin(a))), size: size(seatSize),
                                                  middle: CGPoint(x: stage.x(50), y: stage.y(40)), viewport: viewport, shrink: fs, snap: rect)
+            // The lone opponent's box is as wide as its note's one line needs (the seat stands alone at the top, with room on both sides).
+            if n == 2, box.width < m.noteWidth + 2 {
+                let w = min(viewport.width, ceil((m.noteWidth + 2) * scale) / scale)
+                box = CGRect(x: min(max(0, box.midX - w / 2), viewport.width - w), y: box.minY, width: w, height: box.height)
+            }
             let side = smallSprite ? snap(m.lineS + 2) : max(snap(spriteSide * u * fs), snap(m.lineS + 2))
             let y = box.minY
             // A shrunk sprite is a line tall and the name stands beside it; a full one stands over the name.
@@ -177,11 +190,12 @@ struct PlazaAuctionTableLayout: Equatable {
             let stripH = CGFloat(rows) * cell.height + CGFloat(rows - 1) * stripGap
             // The face-down card gives way to what the strip and the taken row need, down to a line plus 2.
             let head = max(sprite.maxY, name.maxY)
-            let noteH = n == 2 ? m.lineS + gap : 0
+            let noteRows = n == 2 ? CGFloat(m.noteRows(box.width)) : 0
+            let noteH = n == 2 ? noteRows * m.lineS + gap : 0
             let room = box.maxY - head - 3 * gap - stripH - pieceH - noteH
             let status = CGRect(x: box.minX, y: head + gap, width: box.width, height: min(down, max(snap(m.lineS + 2), room)))
             let strip = CGRect(x: box.midX - stripW / 2, y: status.maxY + gap, width: stripW, height: stripH)
-            let note = n == 2 ? CGRect(x: box.minX, y: strip.maxY + gap, width: box.width, height: m.lineS) : CGRect.zero
+            let note = n == 2 ? CGRect(x: box.minX, y: strip.maxY + gap, width: box.width, height: noteRows * m.lineS) : CGRect.zero
             return Seat(box: box, sprite: sprite, name: name, status: status, strip: strip, stripRows: rows, stripGap: stripGap,
                         taken: CGRect(x: box.minX, y: (n == 2 ? note.maxY : strip.maxY) + gap, width: box.width, height: pieceH), note: note)
         }
@@ -203,7 +217,8 @@ struct PlazaAuctionTableLayout: Equatable {
         // My hand: the least rows (1, then 2) that hold fifteen cards at the legible width; the cards narrow from the mock's width to fit.
         let minCard = CGSize(width: snap(m.number15B + 4), height: snap(m.lineB + 4))
         let cardH = snap(handCardSize.height * u * hf), selH = snap(selectedSize.height * u * hf), raise = snap(handRaise * u * hf)
-        let selW = snap(selectedSize.width * u)
+        // The selected card is as wide as its picture's whole name needs (its band, a border and a point each side).
+        let selW = max(snap(selectedSize.width * u), ceil((selectedName + 2 * max(1, (selectedName * 0.04).rounded()) + 4) * scale) / scale)
         let handLeft = max(stage.x(21.5), corner.map { $0.maxX + 2 } ?? 0), handRight = stage.x(97), bottom = stage.y(93)
         var rows = 1, w = snap(handCardSize.width * u)
         for r in 1...(corner == nil ? 2 : 3) {
