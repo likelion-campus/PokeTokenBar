@@ -153,6 +153,26 @@ final class TeamHostilePeerTests: XCTestCase {
         XCTAssertEqual(session.members["hostile"]?.gameChoice?.serial, 1)
     }
 
+    func testAnAbsurdBidIsDropped() async throws {
+        let peer = join("hostile")
+        for bad in [#"{"game":"g","round":-1,"card":3}"#,
+                    #"{"game":"g","round":15,"card":3}"#,
+                    #"{"game":"g","round":1,"card":-1}"#,
+                    #"{"game":"g","round":1,"card":16}"#,
+                    #"{"game":"","round":1,"card":3}"#,
+                    #"{"game":"\#(String(repeating: "x", count: TeamWire.maxFieldBytes + 1))","round":1,"card":3}"#,
+                    // few characters, too many bytes
+                    #"{"game":"\#(String(repeating: "한", count: TeamWire.maxFieldBytes / 3 + 1))","round":1,"card":3}"#] {
+            let json = #"{"presence":{"_0":{"nickname":"x","character":{"speciesID":25,"isShiny":false,"speciesName":"P"},"inPlaza":true,"tile":{"x":7,"y":8},"facing":"left","isWalking":true,"gameBid":\#(bad)}}}"#
+            say(try JSONDecoder().decode(TeamMessage.self, from: Data(json.utf8)), from: peer)
+            XCTAssertNil(session.members["hostile"]?.gameBid, bad)
+            XCTAssertEqual(session.members["hostile"]?.tile, TilePoint(x: 7, y: 8), bad)
+        }
+        let ok = #"{"presence":{"_0":{"nickname":"x","character":{"speciesID":25,"isShiny":false,"speciesName":"P"},"inPlaza":true,"tile":{"x":7,"y":8},"facing":"left","isWalking":true,"gameBid":{"game":"g","round":1,"card":3}}}}"#
+        say(try JSONDecoder().decode(TeamMessage.self, from: Data(ok.utf8)), from: peer)
+        XCTAssertEqual(session.members["hostile"]?.gameBid?.card, 3)
+    }
+
     // MARK: - Chip state
 
     /// A chip game state in a presence frame, with the chip counts a modified app chooses.
