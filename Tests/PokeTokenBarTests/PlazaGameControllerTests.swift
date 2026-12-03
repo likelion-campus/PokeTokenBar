@@ -150,7 +150,7 @@ final class PlazaGameControllerTests: XCTestCase {
         let w = await world()
         press(w.c, mKey)
         guard case .gameMenu(let menu) = w.c.overlayContent else { return XCTFail("no menu") }
-        XCTAssertEqual(menu.kinds, [.bomb, .draw, .berry, .chip])
+        XCTAssertEqual(menu.kinds, [.bomb, .draw, .berry, .chip, .auction])
         XCTAssertNil(menu.blocked)
         w.c.chooseGame(index: 0)
         await settle()
@@ -197,6 +197,22 @@ final class PlazaGameControllerTests: XCTestCase {
         XCTAssertEqual(w.b.engine.state?.kind, PlazaGameKind.chip.rawValue, "the teammate's engine knows chip pass")
         let theirs = PlazaGameView.make(engine: w.b.engine, now: now, joinedCount: 1, canPlay: true, flash: nil, name: { $0 })
         XCTAssertEqual(Array(theirs.card?.lines.prefix(3) ?? []), L(.ko).plazaGameRules(.chip), "the teammate's card shows the three rule lines")
+    }
+
+    func testChoosingTheNumberAuctionOpensItForEveryone() async {
+        let w = await world()
+        press(w.c, mKey)
+        for _ in 0..<4 { press(w.c, 125) }   // down
+        press(w.c, spaceKey)
+        await settle()
+        XCTAssertEqual(w.c.overlayContent, .none)
+        XCTAssertEqual(w.c.gameState?.kind, PlazaGameKind.auction.rawValue)
+        XCTAssertEqual(w.b.session.members[w.me.id]?.game, w.c.gameState, "the teammate's Mac got it")
+        XCTAssertEqual(Array(w.c.gameCard?.lines.prefix(3) ?? []), L(.ko).plazaGameRules(.auction), "the three rule lines are on the card")
+        await sync(w)
+        XCTAssertEqual(w.b.engine.state?.kind, PlazaGameKind.auction.rawValue, "the teammate's engine knows the number auction")
+        let theirs = PlazaGameView.make(engine: w.b.engine, now: now, joinedCount: 1, canPlay: true, flash: nil, name: { $0 })
+        XCTAssertEqual(Array(theirs.card?.lines.prefix(3) ?? []), L(.ko).plazaGameRules(.auction), "the teammate's card shows the three rule lines")
     }
 
     func testChoosingBerryFiveOpensItForEveryone() async {

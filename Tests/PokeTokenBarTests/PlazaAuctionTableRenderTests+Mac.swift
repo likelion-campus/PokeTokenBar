@@ -606,6 +606,64 @@ import CoreText
 
     // MARK: entry
 
+    /// The README's board from a dealt engine through `PlazaAuctionBoard.make`, so every string on it is one the app really shows: four players, seven rounds
+    /// revealed (the last one carried a pot), a pick in progress with two cards already down and my card 8 selected.
+    private func dealtBoard(env: Env) throws -> Board {
+        var engine = PlazaGameEngine(me: "p0")
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertTrue(engine.open(.auction, now: start))
+        var s = try XCTUnwrap(engine.state)
+        s.players = (0..<4).map { "p\($0)" }
+        s.startsAt = start.timeIntervalSince1970 + 30
+        s.seed = 348
+        var a = PlazaAuctionState(players: 4)
+        s.auction = a
+        engine.learn(s, now: start)
+        let ids = Set(s.players.dropFirst())
+        var now = start.addingTimeInterval(1)
+        _ = engine.tick(now: now, present: ids, joins: ids, bids: [:])   // the lock, seen at the countdown with no rounds yet
+        // Six rounds from each seat's own shuffle; the seventh has seats 0 and 1 play one unplayed card and seats 2 and 3 another, so both pairs cancel and the pot is carried.
+        let order = (0..<4).map { Self.shuffled(Array(1...15), seed: UInt64(10 + $0)) }
+        let left = (0..<4).map { Set(1...15).subtracting(order[$0].prefix(6)) }
+        let x = try XCTUnwrap(left[0].intersection(left[1]).min()), y = try XCTUnwrap(left[2].intersection(left[3]).min())
+        a.rows = (0..<6).map { r in (0..<4).map { order[$0][r] } } + [[x, x, y, y]]
+        a.step = a.rows.count
+        s.auction = a
+        now = start.addingTimeInterval(33)
+        engine.learn(s, now: now)
+        _ = engine.tick(now: now, present: ids, joins: ids, bids: [:])   // seven rounds seen: the reveal scene runs
+        now = now.addingTimeInterval(PlazaAuction.revealSeconds + 1)
+        let bids = Dictionary(uniqueKeysWithValues: ["p1", "p3"].map { ($0, PlazaAuctionBid(game: s.id, round: a.rows.count, card: 5)) })
+        _ = engine.tick(now: now, present: ids, joins: ids, bids: bids)
+        XCTAssertEqual(engine.state?.auction?.rows.count, 7, "the rounds were accepted")
+        XCTAssertEqual(engine.auctionPhase(now: now), .picking, "the render shows a pick")
+        let look: (String) -> (name: String, color: PlazaColor, mon: TeamMonSummary) = { id in
+            let i = Int(id.dropFirst()) ?? 0
+            return (Self.people[i].name, PlazaColor(hex: PlazaNameColor.hexes[i % PlazaNameColor.hexes.count]),
+                    TeamMonSummary(speciesID: Self.people[i].species, isShiny: false, form: nil, speciesName: nil, gender: nil))
+        }
+        return try XCTUnwrap(Board.make(engine: engine, now: now, chatOpen: false, selected: 8, bids: bids, seat: look))
+    }
+
+
+    /// The README image: 4 players, a pick in progress (a dealt engine through `PlazaAuctionBoard.make`), 960x640 at one pixel per point, sample data, the plain point card. Written only with `PTB_PLAZA_SHOT_OUT`.
+    func testWriteReadmeScreenshot() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["PTB_PLAZA_SHOT_OUT"] else { throw XCTSkip("PTB_PLAZA_SHOT_OUT not set") }
+        let map = try XCTUnwrap(PlatformPlaza.tileSheet().map { PlazaTileArt.mapImage(PlazaMapData.map, sheet: $0, tallGrass: nil) })
+        let env = Env(map: map)
+        for p in Self.people { _ = await env.icons.sprite(speciesID: p.species, shiny: false, form: nil) }
+        for c in 1...15 { _ = await env.icons.sprite(speciesID: c, shiny: false, form: nil) }
+        for c in 1...15 { if let name = await koName(c) { env.names[c] = name } }
+        let rendered = try await render(Spec(viewport: wide, board: try dealtBoard(env: env), scale: 1), env: env)
+        let url = URL(fileURLWithPath: dir).appendingPathComponent("screenshot-plaza-number-auction.png")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, rendered.image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        XCTAssertTrue(rendered.issues.isEmpty, "\(rendered.issues)")
+        print("AUCTION screenshot written to \(url.path)")
+    }
+
     func testWriteTableSheet() async throws {
         guard let dir = ProcessInfo.processInfo.environment["PTB_PLAZA_HUD_OUT"] else { throw XCTSkip("PTB_PLAZA_HUD_OUT not set") }
         let out = URL(fileURLWithPath: dir)
