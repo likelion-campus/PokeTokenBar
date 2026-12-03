@@ -6,6 +6,15 @@ import XCTest
 @MainActor
 final class PlazaAuctionTablePanelTests: XCTestCase {
     private let narrow = CGSize(width: 600, height: 372), mid = CGSize(width: 760, height: 480), wide = CGSize(width: 960, height: 640)
+    /// Windows sweeps only the smallest window: the layout code is shared and the Mac sweeps every size; what Windows adds is
+    /// its own fonts, and the smallest window is where wider text breaks a layout first (WARP rendering made all three overrun the shard).
+    private var sweepViewports: [CGSize] {
+        #if os(Windows)
+        return [narrow]
+        #else
+        return [narrow, mid, wide]
+        #endif
+    }
     typealias Board = PlazaAuctionBoard
     private static let names = ["나", "지아", "민수", "하늘", "유진", "도윤"]
 
@@ -240,7 +249,7 @@ final class PlazaAuctionTablePanelTests: XCTestCase {
     // MARK: layout
 
     func testTheRevealWithSixSeatsTheFieldAndBubblesNeverOverlaps() async throws {
-        for viewport in [narrow, mid, wide] {
+        for viewport in sweepViewports {
             for scale: CGFloat in [1, 2] {
                 for (engine, graphics) in engines() {
                     for n in 2...6 {

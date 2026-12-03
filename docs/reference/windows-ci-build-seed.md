@@ -72,8 +72,12 @@ another class having run first: the shard step creates `plaza-preview`, `photo-o
 Shards are level by test count, not by time, and one class dominates: `PlazaChipTablePanelTests` takes 22-25 min on the runner
 (`testSevenSeatsHandsAndTheCentreNeverOverlap` alone 1,316-1,475 s, real GDI text over every seat count, size and scale). On `main` its shard
 took 37.5 min of the old 40-min step limit; adding the number auction's classes (#422) dealt it beside the berry table's slow plate tests and
-the shard hit 40 min with every test passing. The test step's limit is 60 min. If a shard nears that, split or trim the slow class rather than
-raise the limit again; read the per-test seconds in the shard log (`Test Case '...' passed (N seconds)`).
+the shard hit 40 min with every test passing. #422 then raised the step limit to 60 min, but the test job's own limit is 45, so the job was
+cancelled at 45 instead (#424's run 47047709729). The fix was to trim, not to raise: the table panel sweeps run only the smallest window
+(`narrow`) on Windows (the chip sweep fell from 742-1,484 s to 81 s, the auction one from 249-372 s to 8 s; shards 6-13 min), and the shard
+step lists its five slowest test cases (job log and step summary) and fails the shard with `::error::` when any single test took more than
+300 s. The step limit is back to 40 min, under the job's 45. If a shard nears it, split or trim the slow class rather than raise a limit;
+read the per-test seconds in the shard log (`Test Case '...' passed (N seconds)`) or the step summary.
 
 ## Toolchain install
 `.github/actions/windows-swift` normally takes about 1.4 min (a slow download up to 8). Each calling step has `timeout-minutes: 12` and one retry (a hung download once

@@ -6,6 +6,15 @@ import XCTest
 @MainActor
 final class PlazaChipTablePanelTests: XCTestCase {
     private let narrow = CGSize(width: 600, height: 372), mid = CGSize(width: 760, height: 480), wide = CGSize(width: 960, height: 640)
+    /// Windows sweeps only the smallest window: the layout code is shared and the Mac sweeps every size; what Windows adds is
+    /// its own fonts, and the smallest window is where wider text breaks a layout first (WARP rendering made all three overrun the shard).
+    private var sweepViewports: [CGSize] {
+        #if os(Windows)
+        return [narrow]
+        #else
+        return [narrow, mid, wide]
+        #endif
+    }
     typealias Board = PlazaChipBoard
     private static let names = ["나", "지아", "민수", "하늘", "유진", "도윤", "서준", "예린"]
 
@@ -166,7 +175,7 @@ final class PlazaChipTablePanelTests: XCTestCase {
     }
 
     func testSevenSeatsHandsAndTheCentreNeverOverlap() async throws {
-        for viewport in [narrow, mid, wide] {
+        for viewport in sweepViewports {
             for scale: CGFloat in [1, 2] {
                 for (engine, graphics) in engines() {
                     for n in 2...7 {
@@ -234,7 +243,7 @@ final class PlazaChipTablePanelTests: XCTestCase {
     /// An away or a left seat says so in words, whole and inside its seat box, with its chip count whole beside or above it, at every size.
     func testAwayAndLeftSeatsKeepTheirWords() async throws {
         let l = L(.ko)
-        for viewport in [narrow, mid, wide] {
+        for viewport in sweepViewports {
             for scale: CGFloat in [1, 2] {
                 for (engine, graphics) in engines() {
                     for n in 2...7 {
@@ -493,7 +502,7 @@ final class PlazaChipTablePanelTests: XCTestCase {
     /// While the game runs only my own points show (the user's call on 2026-12-02): an opponent's seat has its chips on one row and nothing about
     /// its points, on screen or for VoiceOver. The result at the end still lists everyone's.
     func testOpponentSeatsShowNoPoints() async throws {
-        for viewport in [narrow, mid, wide] {
+        for viewport in sweepViewports {
             for (engine, graphics) in engines() {
                 for n in 2...7 {
                     let tag = "\(Int(viewport.width))x\(Int(viewport.height)) \(engine) n=\(n)"
@@ -640,7 +649,7 @@ final class PlazaChipTablePanelTests: XCTestCase {
     /// The seat whose turn it is, and only that one, stands in a spotlight under its sprite with its name on a plate; no seat has either with no
     /// turn or before the first card.
     func testTheTurnSeatStandsInASpotlightWithItsNameOnAPlate() async throws {
-        for viewport in [narrow, mid, wide] {
+        for viewport in sweepViewports {
             for (engine, graphics) in engines() {
                 for n in 2...7 {
                     for turn in [0, n - 1] {

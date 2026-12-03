@@ -3938,3 +3938,13 @@ Found before release by three independent read-only reviews (correctness, policy
 - **부류 스윕:** `rg "onTick ="` 와 `PlazaAnimationClock` 을 맥·윈도우 소스 전부에서 봤다. 한 인스턴스를 둘이 쓰는 곳은 이것 하나였다. 나머지는 소유자 하나(`PlazaRosterPanel`, `PlazaBerryTablePanel`, `PlazaScrollIndicator` 의 `hold`/`fade`, `WinCompanionSection` 의 effect/line/bar, `WinHomePage`, `WinCollectionPage`, `PopoverSpritePlayback`)거나 `sibling`(칩의 `pulse`)이다. `Platform/Windows` 에는 `chipClock` 이 없다.
 - **영구 캡처:** `PlazaChipControllerTests.testAChipTakeStillAnimatesAndEndsWithTheAuctionPanelInTheSameHUD`: 손으로 박자를 치는 `chipClock` 으로 컨트롤러를 만들고 HUD 의 두 패널을 둔 채 칩 가져가기 모션이 세 번째 박자 뒤에도 돌고 `restSeconds` 뒤에 끝나는 것을 본다. `clock: chipClock` 으로 되돌리면 실패하는 것을 확인했다.
 - **규칙:** 박자 시계는 한 소유자의 것이다. 두 번째 패널은 `sibling` 을 받는다. 컨트롤러 테스트의 "울리지 않는 시계"는 모션을 검증하지 못한다는 뜻이니, 배선을 건드리면 박자를 손으로 치는 테스트를 더한다.
+
+## 윈도 CI 에서 풀 레이아웃 스윕 하나가 샤드 제한 시간을 넘겼다: 창 크기 3 x 배율 2 x 엔진 x 좌석 x 열림/닫힘 x 판 을 WARP 소프트웨어 렌더로 약 1080번 그렸다 (PR #424 윈도 런 47047709729·47021365764, 2026-12-02..03, fix/windows-panel-sweep-cost)
+- **증상:** 칩 탁자 패널 클래스가 든 윈도 샤드가 45분 제한에서 취소됐다(앞선 런도 같다). `testSevenSeatsHandsAndTheCentreNeverOverlap` 가 742..1484 초, 클래스 전체 1033..2069 초. 경매 패널 `testTheRevealWithSixSeatsTheFieldAndBubblesNeverOverlaps` 가 249..372 초.
+- **직접 원인:** 두 스윕이 `panel.render` 를 창 3종 x 배율 2 x 엔진 x 좌석 2...7 x 열림/닫힘 x (3+n)판 으로 돌린다. 맥에서는 초 단위지만 윈도 CI 는 `PTB_PLAZA_DEVICE: warp`(소프트웨어 렌더)라 한 번이 훨씬 비싸다.
+- **왜 못 걸렀나:** 맥은 이 스윕을 몇 초에 돌리고, 윈도 샤드는 클래스 수로만 나눠(`test-shards.ps1`, 시간 아님) 무거운 클래스 하나일 때는 제한 안에서 끝났다. 두 번째 무거운 클래스(경매)가 같은 청크에 들어오자 처음 넘겼다. 테스트별 시간을 보는 곳이 어디에도 없었다.
+- **부류:** 윈도 CI 에서 렌더를 전수로 도는 스윕이 시간 예산 없이 자랐다.
+- **고침:** 윈도에서만 두 클래스의 스윕(칩 4개: 일곱 좌석·떠난 좌석·상대 점수·차례 조명, 경매 1개)이 가장 작은 창(600x372, `narrow`)만 돈다. 배율·엔진·좌석·열림/닫힘·판은 그대로. 레이아웃 코드는 공유라 맥이 모든 크기를 돌고, 윈도가 더하는 것은 자체 글꼴이며 글이 넓어지면 가장 작은 창에서 먼저 깨진다. 맥은 세 창 모두 그대로(`#if os(Windows)`).
+- **부류 스윕:** 윈도 시간 기준 60초가 넘는 같은 모양의 테스트(칩 3개 + 상대 점수, 경매 1개)에 같은 규칙을 적용했다. 베리 탁자 패널 둘(35..53초)과 더 싼 것은 그대로 뒀다.
+- **영구 캡처:** `windows.yml` 샤드 단계가 `test.log` 에서 느린 테스트 다섯을 job 로그와 `$GITHUB_STEP_SUMMARY` 에 적고, 한 테스트가 300초를 넘으면 `::error::` 로 그 이름을 대며 샤드를 실패시킨다.
+- **규칙:** 윈도에서 렌더를 반복하는 새 스윕은 가장 작은 창만 돌게 하고, 300초 게이트가 빨강이면 스윕을 줄인다(제한 시간을 올리지 않는다).
