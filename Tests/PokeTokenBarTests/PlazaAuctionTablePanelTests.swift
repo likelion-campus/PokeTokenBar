@@ -464,6 +464,27 @@ final class PlazaAuctionTablePanelTests: XCTestCase {
         }
     }
 
+    func testATwoPlayerResultKeepsTheRemovedCardsLineWhole() async throws {
+        let l = L(.ko), close = l.plazaAuctionCloseHint
+        let removed = l.plazaAuctionRemoved(points: [3, -2, 7], cards: [("하늘", [2, 5, 9]), ("지아", [1, 4, 15])])
+        XCTAssertEqual(l.plazaAuctionHandLabel(card: 14, name: "딱충이", selected: true), "14 딱충이, 선택됨")
+        for viewport in [narrow, wide] {
+            for scale: CGFloat in [1, 2] {
+                for (engine, graphics) in engines() {
+                    let tag = "\(Int(viewport.width)) @\(scale) \(engine)"
+                    let lines = ["하늘님이 이겼어요!", "1등 하늘 14점 · +13 +1", "2등 지아 3점 · +3", removed, close]
+                    let r = Rig(viewport: viewport, scale: scale, board: Self.board(seats: 2, center: .result(lines: lines), canPlay: false, bar: nil))
+                    _ = r.panel.render(scale: scale, viewport: viewport, graphics: graphics)
+                    let rows = r.panel.placed.items.filter { $0.kind == .plateRow }
+                    for a in rows { XCTAssertGreaterThanOrEqual(a.frame.width + 0.01, a.textWidth, "\(a.text) is cut: \(tag)") }
+                    let text = rows.map(\.text).joined(separator: " ")
+                    XCTAssertTrue(text.contains(removed), "the removed line reads whole, not shed or cut: \(tag): \(text)")
+                    XCTAssertFalse(text.contains("…"), tag)
+                }
+            }
+        }
+    }
+
     func testTheCountdownFillsThePlate() async throws {
         let l = L(.ko)
         let r = Rig(viewport: narrow, board: Self.board(center: .countdown(3), canPlay: false, bar: nil))
