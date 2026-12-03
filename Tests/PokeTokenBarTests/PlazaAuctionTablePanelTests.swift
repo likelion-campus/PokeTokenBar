@@ -140,12 +140,61 @@ final class PlazaAuctionTablePanelTests: XCTestCase {
                     }
                     let selected = try XCTUnwrap(placed.handNames.first { $0.text == "어니부기" }, "\(tag): the selected card shows its whole name")
                     XCTAssertGreaterThanOrEqual(selected.frame.width + 0.01, selected.textWidth, "\(tag): the selected name fits its band")
-                    XCTAssertTrue(placed.handPictures.contains(8), "\(tag): the selected card shows its picture")
+                    // Its picture is drawn only where the card's height holds it above the number and the name (not in the smallest window: 60 pt of 69).
+                    XCTAssertEqual(placed.handPictures.contains(8), (placed.items.first { $0.kind == .handCard && $0.text == "8" }?.frame.height ?? 0) >= 69, "\(tag): the selected card shows its picture when its height holds it")
                     for name in placed.handNames { XCTAssertGreaterThanOrEqual(name.frame.width + 0.01, name.textWidth, "\(tag): \(name.text) is whole in its band") }
                     for card in placed.items where card.kind == .handCard && Int(card.text) != 8 && names[Int(card.text) ?? 0] != nil && !placed.handNames.contains(where: { names.values.contains($0.text) && $0.text == names[Int(card.text) ?? 0] }) {
                         XCTAssertFalse(placed.handPictures.contains(Int(card.text) ?? 0), "\(tag): card \(card.text) shows no picture without its whole name")
                     }
                 }
+            }
+        }
+    }
+
+    /// With large text in the smallest window (and at 1x) nothing the table says is cut or lost: the guide's event takes the follow-up line's row when it
+    /// needs three, my score wraps whole, every held cell of every opponent is drawn (inside a picture that covers it) with its digit whole, and the
+    /// selected card keeps its number and its whole name. Overlaps are tolerated there (the layout test holds the limits at 1x).
+    func testLargeTextCutsAndLosesNothingInTheSmallestWindow() async throws {
+        let event = "지아님이 15 내고 +17 가져갔어요 · 12 꽝(하늘, 민수)"
+        let names: [Int: String] = [1: "이상해씨", 8: "어니부기", 14: "딱충이"]
+        for (engine, graphics) in engines() {
+            for score in [-15, 0, 55] {
+                let tag = "\(engine) score \(score)"
+                let r = Rig(viewport: narrow, board: nil, pictures: true)
+                r.model.names = names
+                var board = Self.board(seats: 6, selected: 8)
+                board.center = .playing(pot: [3], deckLeft: 8, event: event, line: "다음 카드가 곧 나와요", reveal: nil)
+                board.score = score
+                r.model.board = board
+                await PlazaChipTablePanelTests.settle()
+                _ = r.panel.render(scale: 2, viewport: narrow, graphics: graphics)
+                await PlazaChipTablePanelTests.settle()
+                let drawing = r.panel.render(scale: 2, viewport: narrow, graphics: graphics)
+                let placed = r.panel.placed
+                let rows = placed.items.filter { $0.kind == .event }
+                XCTAssertEqual(rows.map(\.text).joined(separator: " "), event, "\(tag): the event reads whole")
+                XCTAssertFalse(rows.contains { $0.text.hasSuffix("…") }, "\(tag): no event row ends in an ellipsis")
+                let mine = placed.items.filter { $0.kind == .score }
+                XCTAssertEqual(mine.map(\.text).joined(separator: " "), L(.ko).plazaAuctionMyScore(score), "\(tag): my score reads whole")
+                for row in mine { XCTAssertGreaterThanOrEqual(row.frame.width + 0.01, row.textWidth, "\(tag): a score row fits") }
+                let pictures: [CGRect] = drawing.layers.compactMap { if case .image(_, let f) = $0 { return f } else { return nil } }
+                for seat in 1..<6 {
+                    let cells = placed.items.filter { $0.kind == .cell && $0.seat == seat }
+                    XCTAssertEqual(cells.count, 15, "\(tag): seat \(seat) draws all its cells")
+                    for cell in cells {
+                        XCTAssertGreaterThanOrEqual(cell.frame.width + 0.01, cell.textWidth, "\(tag): the digit \(cell.text) fits its cell")
+                        XCTAssertTrue(pictures.contains { PlazaTestGeometry.inside(cell.frame, $0) }, "\(tag): the cell \(cell.text) of seat \(seat) lies inside a drawn picture (not clipped)")
+                    }
+                }
+                let selected = try XCTUnwrap(placed.items.first { $0.kind == .handCard && $0.text == "8" }, "\(tag): the selected card is there")
+                let name = try XCTUnwrap(placed.handNames.first { $0.text == "어니부기" }, "\(tag): the selected card shows its whole name")
+                XCTAssertGreaterThanOrEqual(name.frame.width + 0.01, name.textWidth, "\(tag): the name fits")
+                XCTAssertTrue(PlazaTestGeometry.inside(name.frame, selected.frame), "\(tag): the name lies on the selected card")
+                let number = graphics.text.line("8", font: .plaza(.small)).width
+                XCTAssertGreaterThanOrEqual(selected.frame.width, number + name.textWidth, "\(tag): the card holds its number and its name")
+                let text = PlazaTableText(graphics.text)
+                let layout = try XCTUnwrap(placed.layout, tag)
+                XCTAssertTrue(layout.selectedSide || selected.frame.height + 0.01 >= text.lineB + text.lineS + 2 + 12, "\(tag): the number over the name fits the card's height, or the card has them side by side")
             }
         }
     }

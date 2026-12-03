@@ -57,6 +57,8 @@ struct PlazaAuctionTableLayout: Equatable {
     var minCell: CGSize, minHandCard: CGSize
     /// The least width a `taken` area needs to hold the widest shortened row: the piece "+10", then the count piece for fourteen more.
     var takenNeed: CGFloat
+    /// The selected card is a wide card with its number beside its name (the stacked face does not fit its height).
+    var selectedSide = false
 
     static let shrinkStep: CGFloat = 0.02
     static let minimumHandShrink: CGFloat = 0.6, minimumSeatShrink: CGFloat = 0.4
@@ -77,7 +79,7 @@ struct PlazaAuctionTableLayout: Equatable {
     private struct Metrics {
         var lineS: CGFloat, lineB: CGFloat, number15S: CGFloat, number15B: CGFloat, plus10: CGFloat, more14: CGFloat
         /// The widest "남은 N장" the deck's count can say (0 to 15 left), and how many rows the two-player note takes in a width (spaces only).
-        var deckLeft: CGFloat, noteWidth: CGFloat, noteRows: (CGFloat) -> Int
+        var deckLeft: CGFloat, noteWidth: CGFloat, noteRows: (CGFloat) -> Int, scoreRows: (CGFloat) -> Int
         @MainActor init(_ text: any PlazaTextEngine) {
             let t = PlazaTableText(text)
             lineS = t.lineS
@@ -90,6 +92,8 @@ struct PlazaAuctionTableLayout: Equatable {
             let note = L(.ko).plazaAuctionRemovedNote
             noteWidth = t.line(note, t.small).width
             noteRows = { max(1, t.words(note, width: $0).count) }
+            // My score: the widest it can read (all minus cards, -15; all plus cards, 55) in the rows a width gives it.
+            scoreRows = { width in [-15, 55].map { max(1, t.words(L(.ko).plazaAuctionMyScore($0), width: width).count) }.max() ?? 1 }
         }
     }
 
@@ -206,7 +210,7 @@ struct PlazaAuctionTableLayout: Equatable {
         let mySprite = rect(CGRect(x: left, y: top, width: mineSprite * u, height: mineSprite * u))
         let colX = mySprite.maxX + snap(0.5 * u), colW = max(0, right - colX)
         let myName = rect(CGRect(x: colX, y: top, width: colW, height: m.lineB))
-        let myScore = rect(CGRect(x: colX, y: myName.maxY + gap, width: colW, height: m.lineS))
+        let myScore = rect(CGRect(x: colX, y: myName.maxY + gap, width: colW, height: CGFloat(m.scoreRows(colW)) * m.lineS))
         // My taken row has its own line above the sprite (the column right of the sprite is too narrow for "+10" and the count piece), the
         // played card's place above it; the badge, below, never reaches it.
         let myTaken = rect(CGRect(x: left, y: top - gap - pieceH, width: right - left, height: pieceH))
@@ -218,15 +222,27 @@ struct PlazaAuctionTableLayout: Equatable {
         let minCard = CGSize(width: snap(m.number15B + 4), height: snap(m.lineB + 4))
         let cardH = snap(handCardSize.height * u * hf), selH = snap(selectedSize.height * u * hf), raise = snap(handRaise * u * hf)
         // The selected card is as wide as its picture's whole name needs (its band, a border and a point each side).
-        let selW = max(snap(selectedSize.width * u), ceil((selectedName + 2 * max(1, (selectedName * 0.04).rounded()) + 4) * scale) / scale)
+        var selW = max(snap(selectedSize.width * u), ceil((selectedName + 2 * max(1, (selectedName * 0.04).rounded()) + 4) * scale) / scale)
         let handLeft = max(stage.x(21.5), corner.map { $0.maxX + 2 } ?? 0), handRight = stage.x(97), bottom = stage.y(93)
         var rows = 1, w = snap(handCardSize.width * u)
-        for r in 1...(corner == nil ? 2 : 3) {
-            let perRow = CGFloat((PlazaAuction.highestCard + r - 1) / r)
-            let fit = (handRight - handLeft - selW) / ((perRow - 1) * (1 + handGap / handCardSize.width))
-            rows = r
-            w = min(snap(handCardSize.width * u), floor(fit * scale) / scale)
-            if w >= minCard.width { break }
+        func place(selected selW: CGFloat, extraRow: Bool = false) {
+            for r in 1...((corner == nil ? 2 : 3) + (extraRow ? 1 : 0)) {
+                let perRow = CGFloat((PlazaAuction.highestCard + r - 1) / r)
+                let fit = (handRight - handLeft - selW) / ((perRow - 1) * (1 + handGap / handCardSize.width))
+                rows = r
+                w = min(snap(handCardSize.width * u), floor(fit * scale) / scale)
+                if w >= minCard.width { break }
+            }
+        }
+        place(selected: selW)
+        // The selected card never loses its number or its whole name: where its height cannot hold the number over the name (a hand of rows, or a
+        // small window), it is a wide card with the number beside the name (its picture drops).
+        let stackedNeed = m.lineB + (selectedName > 0 ? m.lineS + 2 : 4) + 12
+        let side = (rows == 1 ? selH : cardH) + 0.01 < stackedNeed
+        if side {
+            selW = max(selW, ceil((m.number15S + max(selectedName, 0) + 2 * max(1, (selW * 0.04).rounded()) + 10) * scale) / scale)
+            // The wide selected card may cost the others their width: then the hand takes one row more rather than a card that cannot show its number.
+            place(selected: selW, extraRow: true)
         }
         let rowGap = snap(0.4 * u)
         let selected = rows == 1 ? CGSize(width: selW, height: selH) : CGSize(width: selW, height: cardH)
@@ -237,7 +253,7 @@ struct PlazaAuctionTableLayout: Equatable {
             stage: stage, felt: rect(CGRect(x: stage.x(15.6), y: stage.y(16), width: 68.8 * u, height: 0.55 * stageH)),
             card: card, carry: carry, deck: deck, deckCount: deckCount, bar: bar, guide: guide, guideEvent: guideEvent, guideLine: guideLine, result: result,
             seats: [mine] + (1..<max(1, n)).map(seat), hand: hand, handRows: rows, handCard: CGSize(width: w, height: cardH), selectedCard: selected, cell: cell,
-            badge: badge, corner: corner, handShrink: hf, seatShrink: fs, minCell: minCell, minHandCard: CGSize(width: minCard.width, height: 0), takenNeed: takenNeed)
+            badge: badge, corner: corner, handShrink: hf, seatShrink: fs, minCell: minCell, minHandCard: CGSize(width: minCard.width, height: 0), takenNeed: takenNeed, selectedSide: side)
     }
 
     // MARK: the hand and the taken pieces

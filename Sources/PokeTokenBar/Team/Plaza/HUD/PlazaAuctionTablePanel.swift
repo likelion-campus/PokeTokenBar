@@ -529,22 +529,26 @@ struct PlazaAuctionBoard: Equatable {
         let g = layout.guide
         var eventRows: [(text: String, line: PlazaTextLine)] = []
         if let event, !event.isEmpty {
+            // The event is the information: it takes the second row too when it needs three, and the follow-up line gives that row up.
             let rows = max(1, Int((layout.guideEvent.height / s.lineS).rounded(.down)))
             var pieces = s.words(event, width: layout.guideEvent.width)
-            if pieces.count > rows { pieces = Array(pieces[..<(rows - 1)]) + [pieces[(rows - 1)...].joined(separator: " ")] }
+            let most = pieces.count > rows ? rows + 1 : rows
+            if pieces.count > most { pieces = Array(pieces[..<(most - 1)]) + [pieces[(most - 1)...].joined(separator: " ")] }
             eventRows = pieces.map { s.fit($0, width: layout.guideEvent.width) }
         }
-        let second = line.isEmpty ? nil : s.fit(line, width: layout.guideLine.width)
+        // A third event row lies in the follow-up line's row.
+        func rowOffset(_ k: Int) -> CGFloat { k < 2 ? CGFloat(k) * s.lineS : layout.guideLine.minY - layout.guideEvent.minY }
+        let second = line.isEmpty || eventRows.count > 2 ? nil : s.fit(line, width: layout.guideLine.width)
         func local(_ r: CGRect) -> CGRect { r.offsetBy(dx: -g.minX, dy: -g.minY) }
         s.part("guide \(eventRows.map(\.text)) \(second?.text ?? "")", g) { ink in
             ink.fill(CGRect(origin: .zero, size: g.size), Self.guideColor, radius: 1.2 * s.u)
             for (k, row) in eventRows.enumerated() {
-                ink.text(row.line, s.ms, x: local(layout.guideEvent).minX, y: local(layout.guideEvent).minY + CGFloat(k) * s.lineS, color: .white)
+                ink.text(row.line, s.ms, x: local(layout.guideEvent).minX, y: local(layout.guideEvent).minY + rowOffset(k), color: .white)
             }
             if let second { ink.text(second.line, s.ms, x: local(layout.guideLine).minX, y: local(layout.guideLine).minY, color: Self.gold) }
         }
         for (k, row) in eventRows.enumerated() {
-            s.place(.event, row.text, CGRect(x: layout.guideEvent.minX, y: layout.guideEvent.minY + CGFloat(k) * s.lineS, width: row.line.width, height: s.lineS), width: row.line.width)
+            s.place(.event, row.text, CGRect(x: layout.guideEvent.minX, y: layout.guideEvent.minY + rowOffset(k), width: row.line.width, height: s.lineS), width: row.line.width)
         }
         if let event, !eventRows.isEmpty { s.access.append(PlazaAccessibilityItem(frame: layout.guideEvent, role: .staticText, label: event)) }
         if let second {
@@ -609,7 +613,9 @@ struct PlazaAuctionBoard: Equatable {
         let l = s.l, seat = board.seats[i], ly = layout.seats[i], box = ly.box, mine = i == 0
         let faded = seat.state != .playing && !mine
         if faded { s.placed.dimmed.insert(i) }
-        func local(_ r: CGRect) -> CGRect { r.offsetBy(dx: -box.minX, dy: -box.minY) }
+        // The picture of the seat covers all its parts, also where large text pushes a part (a strip of three rows) below the box: nothing is clipped.
+        let area = ([ly.sprite, ly.name, ly.status, ly.strip, ly.taken] + (ly.note == .zero ? [] : [ly.note])).reduce(box) { $0.union($1) }
+        func local(_ r: CGRect) -> CGRect { r.offsetBy(dx: -area.minX, dy: -area.minY) }
         let nameFont = mine ? s.body : s.small, nameMetrics = mine ? s.mb : s.ms
         let name = s.fit(seat.name, width: ly.name.width, nameFont)
         let beside = !mine && ly.name.minX >= ly.sprite.maxX - 0.01
@@ -617,7 +623,14 @@ struct PlazaAuctionBoard: Equatable {
         let nameY = ly.name.minY + (mine || beside ? max(0, (ly.name.height - (mine ? s.lineB : s.lineS)) / 2) : 0)
         let pieces = PlazaAuctionTableLayout.pieces(seat.taken, in: ly.taken, measure: { s.line($0, s.small).width })
         let score = mine ? l.plazaAuctionMyScore(board.score) : ""
-        let scoreLine = mine ? s.fit(score, width: ly.strip.width) : nil
+        // My score wraps at its space into the rows the layout reserved ("지금" / "-15점"), whole.
+        var scoreRows: [(text: String, line: PlazaTextLine)] = []
+        if mine {
+            let rows = max(1, Int((ly.strip.height / s.lineS).rounded()))
+            var pieces = s.words(score, width: ly.strip.width)
+            if pieces.count > rows { pieces = Array(pieces[..<(rows - 1)]) + [pieces[(rows - 1)...].joined(separator: " ")] }
+            scoreRows = pieces.map { s.fit($0, width: ly.strip.width) }
+        }
         let held = Set(seat.held)
         // The note wraps at spaces into the rows the layout reserved; a row is fitted only when one word is wider than the box.
         var noteRows: [(text: String, line: PlazaTextLine)] = []
@@ -627,9 +640,9 @@ struct PlazaAuctionBoard: Equatable {
             if pieces.count > rows { pieces = Array(pieces[..<(rows - 1)]) + [pieces[(rows - 1)...].joined(separator: " ")] }
             noteRows = pieces.map { s.fit($0, width: box.width) }
         }
-        let key = "seat \(i) \(name.text) \(seat.nameColor) \(identity(sprite)) \(seat.state) \(seat.held) \(pieces.map(\.label)) \(score) \(noteRows.map(\.text)) "
+        let key = "seat \(i) \(name.text) \(seat.nameColor) \(identity(sprite)) \(seat.state) \(seat.held) \(pieces.map(\.label)) \(scoreRows.map(\.text)) \(noteRows.map(\.text)) "
             + "\(local(ly.sprite)) \(local(ly.name)) \(local(ly.strip)) \(ly.stripRows) \(ly.stripGap) \(local(ly.taken)) \(local(ly.note)) \(layout.cell)"
-        s.part(key, box) { ink in
+        s.part(key, area) { ink in
             if faded { ink.canvas.setAlpha(0.45) }
             let spriteRect = local(ly.sprite)
             if let sprite {
@@ -637,9 +650,9 @@ struct PlazaAuctionBoard: Equatable {
             } else {
                 ink.ellipse(spriteRect.insetBy(dx: spriteRect.width * 0.15, dy: spriteRect.height * 0.15), PlazaColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.2))
             }
-            ink.text(name.line, nameMetrics, x: nameX - box.minX, y: nameY - box.minY, color: seat.nameColor, outline: true)
-            if let scoreLine {
-                ink.text(scoreLine.line, s.ms, x: local(ly.strip).minX, y: local(ly.strip).minY, color: Self.gold, outline: true)
+            ink.text(name.line, nameMetrics, x: nameX - area.minX, y: nameY - area.minY, color: seat.nameColor, outline: true)
+            if mine {
+                for (k, row) in scoreRows.enumerated() { ink.text(row.line, s.ms, x: local(ly.strip).minX, y: local(ly.strip).minY + CGFloat(k) * s.lineS, color: Self.gold, outline: true) }
             } else {
                 let cols = (PlazaAuction.highestCard + ly.stripRows - 1) / ly.stripRows
                 for n in PlazaAuction.lowestCard...PlazaAuction.highestCard {
@@ -655,12 +668,14 @@ struct PlazaAuctionBoard: Equatable {
                 ink.text(line, s.ms, x: r.midX - line.width / 2, y: r.minY + (r.height - s.lineS) / 2, color: colors.text)
             }
             for (k, row) in noteRows.enumerated() {
-                ink.text(row.line, s.ms, x: (box.width - row.line.width) / 2, y: local(ly.note).minY + CGFloat(k) * s.lineS, color: PlazaColor(hex: 0xCFE0E6), outline: true)
+                ink.text(row.line, s.ms, x: local(ly.note).minX + (ly.note.width - row.line.width) / 2, y: local(ly.note).minY + CGFloat(k) * s.lineS, color: PlazaColor(hex: 0xCFE0E6), outline: true)
             }
         }
         s.place(.sprite, seat: i, "", ly.sprite)
         s.place(.name, seat: i, name.text, CGRect(x: nameX, y: nameY, width: name.line.width, height: mine ? s.lineB : s.lineS), width: name.line.width)
-        if let scoreLine { s.place(.score, seat: i, score, CGRect(x: ly.strip.minX, y: ly.strip.minY, width: scoreLine.line.width, height: s.lineS), width: scoreLine.line.width) }
+        for (k, row) in scoreRows.enumerated() {
+            s.place(.score, seat: i, row.text, CGRect(x: ly.strip.minX, y: ly.strip.minY + CGFloat(k) * s.lineS, width: row.line.width, height: s.lineS), width: row.line.width)
+        }
         if !mine {
             let cols = (PlazaAuction.highestCard + ly.stripRows - 1) / ly.stripRows
             for n in seat.held.sorted() where (PlazaAuction.lowestCard...PlazaAuction.highestCard).contains(n) {
@@ -739,24 +754,52 @@ struct PlazaAuctionBoard: Equatable {
         let away = me.state == .away, active = board.canPlay || away
         for (n, frame) in frames {
             let isSelected = n == board.selected
-            // A narrow card carries no picture, the selected one always does.
-            var picture = frame.width >= Self.pictureWidth || isSelected ? sprite(Self.mon(n)) : nil
-            var name = picture == nil ? nil : model.names[n]
+            // The selected card of a hand too short for the number over the name is a wide card with the number beside the name.
+            let side = isSelected && layout.selectedSide
+            // A narrow card carries no picture, the selected one does when its height holds it.
+            var picture = !side && (frame.width >= Self.pictureWidth || isSelected) ? sprite(Self.mon(n)) : nil
+            var name = picture == nil && !side ? nil : model.names[n]
             // A card shows its picture and name only when the whole name fits its band; else number and colour bands only. The selected card is
-            // made wide enough by the layout.
+            // made wide enough by the layout and always keeps its number and its whole name.
             let border = max(1, (frame.width * 0.04).rounded())
-            let band = CGRect(x: frame.minX + border + 1, y: frame.maxY - border - 1 - s.lineS, width: frame.width - 2 * border - 2, height: s.lineS)
+            let numberLine = s.line("\(n)", s.small)
+            var band = CGRect(x: frame.minX + border + 1, y: frame.maxY - border - 1 - s.lineS, width: frame.width - 2 * border - 2, height: s.lineS)
+            if side { band = CGRect(x: frame.minX + border + 3 + numberLine.width + 4, y: frame.midY - s.lineS / 2, width: frame.maxX - border - 1 - (frame.minX + border + 3 + numberLine.width + 4), height: s.lineS) }
             if let whole = name {
                 let width = s.line(whole, s.small).width
                 if width > band.width + 0.01 && !isSelected { picture = nil; name = nil } else { s.placed.handNames.append(Placed.Item(kind: .handCard, seat: nil, text: whole, frame: band, textWidth: width)) }
             }
-            if picture != nil { s.placed.handPictures.insert(n) }
             let margin: CGFloat = 3
             let outer = frame.insetBy(dx: -margin, dy: -margin)
-            let face = PlazaCardFace.face(n, size: frame.size, margin: margin, picture: picture != nil, name: name != nil, text: s.tt)
-            s.part("hand \(n) \(identity(picture)) \(name ?? "") \(isSelected) \(active)", outer) { ink in
+            var face = PlazaCardFace.face(n, size: frame.size, margin: margin, picture: picture != nil, name: name != nil, text: s.tt)
+            if picture != nil {
+                // The picture drops where the card's height cannot hold it above the name (the number and the name stay).
+                let air = max(2, (face.number.height * PlazaCardFace.numberAir).rounded())
+                if face.inner.maxY - face.bottomBand - air - (face.number.maxY + air) <= 4 {
+                    picture = nil
+                    face = PlazaCardFace.face(n, size: frame.size, margin: margin, picture: false, name: name != nil, text: s.tt)
+                }
+            }
+            if picture != nil { s.placed.handPictures.insert(n) }
+            let sideBand = self.band(n)
+            s.part("hand \(n) \(identity(picture)) \(name ?? "") \(isSelected) \(active) \(side)", outer) { ink in
                 if !active { ink.canvas.setAlpha(0.55) }
-                PlazaCardFace.draw(n, face, band: self.band(n), picture: picture, name: name, widthScale: 1, u: s.u, scale: s.scale, on: ink, text: s.tt)
+                if side {
+                    let r = face.card, radius = r.width * 0.12, inner = face.inner, thin: CGFloat = 2
+                    ink.canvas.saveState()
+                    ink.fill(r, .white, radius: radius)
+                    ink.fill(inner, PlazaColor(hex: 0xFBF8EF), radius: max(0, radius - border))
+                    ink.canvas.saveState()
+                    ink.canvas.clip(toRoundedRect: ink.flip(inner), radius: max(0, radius - border))
+                    ink.fill(CGRect(x: inner.minX, y: inner.minY, width: inner.width, height: thin), sideBand)
+                    ink.fill(CGRect(x: inner.minX, y: inner.maxY - thin, width: inner.width, height: thin), sideBand)
+                    ink.canvas.restoreState()
+                    ink.text(numberLine, s.ms, x: inner.minX + 3, y: inner.midY - s.lineS / 2, color: PlazaColor(hex: 0x2A2A2A))
+                    if let name { ink.text(s.line(name, s.small), s.ms, x: inner.minX + 3 + numberLine.width + 4, y: inner.midY - s.lineS / 2, color: PlazaColor(hex: 0x2A2A2A)) }
+                    ink.canvas.restoreState()
+                } else {
+                    PlazaCardFace.draw(n, face, band: sideBand, picture: picture, name: name, widthScale: 1, u: s.u, scale: s.scale, on: ink, text: s.tt)
+                }
                 if isSelected { ink.stroke(face.card.insetBy(dx: 1, dy: 1), Self.gold, radius: face.card.width * 0.12, width: 2) }
             }
             let numberWidth = s.line("\(n)", s.body).width
