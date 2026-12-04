@@ -1409,7 +1409,7 @@ import Observation
         let l = L(.ko), me = memberID()
         let same = old?.id == s.id
         let iPlay = game.isPlayer
-        let gameName = PlazaGameKind(rawValue: s.kind).map(l.plazaGameName) ?? l.plazaGameUnknownName
+        let gameName = l.plazaGameName(ofKind: s.kind)
         func name(_ id: String) -> String { (id == me ? nickname() : members[id]?.nickname) ?? l.plazaGroupPhotoSomeone }
         func flash(_ title: PlazaGameView.Title, for seconds: TimeInterval) {
             let from = max(now, gameFlashes.last?.until ?? now)

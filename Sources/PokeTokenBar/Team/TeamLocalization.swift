@@ -652,6 +652,10 @@ extension L {
     /// The roster line for a teammate who is not at the table. `cardsLeft` is the deck's count as the table shows it; nil for a copy that has no payload.
     func plazaAuctionStatus(cardsLeft: Int?) -> String { "\(plazaAuctionGameName) 진행 중" + (cardsLeft.map { " · \(plazaAuctionDeckLeft($0))" } ?? "") }
     var plazaGameUnknownName: String { "새 미니게임" }
+    /// A game's name by its kind on the wire: an older host's chip pass is still chip pass, a kind this version does not know is a new game.
+    func plazaGameName(ofKind raw: String) -> String {
+        PlazaGameKind(rawValue: raw).map(plazaGameName) ?? (raw == PlazaGameKind.legacyChip ? plazaChipGameName : plazaGameUnknownName)
+    }
     func plazaGameRules(_ kind: PlazaGameKind) -> [String] {
         switch kind {
         case .bomb: ["폭탄은 몸통박치기(C)로 넘길 수 있어요", "터질 때 들고 있으면 탈락!", "마지막 한 명이 이겨요 · 한 판 1~3분"]
@@ -701,6 +705,8 @@ extension L {
     var plazaGameJoined: String { "참가했어요!" }
     var plazaGameEggNote: String { "알은 걸을 수 없어 구경만 해요" }
     var plazaGameUpdateNote: String { "앱을 업데이트하면 참가할 수 있어요" }
+    /// The invitation of a game an older version opened, which this version cannot join.
+    var plazaGameHostOutdatedNote: String { "판을 연 사람의 앱이 예전 버전이에요 · 그쪽이 업데이트하면 같이 할 수 있어요" }
     /// 참가자 이름 줄. 셋까지 이름을 적고 나머지는 수로 줄인다.
     func plazaGamePlayers(_ names: [String]) -> String {
         let shown = names.prefix(3).joined(separator: ", ")

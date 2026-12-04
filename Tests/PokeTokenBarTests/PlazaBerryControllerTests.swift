@@ -936,7 +936,7 @@ final class PlazaBerryControllerTests: XCTestCase {
     func testAClosedPlazasRunningChipCopyIsNotTakenForTheGameIHold() async throws {
         let w = await world()
         func chip(step: Int) -> PlazaGameState {
-            var s = PlazaGameState(id: "chip-1", kind: "chip", host: w.b.id, opensAt: 1_800_000_000 - 10, startsAt: 1_800_000_000 - 5,
+            var s = PlazaGameState(id: "chip-1", kind: PlazaGameKind.chip.rawValue, host: w.b.id, opensAt: 1_800_000_000 - 10, startsAt: 1_800_000_000 - 5,
                                    players: [w.b.id, w.me.id, w.d.id].sorted(), seed: 3)
             s.chip = PlazaChipState(players: 3)
             s.chip!.step = step

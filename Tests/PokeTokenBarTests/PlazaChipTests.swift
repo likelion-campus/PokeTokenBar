@@ -7,7 +7,7 @@ final class PlazaChipTests: XCTestCase {
     typealias State = PlazaChipState
 
     private func game(players: Int = 3, seed: UInt64 = 7, _ edit: (inout State) -> Void = { _ in }) -> PlazaGameState {
-        var s = PlazaGameState(id: "g", kind: "chip", host: "p0", opensAt: 1_800_000_000, startsAt: 1_800_000_030,
+        var s = PlazaGameState(id: "g", kind: PlazaGameKind.chip.rawValue, host: "p0", opensAt: 1_800_000_000, startsAt: 1_800_000_030,
                                players: (0..<players).map { "p\($0)" }, seed: seed)
         var c = State(players: players)
         edit(&c)
@@ -100,8 +100,7 @@ final class PlazaChipTests: XCTestCase {
         XCTAssertEqual(C.standings(ended).map(\.score), hidden.sorted().map { $0 - C.startingChips(players: 2) })
     }
 
-    /// The flag is not on the wire of a game without hidden cards, a payload without it decodes, and at one step the copy that has it wins
-    /// over a copy that lost it on the way (passed on by a version that does not know the field).
+    /// The flag is not on the wire of a game without hidden cards, and a payload without it decodes.
     func testTheHiddenFlagOnTheWire() throws {
         let plain = game(players: 3, seed: 5), dealt = game(players: 3, seed: 5) { $0.hidden = true }
         let plainJSON = String(data: try JSONEncoder().encode(plain), encoding: .utf8) ?? ""
@@ -110,11 +109,6 @@ final class PlazaChipTests: XCTestCase {
         let back = try JSONDecoder().decode(PlazaGameState.self, from: try JSONEncoder().encode(dealt))
         XCTAssertEqual(back.chip?.hidden, true)
         XCTAssertNotNil(PlazaGame.accepted(back, now: Date(timeIntervalSince1970: 1_800_000_031)))
-        XCTAssertTrue(PlazaGame.precedes(plain, dealt), "the copy without the flag loses")
-        XCTAssertFalse(PlazaGame.precedes(dealt, plain))
-        var later = plain
-        later.chip?.step = 1
-        XCTAssertTrue(PlazaGame.precedes(dealt, later), "a later step still wins: the step comes first")
     }
 
     /// Pinned on the Mac; the Windows run proves the same cards are dealt there.
@@ -501,6 +495,80 @@ final class PlazaChipTests: XCTestCase {
         XCTAssertEqual(ready.joined, ready.state?.id)
         let ok = PlazaGameView.make(engine: ready, now: now2, joinedCount: 1, canPlay: true, flash: nil, name: { $0 })
         XCTAssertNotEqual(ok.card?.lines, [L(.ko).plazaGameUpdateNote])
+    }
+
+    // MARK: - Older versions (the game without hidden cards is kind "chip"; this version's is "chip2")
+
+    /// This version opens chip pass as "chip2" and sends its payload under "chip2": an app that knows only "chip" reads a kind it does
+    /// not know with no payload it knows (it shows "update to join" and still holds the game as running).
+    func testThisVersionsGameIsNotTheOlderKindOnTheWire() throws {
+        XCTAssertEqual(PlazaGameKind.chip.rawValue, "chip2")
+        XCTAssertNil(PlazaGameKind(rawValue: PlazaGameKind.legacyChip), "the older kind is not one this version plays")
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(game(players: 3) { $0.hidden = true })) as? [String: Any]
+        XCTAssertEqual(json?["kind"] as? String, "chip2")
+        XCTAssertNotNil(json?["chip2"], "the payload is under the new key")
+        XCTAssertNil(json?["chip"], "nothing under the key an older version reads")
+    }
+
+    /// An older host's invitation: this version cannot join it, and the card names the game and says the host's app is older (not "update").
+    func testAnOlderHostsGameCannotBeJoinedAndSaysWhy() {
+        var (_, guest, now) = invitation(.chip, rawKind: PlazaGameKind.legacyChip)
+        XCTAssertNotNil(guest.state, "test precondition: the invitation arrived")
+        XCTAssertNil(guest.joinableKind(PlazaGameKind.legacyChip))
+        guest.answer(join: true, now: now)
+        XCTAssertNil(guest.joined, "a yes is refused")
+        let view = PlazaGameView.make(engine: guest, now: now, joinedCount: 1, canPlay: true, flash: nil, name: { $0 })
+        XCTAssertEqual(view.card?.title, L(.ko).plazaGameCardTitle(host: "a", game: L(.ko).plazaChipGameName), "it is still called chip pass")
+        XCTAssertEqual(view.card?.lines, [L(.ko).plazaGameHostOutdatedNote])
+        XCTAssertEqual(view.card?.buttons.map(\.action), ["decline"])
+        XCTAssertEqual(L(.ko).plazaGameName(ofKind: PlazaGameKind.legacyChip), L(.ko).plazaChipGameName)
+        XCTAssertEqual(L(.ko).plazaGameName(ofKind: "future"), L(.ko).plazaGameUnknownName)
+        XCTAssertEqual(L(.ko).plazaGameName(ofKind: PlazaGameKind.chip.rawValue), L(.ko).plazaChipGameName)
+    }
+
+    /// An older host's running game is carried whole: its payload (under "chip") survives this version's decode, check and encode, so a
+    /// teammate on the older version who gets the game from me gets its table, and its step orders the copies.
+    func testAnOlderHostsRunningGameIsPassedOnWhole() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_031)
+        // What an older app sends: kind "chip", the payload under "chip", no hidden flag.
+        var payload = State(players: 3)
+        payload.takers = [1, 2]
+        payload.step = 5
+        let old: [String: Any] = ["id": "g", "kind": "chip", "host": "p0", "opensAt": 1_800_000_000.0, "startsAt": 1_800_000_030.0,
+                                  "players": ["p0", "p1", "p2"], "seed": 7,
+                                  "chip": try JSONSerialization.jsonObject(with: JSONEncoder().encode(payload))]
+        let received = try JSONDecoder().decode(PlazaGameState.self, from: JSONSerialization.data(withJSONObject: old))
+        XCTAssertNil(received.chip, "never this version's table")
+        XCTAssertEqual(received.legacyChip, payload)
+        let kept = try XCTUnwrap(PlazaGame.accepted(received, now: now))
+        XCTAssertEqual(kept.legacyChip, payload)
+        let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(kept)) as? [String: Any]
+        XCTAssertEqual(sent?["kind"] as? String, "chip")
+        XCTAssertNil(sent?["chip2"])
+        XCTAssertEqual(try JSONDecoder().decode(State.self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(sent?["chip"]))), payload,
+                       "the payload goes out under the key it came in")
+        var engine = PlazaGameEngine(me: "bystander")
+        XCTAssertTrue(engine.learn(received, from: "p0", now: now))
+        XCTAssertEqual(engine.state?.legacyChip, payload)
+        XCTAssertFalse(engine.isPlayer)
+        // The step orders two copies, and a copy without the payload loses to one with it.
+        var later = kept, stripped = kept
+        later.legacyChip?.step = 6
+        stripped.legacyChip = nil
+        XCTAssertTrue(PlazaGame.precedes(kept, later))
+        XCTAssertFalse(PlazaGame.precedes(later, kept))
+        XCTAssertTrue(PlazaGame.precedes(stripped, kept))
+        // Bounds as for this version's own payload; and the older payload belongs to the older kind only.
+        var broken = received
+        broken.legacyChip?.chips = [99, 0, 0]
+        XCTAssertNil(PlazaGame.accepted(broken, now: now))
+        var misplaced = game(players: 3)
+        misplaced.legacyChip = State(players: 3)
+        XCTAssertNil(PlazaGame.accepted(misplaced, now: now), "this version's kind never carries the older payload")
+        var recruiting = PlazaGameState(id: "g", kind: PlazaGameKind.legacyChip, host: "p0", opensAt: 1_800_000_000)
+        XCTAssertNotNil(PlazaGame.accepted(recruiting, now: now))
+        recruiting.legacyChip = State(players: 2)
+        XCTAssertNil(PlazaGame.accepted(recruiting, now: now), "a recruiting game has no payload")
     }
 
     func testBombDrawAndBerryInvitationsAreUnchanged() {

@@ -38,6 +38,7 @@ plaza-draw-quiz.png | windows-app | plaza-draw-quiz.png
 plaza-draw-quiz-word.png | windows-app | plaza-draw-quiz-word.png
 plaza-berry-five.png | windows-app | plaza-berry-five.png
 plaza-chip-pass.png | windows-app | plaza-chip-pass.png
+plaza-chip-hidden.png | windows-app | plaza-chip-hidden.png
 plaza-chip-name.png | windows-app | plaza-chip-name.png | not-for-docs
 plaza-chip-name-table.png | windows-app | plaza-chip-name-table.png | not-for-docs
 plaza-number-auction.png | windows-app | plaza-number-auction.png

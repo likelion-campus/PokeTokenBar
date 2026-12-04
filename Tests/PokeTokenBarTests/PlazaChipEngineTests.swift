@@ -33,8 +33,8 @@ final class PlazaChipEngineTests: XCTestCase {
         /// Seed 348 starts seat 0 at every table size (2 to 7), so a test that does not say otherwise has "a" playing first.
         /// `seatsByID`: the host seats the players by id, as the rule tests below read them ("a" is seat 0). The lock's own draw is
         /// `PlazaGameTests` and the tests here that pass false.
-        /// `hidden`: the host deals the hidden cards. The rule tests below are of the game without them (a host on v2.5.649 or older still
-        /// locks that game); the tests of the hidden cards pass true.
+        /// `hidden`: the host deals the hidden cards. The rule tests below read hands and scores without them; the tests of the hidden
+        /// cards pass true.
         init(_ ids: [String], skew: [String: Double] = [:], seed: UInt64 = 348, seatsByID: Bool = true, hidden: Bool = false) {
             engines = Dictionary(uniqueKeysWithValues: ids.map { id in
                 var e = PlazaGameEngine(me: id)
@@ -220,7 +220,7 @@ final class PlazaChipEngineTests: XCTestCase {
     }
 
     /// The host deals the hidden cards when it locks (the user's call on 2026-12-04), every player reads the same ones, and a host told
-    /// not to (as a host on v2.5.649 or older) locks the game without them.
+    /// not to locks the game without them.
     func testTheHostDealsTheHiddenCardsAtTheLock() {
         var room = Room(["a", "b", "c"], hidden: true)
         room.start()
@@ -233,21 +233,6 @@ final class PlazaChipEngineTests: XCTestCase {
         XCTAssertNil(plain.chip("a")?.hidden)
         XCTAssertEqual(plain["b"].state.map(PlazaChip.hiddenCards), [])
         XCTAssertTrue(PlazaGameEngine(me: "a").dealsHiddenCards, "a host deals them unless told otherwise")
-    }
-
-    /// A copy that lost the flag on the way (passed on by a teammate on a version that does not know it) does not take it off the game.
-    func testACopyWithoutTheFlagDoesNotTakeTheHiddenCardsAway() throws {
-        var room = Room(["a", "b", "c"], hidden: true)
-        let lock = room.start()
-        room.run(to: lock + 3.1)
-        var stripped = try XCTUnwrap(room["a"].state)
-        stripped.chip?.hidden = nil
-        for id in ["a", "b"] {
-            _ = room[id].learn(stripped, from: "c", now: room.now(id))
-            XCTAssertEqual(room[id].state?.chip?.hidden, true, "\(id) keeps the flag")
-        }
-        room.run(for: 1)
-        XCTAssertEqual(room.chip("c")?.hidden, true)
     }
 
     /// Eight pressed at the same moment: seven are drawn from the seed and sit in the drawn order (before 2026-12-04 the seven smallest

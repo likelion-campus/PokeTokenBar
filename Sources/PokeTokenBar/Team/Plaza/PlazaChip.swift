@@ -63,7 +63,7 @@ struct PlazaChipState: Codable, Hashable, Sendable {
     /// Seats out of the game, ascending; written once, with the end.
     var left: [Int] = []
     /// true: every seat holds one of the cards left out, hidden from the others until the end and scored with its hand
-    /// (`PlazaChip.hiddenCards`). The host writes it when it locks; a game locked by v2.5.649 or older has none (nil, never encoded).
+    /// (`PlazaChip.hiddenCards`). The host writes it when it locks (`PlazaGameEngine.dealsHiddenCards`); nil is never encoded.
     var hidden: Bool?
     var last: Event?
     /// +1 with every write; a choice names the step it saw.
@@ -322,11 +322,10 @@ extension PlazaChip {
 
     // MARK: Ordering
 
-    /// For `PlazaGame.precedes`: [step, hidden]; [-1, 0] for no payload. A copy passed on by a version that does not know `hidden` arrives
-    /// without it: at the same step the copy that has it wins, so the rule a game was locked with does not drop out on the way.
+    /// For `PlazaGame.precedes`: [step]; [-1] for no payload.
     static func keys(_ c: PlazaChipState?) -> [Double] {
-        guard let c else { return [-1, 0] }
-        return [Double(c.step), c.hidden == true ? 1 : 0]
+        guard let c else { return [-1] }
+        return [Double(c.step)]
     }
 
     /// The last tie-break of `precedes`: the payload's own text, so two different copies never tie both ways.

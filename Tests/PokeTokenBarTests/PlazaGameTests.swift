@@ -836,7 +836,7 @@ extension PlazaGameTests {
     // MARK: - Chip pass payload
 
     private func chipState(players: Int = 3, _ edit: (inout PlazaChipState) -> Void = { _ in }) -> PlazaGameState {
-        var s = PlazaGameState(id: "a@1", kind: "chip", host: "p0", opensAt: 1_800_000_000)
+        var s = PlazaGameState(id: "a@1", kind: PlazaGameKind.chip.rawValue, host: "p0", opensAt: 1_800_000_000)
         s.startsAt = 1_800_000_030
         s.players = (0..<players).map { "p\($0)" }
         var c = PlazaChipState(players: players)
@@ -870,7 +870,7 @@ extension PlazaGameTests {
 
     func testARecruitingGameCarriesNoChipPayload() {
         let now = Date(timeIntervalSince1970: 1_800_000_010)
-        var s = PlazaGameState(id: "a@1", kind: "chip", host: "p0", opensAt: 1_800_000_000)
+        var s = PlazaGameState(id: "a@1", kind: PlazaGameKind.chip.rawValue, host: "p0", opensAt: 1_800_000_000)
         XCTAssertNotNil(PlazaGame.accepted(s, now: now))
         s.chip = PlazaChipState(players: 2)
         XCTAssertNil(PlazaGame.accepted(s, now: now))

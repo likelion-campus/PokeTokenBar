@@ -190,8 +190,9 @@ extension WindowsSelftest {
         }
         c.setBerryBoardForTesting(nil)
         await pumpPanels(0.3)
-        // The chip pass table over a 7-seat FIXTURE board (the capture shows the hands, the pot, my block and the guide's buttons); `plaza.chipCost`
-        // reports (it is not a budget) the mean render after a step +1 (a take: one seat's hand, its chips and the pot change).
+        // The chip pass table over a 7-seat FIXTURE board (the capture shows the hands, the pot, my block and the guide's buttons; my hidden card 26
+        // sits in my hand next to the 27 it makes a run with, and every other seat's lies face down); `plaza.chipCost` reports (it is not a budget)
+        // the mean render after a step +1 (a take: one seat's hand, its chips and the pot change).
         func chipBoard(step: Int, center: PlazaChipBoard.Center? = nil) -> PlazaChipBoard {
             let l = L(.ko)
             var hands: [[Int]] = [[12, 13, 14, 27], [4, 30], [8, 19], [5, 22, 23], [9, 31], [16], [24]]
@@ -200,11 +201,12 @@ extension WindowsSelftest {
             let seats = (0..<7).map { i in
                 PlazaChipBoard.Seat(id: "chip\(i)", name: i == 6 ? "Fixture with a long name" : "Fixture \(i)", nameColor: PlazaColor(hex: 0xFF8A80),
                                     mon: TeamMonSummary(speciesID: 25 + i, isShiny: false, form: nil, speciesName: nil, gender: nil), chips: 7 - i % 3,
-                                    cards: hands[i], score: PlazaChip.score(cards: hands[i], chips: 7 - i % 3), state: .playing)
+                                    cards: hands[i], score: PlazaChip.score(cards: hands[i] + (i == 0 ? [26] : []), chips: 7 - i % 3), state: .playing,
+                                    hidden: i == 0 ? .shown(26) : .faceDown)
             }
             let pot = 3 + step % 3
             return PlazaChipBoard(seats: seats, center: center ?? .playing(card: 21, pot: pot, deckLeft: 11, guide: l.plazaChipMyTurn, event: nil), turn: 0, bar: PlazaTableBar.make(left: 11),
-                                  mine: PlazaChipBoard.Mine(canPass: true, pot: pot, scoreIfTaken: PlazaChip.score(cards: hands[0] + [21], chips: 7 + pot)), chatOpen: false, note: nil,
+                                  mine: PlazaChipBoard.Mine(canPass: true, pot: pot, scoreIfTaken: PlazaChip.score(cards: hands[0] + [26, 21], chips: 7 + pot)), chatOpen: false, note: nil,
                                   step: step, last: step > 0 ? PlazaChipBoard.Last(seat: taker, take: true, chips: pot, step: step) : nil)
         }
         // The fixture opens the table as a game does, so the controller suppresses what the berry table's open suppresses (the chat log, the minimap, the
@@ -223,6 +225,28 @@ extension WindowsSelftest {
             r.add("plaza.chipCost", true, "FIXTURE 7-seat board, mean of 100 renders after a step +1: \(pText(spent * 10)) ms (a report, not a budget)")
         } else {
             r.add("plaza.chipCost", false, "the controller's HUD has no chip table panel")
+        }
+        // The same table at the result (a FIXTURE board): every seat's hidden card is turned up in its hand, and each rank line ends with it.
+        do {
+            let l = L(.ko)
+            let turnedUp = [26, 3, 10, 33, 32, 15, 25]
+            var revealed = chipBoard(step: 0)
+            var ranks: [String] = []
+            for i in revealed.seats.indices {
+                let seat = revealed.seats[i]
+                let score = PlazaChip.score(cards: seat.cards + [turnedUp[i]], chips: seat.chips)
+                revealed.seats[i].hidden = .shown(turnedUp[i])
+                revealed.seats[i].score = score
+                ranks.append(l.plazaChipResultLine(name: seat.name, cards: score + seat.chips, chips: seat.chips, score: score, hidden: turnedUp[i]))
+            }
+            revealed.center = .result(lines: [l.plazaChipWinner(nickname: revealed.seats[1].name)] + ranks + [l.plazaChipRemoved([6, 29]), l.plazaChipCloseHint])
+            revealed.turn = nil
+            revealed.bar = nil
+            revealed.mine = nil
+            c.setChipBoardForTesting(revealed)
+            await expect("chip pass result with the hidden cards turned up", present: [.chipTable], png: "plaza-chip-hidden.png")
+            c.setChipBoardForTesting(chipBoard(step: 0))   // the table in play again, as the report below found it before this capture
+            await pumpPanels(0.3)
         }
         hud.suppressed = []   // the invitation, the roster line and the banner below are what the next capture is about
         // The game's name in its places at 600x372 (a report with two captures): the invitation, the roster line and the result banner come together in
