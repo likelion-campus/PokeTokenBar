@@ -178,6 +178,7 @@ import CoreText
         var pickedPicture = true
         var chat: Chat = .none
         var scale: CGFloat = 2
+        var look: PlazaChip.Shows.HiddenLook?
         enum Chat { case none, closed, open }
     }
 
@@ -270,6 +271,7 @@ import CoreText
         let chat = PlazaTableChatModel()
         let clock = PlazaAnimationClock(interval: 1.0 / 30, schedule: { _, _ in {} })
         let panel = PlazaChipTablePanel(model: model, chat: chat, icons: s.pictures ? env.icons : env.none, reduceMotion: { true }, clock: clock)
+        if let look = s.look { panel.hiddenLook = look }
         var panels: [any PlazaPanel] = [panel]
         var lines = 0
         let hud: PlazaHUD
@@ -646,6 +648,66 @@ import CoreText
             }
         }
         try page.finish(to: out.appendingPathComponent("chip-4-picked-chip.png"))
+    }
+
+    // MARK: hidden card looks
+
+    /// Five seats with hidden cards: in play mine shows (28, next to my 27, so it is grey; my 22 is next to the card in the middle) and the others lie
+    /// face down (seat 1 has taken nothing, seat 2 has many cards); at the result every one shows.
+    private func hiddenBoard(result: Bool) -> PlazaChipBoard {
+        var b = board(5, result ? .result : .early)
+        b.seats[4].name = Self.people[4].name
+        let mineHidden = [28, 6, 10, 34, 3]
+        var hands: [[Int]] = [[12, 13, 14, 22, 27], [], [5, 7, 9, 11, 15, 17, 19, 24, 26], [8, 31], [4, 30, 33]]
+        if result { hands[1] = [16, 18] }
+        for i in b.seats.indices {
+            b.seats[i].cards = hands[i]
+            b.seats[i].hidden = result || i == 0 ? .shown(mineHidden[i]) : .faceDown
+            b.seats[i].score = PlazaChip.score(cards: hands[i] + (b.seats[i].hidden.map { h -> [Int] in if case .shown(let n) = h { return [n] } else { return [] } } ?? []), chips: b.seats[i].chips)
+        }
+        if !result { b.mine = PlazaChipBoard.Mine(canPass: true, pot: 3, scoreIfTaken: PlazaChip.score(cards: hands[0] + [28, 21], chips: b.seats[0].chips + 3)) }
+        return b
+    }
+
+    /// `hidden-looks.png`: the three looks of the hidden card, each in play and at the result, with the hands zoomed.
+    func testWriteHiddenLooks() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["PTB_PLAZA_HUD_OUT"] else { throw XCTSkip("PTB_PLAZA_HUD_OUT not set") }
+        let out = URL(fileURLWithPath: dir)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let map = try XCTUnwrap(PlatformPlaza.tileSheet().map { PlazaTileArt.mapImage(PlazaMapData.map, sheet: $0, tallGrass: nil) })
+        let env = Env(map: map)
+        for p in Self.people { _ = await env.icons.sprite(speciesID: p.species, shiny: false, form: nil) }
+        let gap = 24
+        let page = Page(width: 2000)
+        header(page, "싫어요, 아니 좋아요 · 숨긴 카드 모양 후보 (샘플 데이터)", [sampleNote,
+            "왼쪽: 한 판 중(나는 숨긴 카드 28이 보이고 27 옆이라 회색, 22는 가운데 카드 21 옆이라 금테). 오른쪽: 결과(모두 공개). 아래 확대: 내 손 · 2번 자리(가져간 카드 없음) · 3번 자리(카드 많음)."])
+        for (n, look) in [(1, PlazaChip.Shows.HiddenLook.slate), (2, .violet), (3, .caption)] {
+            page.text("\(n)번 \(look)", x: gap, y: page.y, size: 36, color: gold)
+            page.y += 50
+            let play = try await render(Spec(viewport: wide, board: hiddenBoard(result: false), look: look), env: env)
+            let over = try await render(Spec(viewport: wide, board: hiddenBoard(result: true), look: look), env: env)
+            var rowH = put(page, play, x: gap, y: page.y, zoom: 1, label: "\(n)번 · 한 판 중")
+            rowH = max(rowH, put(page, over, x: gap + 960 + gap, y: page.y, zoom: 1, label: "\(n)번 · 결과"))
+            page.y += rowH + 8
+            for (label, r) in [("한 판 중", play), ("결과", over)] {
+                guard let layout = r.placed.layout else { continue }
+                var x = gap, zoomH = 0
+                for seat in [0, 1, 2] {
+                    guard let image = crop(r, layout.seats[seat].hand.insetBy(dx: -4, dy: -4)) else { continue }
+                    let w = Int(CGFloat(image.width) / r.scale * 3), h = Int(CGFloat(image.height) / r.scale * 3)
+                    page.text("\(label) · 자리 \(seat)", x: x, y: page.y, size: 16, color: grey)
+                    page.image(image, x: x, y: page.y + 22, w: w, h: h)
+                    x += w + gap
+                    zoomH = max(zoomH, h + 22)
+                }
+                page.y += zoomH + 10
+            }
+            page.y += 20
+            notes.append("hidden look \(look): play issues \(play.issues.map(\.what)), result issues \(over.issues.map(\.what))")
+        }
+        try page.finish(to: out.appendingPathComponent("hidden-looks.png"))
+        try notes.joined(separator: "\n").write(to: out.appendingPathComponent("hidden-looks.txt"), atomically: true, encoding: .utf8)
+        print("CHIP hidden looks written to \(out.path)")
     }
 
     // MARK: entry

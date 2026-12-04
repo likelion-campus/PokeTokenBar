@@ -339,6 +339,10 @@ struct PlazaChipPiece: Equatable {
     var counts: Bool
     /// The tile holds the number next to the card in the middle (a card one off it is worth more to its holder): the gold rim.
     var rim: Bool
+    /// The tile holds the seat's hidden card (a shown one): it carries the hidden mark.
+    var hidden = false
+    /// The seat's hidden card lying face down: no number, no cards, never grey or rimmed.
+    var faceDown = false
 }
 
 enum PlazaChipHand {
@@ -350,31 +354,45 @@ enum PlazaChipHand {
         var counts: Bool
         var rim: Bool
         var startsRun: Bool
+        var hidden = false
+        var faceDown = false
     }
 
     /// The cards' tiles inside `area`, ascending: a run side by side (only its lowest counts), at most `maxRows` rows. When they do not fit,
     /// each run becomes one tile "12–14" (`PlazaChip.Shows.compressRuns`), then the tiles shrink by `shrinkStep` down to `minTileScale`
     /// (a tile is never narrower than its label plus 4), and last the tiles that still do not fit give way to one "+n" tile for the cards left
-    /// out. `mine` (my own hand) tries every card as its own tile first, shrinking the tiles, and folds runs only after that. Rows are centred in the area; `measure` is the width of a label in the tile's font.
-    static func arrange(_ cards: [Int], current: Int?, in area: CGRect, tile: CGSize, mine: Bool = false, minHeight: CGFloat = 0, measure: (String) -> CGFloat) -> [PlazaChipPiece] {
+    /// out. The seat's hidden card (`hidden`): a shown one is arranged with the cards (it joins runs, folds, greys and rims like any card, its tile marked
+    /// `hidden`); a face-down one is one more tile, first, "?", outside every run, and the last to give way. `mine` (my own hand) tries every card as its own tile first, shrinking the tiles, and folds runs only after that. Rows are centred in the area; `measure` is the width of a label in the tile's font.
+    static func arrange(_ cards: [Int], current: Int?, in area: CGRect, tile: CGSize, mine: Bool = false, minHeight: CGFloat = 0,
+                        hidden: PlazaChipBoard.Seat.Hidden? = nil, measure: (String) -> CGFloat) -> [PlazaChipPiece] {
+        var shownHidden: Int?
+        var faceDown = false
+        switch hidden {
+        case .shown(let n)?: shownHidden = n
+        case .faceDown?: faceDown = true
+        case nil: break
+        }
+        let cards = cards + (shownHidden.map { [$0] } ?? [])
         let runs = PlazaChip.runs(cards)
-        guard !runs.isEmpty else { return [] }
+        guard !runs.isEmpty || faceDown else { return [] }
         let l = L(.ko)
+        let back = faceDown ? [Item(label: "?", cards: [], counts: true, rim: false, startsRun: true, faceDown: true)] : []
         func rimmed(_ held: [Int]) -> Bool {
             guard PlazaChip.Shows.neighbourRim, let current else { return false }
             return held.contains { abs($0 - current) == 1 }
         }
-        let separate = runs.flatMap { run in
-            run.enumerated().map { Item(label: "\($1)", cards: [$1], counts: $0 == 0, rim: rimmed([$1]), startsRun: $0 == 0) }
+        let separate = back + runs.flatMap { run in
+            run.enumerated().map { Item(label: "\($1)", cards: [$1], counts: $0 == 0, rim: rimmed([$1]), startsRun: $0 == 0, hidden: $1 == shownHidden) }
         }
         if let pieces = flow(separate, in: area, tile: tile, scale: 1, minHeight: minHeight, measure: measure) { return pieces }
         if mine {
             // My cards, in this order: every card its own tile with the gaps tightening and the tiles narrowing (never shorter: the number
             // must fit), then runs folded into "a–b" tiles the same way, then a third row where the area's height allows, and last "+n" for the
             // highest cards (it still carries them).
-            let foldedMine = runs.map { run in Item(label: run.count == 1 ? "\(run[0])" : l.plazaChipRun(from: run[0], to: run[run.count - 1]), cards: run, counts: true, rim: rimmed(run), startsRun: true) }
+            let foldedMine = runs.map { run in Item(label: run.count == 1 ? "\(run[0])" : l.plazaChipRun(from: run[0], to: run[run.count - 1]), cards: run, counts: true, rim: rimmed(run), startsRun: true, hidden: shownHidden.map { run.contains($0) } ?? false) }
+            let foldedMineAll = back + foldedMine
             for rows in [maxRows, maxRows + 1] {
-                for items in [separate, foldedMine] {
+                for items in [separate, foldedMineAll] {
                     var scale: CGFloat = 1
                     while true {
                         if let pieces = flow(items, in: area, tile: tile, scale: scale, heightScale: 1, maxRows: rows, minHeight: minHeight, measure: measure) { return pieces }
@@ -383,15 +401,17 @@ enum PlazaChipHand {
                     }
                 }
             }
-            for kept in stride(from: foldedMine.count - 1, through: 0, by: -1) {
-                let left = foldedMine[kept...].flatMap(\.cards)
-                let more = Item(label: l.plazaChipMore(left.count), cards: left, counts: false, rim: foldedMine[kept...].contains(where: \.rim), startsRun: true)
-                if let pieces = flow(Array(foldedMine[..<kept]) + [more], in: area, tile: tile, scale: minTileScale, heightScale: 1, maxRows: maxRows, minHeight: minHeight, measure: measure) { return pieces }
+            for kept in stride(from: foldedMineAll.count - 1, through: back.count, by: -1) {
+                let left = foldedMineAll[kept...].flatMap(\.cards)
+                let more = Item(label: l.plazaChipMore(left.count), cards: left, counts: false, rim: foldedMineAll[kept...].contains(where: \.rim), startsRun: true,
+                                hidden: foldedMineAll[kept...].contains(where: \.hidden))
+                if let pieces = flow(Array(foldedMineAll[..<kept]) + [more], in: area, tile: tile, scale: minTileScale, heightScale: 1, maxRows: maxRows, minHeight: minHeight, measure: measure) { return pieces }
             }
-            return [PlazaChipPiece(label: l.plazaChipMore(cards.count), cards: runs.flatMap { $0 }, frame: area, counts: false, rim: false)]
+            return [PlazaChipPiece(label: l.plazaChipMore(cards.count), cards: runs.flatMap { $0 }, frame: area, counts: false, rim: false, hidden: shownHidden != nil)]
         }
-        let folded = runs.map { run in
-            Item(label: run.count == 1 ? "\(run[0])" : l.plazaChipRun(from: run[0], to: run[run.count - 1]), cards: run, counts: true, rim: rimmed(run), startsRun: true)
+        let folded = back + runs.map { run in
+            Item(label: run.count == 1 ? "\(run[0])" : l.plazaChipRun(from: run[0], to: run[run.count - 1]), cards: run, counts: true, rim: rimmed(run), startsRun: true,
+                 hidden: shownHidden.map { run.contains($0) } ?? false)
         }
         let items = PlazaChip.Shows.compressRuns ? folded : separate
         var scale: CGFloat = 1
@@ -400,13 +420,14 @@ enum PlazaChipHand {
             if scale - shrinkStep < minTileScale - 0.0001 { break }
             scale -= shrinkStep
         }
-        for kept in stride(from: items.count - 1, through: 0, by: -1) {
+        for kept in stride(from: items.count - 1, through: back.count, by: -1) {
             let left = items[kept...].flatMap(\.cards)
-            let more = Item(label: l.plazaChipMore(left.count), cards: left, counts: false, rim: items[kept...].contains(where: \.rim), startsRun: true)
+            let more = Item(label: l.plazaChipMore(left.count), cards: left, counts: false, rim: items[kept...].contains(where: \.rim), startsRun: true,
+                            hidden: items[kept...].contains(where: \.hidden))
             if let pieces = flow(Array(items[..<kept]) + [more], in: area, tile: tile, scale: scale, minHeight: minHeight, measure: measure) { return pieces }
         }
         // No room even for "+n": it takes the whole area.
-        return [PlazaChipPiece(label: l.plazaChipMore(cards.count), cards: runs.flatMap { $0 }, frame: area, counts: false, rim: false)]
+        return [PlazaChipPiece(label: l.plazaChipMore(cards.count), cards: runs.flatMap { $0 }, frame: area, counts: false, rim: false, hidden: shownHidden != nil)]
     }
 
     /// The items in at most `maxRows` rows of tiles `scale` times `tile`, each row centred, the rows centred in `area`; nil when they do not fit.
@@ -439,7 +460,7 @@ enum PlazaChipHand {
             for (k, entry) in row.enumerated() {
                 if k > 0 { x += entry.item.startsRun ? between : inner }
                 pieces.append(PlazaChipPiece(label: entry.item.label, cards: entry.item.cards, frame: CGRect(x: x, y: y, width: entry.width, height: h),
-                                             counts: entry.item.counts, rim: entry.item.rim))
+                                             counts: entry.item.counts, rim: entry.item.rim, hidden: entry.item.hidden, faceDown: entry.item.faceDown))
                 x += entry.width
             }
             y += h + rowGap

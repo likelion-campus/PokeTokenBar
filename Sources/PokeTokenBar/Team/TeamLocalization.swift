@@ -552,7 +552,11 @@ extension L {
     /// My score line when even the two halves do not fit: "33점 → 51점" (nil: "33점").
     func plazaChipMyScoreCompact(now: Int, ifTaken: Int?) -> String { ifTaken.map { "\(now)점 → \($0)점" } ?? "\(now)점" }
     /// `score` nil: an opponent's seat, whose points do not show while the game runs.
-    func plazaChipSeatLabel(name: String, chips: Int, score: Int?) -> String { "\(name) 칩 \(chips)개" + (score.map { " · \($0)점" } ?? "") }
+    func plazaChipSeatLabel(name: String, chips: Int, score: Int?, hidden: String? = nil) -> String {
+        "\(name) 칩 \(chips)개" + (score.map { " · \($0)점" } ?? "") + (hidden.map { " · \($0)" } ?? "")
+    }
+    /// A seat's hidden card for the accessibility label: its number, or nil for one lying face down.
+    func plazaChipHiddenLabel(_ card: Int?) -> String { card.map { "숨긴 카드 \($0)" } ?? "숨긴 카드 1장" }
     func plazaChipCardLabel(card: Int, name: String?, chips: Int) -> String { "가운데 카드 \(card)\(name.map { " \($0)" } ?? "") · 칩 \(chips)개" }
     var plazaChipCountdownNote: String { "내 차례에 ← 넘기기 · → 가져가기" }
     func plazaChipNoChipsTook(nickname: String?) -> String { "\(nickname.map { "\($0)님이 " } ?? "")칩이 없어 가져갔어요" }
@@ -653,7 +657,7 @@ extension L {
         case .bomb: ["폭탄은 몸통박치기(C)로 넘길 수 있어요", "터질 때 들고 있으면 탈락!", "마지막 한 명이 이겨요 · 한 판 1~3분"]
         case .draw: ["돌아가며 한 명씩 무작위 제시어를 그림으로 그려요", "나머지는 한마디(Enter)로 맞혀요 · 맞히면 +10점, 그린 사람 +5점", "그림에 글자·숫자로 정답을 쓰면 반칙! · 한 판 2~12분"]
         case .berry: ["탁자에 보이는 같은 열매가 딱 5개면 스페이스로 종을 쳐요", "가장 먼저 치면 +1점, 잘못 치면 −1점이고 1초 쉬어요", "먼저 5점을 내면 이겨요 · 한 판 1~2분"]
-        case .chip: ["내 차례에 칩 1개를 올리고 넘기거나(←), 가운데 카드를 가져가요(→)", "카드는 숫자만큼 벌점, 칩은 개당 -1점 · 이어진 숫자는 가장 작은 것만 세요", "가져가면 카드 위 칩도 내 것 · 점수가 가장 낮으면 이겨요 · 한 판 4~6분"]
+        case .chip: ["내 차례에 칩 1개를 올리고 넘기거나(←), 가운데 카드를 가져가요(→)", "카드는 숫자만큼 벌점, 칩은 개당 -1점 · 이어진 숫자는 가장 작은 것만 세요", "숨긴 카드 1장도 벌점(끝에 공개) · 점수가 가장 낮으면 이겨요 · 한 판 4~6분"]
         case .auction: ["점수 카드를 걸고 모두 1~15 카드를 몰래 한 장씩 내요", "플러스는 가장 큰 수, 마이너스는 가장 작은 수가 가져가요", "같은 수끼리는 꽝 · 점수가 가장 높으면 이겨요 · 한 판 2~4분"]
         }
     }

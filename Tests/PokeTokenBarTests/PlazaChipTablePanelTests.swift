@@ -240,6 +240,56 @@ final class PlazaChipTablePanelTests: XCTestCase {
         }
     }
 
+    /// A hidden card on every seat (mine shown and the others face down in play, all shown at the result): nothing overlaps or is cut at any
+    /// size, every face-down seat draws its "?" tile, and the seat labels say what is known of the card.
+    func testHiddenCardsNeverOverlapAndTheSeatLabelsSayThem() async throws {
+        for viewport in sweepViewports {
+            for (engine, graphics) in engines() {
+                for n in 2...7 {
+                    for over in [false, true] {
+                        var cases: [(String, [[Int]])] = [("early", Self.hands("early", seats: n)), ("late", Self.hands("late", seats: n)), ("none", Array(repeating: [], count: n))]
+                        for held in 0..<n { cases.append(("worst in \(held)", Self.hands("worst", seats: n, held: held))) }
+                        for (kind, hands) in cases {
+                            let tag = "\(Int(viewport.width))x\(Int(viewport.height)) \(engine) n=\(n) \(over ? "result" : "play") \(kind)"
+                            var board = Self.board(seats: n, hands: hands, center: over ? .result(lines: ["공동 1등", "끝"]) : nil)
+                            for i in board.seats.indices {
+                                let free = (3...35).filter { !hands[i].contains($0) }
+                                board.seats[i].hidden = over || i == 0 ? .shown(free[free.count / 3]) : .faceDown
+                            }
+                            let r = Rig(viewport: viewport, scale: 2, board: board)
+                            let drawing = r.panel.render(scale: 2, viewport: viewport, graphics: graphics)
+                            let placed = r.panel.placed
+                            XCTAssertEqual(overlaps(placed.items), [], tag)
+                            let window = CGRect(origin: .zero, size: viewport)
+                            for item in placed.items {
+                                XCTAssertTrue(PlazaTestGeometry.inside(item.frame, window), "\(tag): \(item.kind) \(item.text) \(item.frame) leaves the window")
+                                XCTAssertGreaterThanOrEqual(item.frame.width + 0.01, item.textWidth, "\(tag): \(item.kind) \(item.text) is wider than its frame")
+                            }
+                            for (i, seat) in board.seats.enumerated() {
+                                let faceDown = seat.hidden == .faceDown
+                                XCTAssertEqual(placed.items.contains { $0.kind == .tile && $0.seat == i && $0.text == "?" }, faceDown, "\(tag): seat \(i) draws its face-down tile")
+                                let label = try XCTUnwrap(drawing.accessibility.first { $0.key == seat.id }?.label, tag)
+                                switch seat.hidden {
+                                case .faceDown?: XCTAssertTrue(label.hasSuffix(" · 숨긴 카드 1장"), "\(tag): \(label)")
+                                case .shown(let card)?: XCTAssertTrue(label.hasSuffix(" · 숨긴 카드 \(card)"), "\(tag): \(label)")
+                                case nil: XCTFail(tag)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func testASeatWithoutAHiddenCardKeepsItsOldLabel() async throws {
+        let r = Rig(viewport: wide, board: Self.board(seats: 3))
+        let drawing = r.panel.render(scale: 2, viewport: wide, graphics: PlatformPlaza.graphics)
+        let seat = try XCTUnwrap(r.model.board?.seats[1])
+        XCTAssertEqual(drawing.accessibility.first { $0.key == seat.id }?.label, L(.ko).plazaChipSeatLabel(name: seat.name, chips: seat.chips, score: nil))
+        XCTAssertEqual(r.panel.placed.items.filter { $0.text == "?" }.count, 0)
+    }
+
     /// An away or a left seat says so in words, whole and inside its seat box, with its chip count whole beside or above it, at every size.
     func testAwayAndLeftSeatsKeepTheirWords() async throws {
         let l = L(.ko)
