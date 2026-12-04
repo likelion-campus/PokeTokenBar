@@ -34,10 +34,13 @@ final class PlazaBerryEngineTests: XCTestCase {
 
         var base: Double { origin + Double(ticks) / 10 }
 
-        init(_ ids: [String], skew: [String: Double] = [:], seed: UInt64 = 7) {
+        /// `seatsByID`: the host seats the players by id, as the rule tests below read them ("a" is seat 0). The lock's own draw is
+        /// `PlazaGameTests` and the tests here that pass false.
+        init(_ ids: [String], skew: [String: Double] = [:], seed: UInt64 = 7, seatsByID: Bool = true) {
             engines = Dictionary(uniqueKeysWithValues: ids.map { id in
                 var e = PlazaGameEngine(me: id)
                 e.makeSeed = { seed }
+                if seatsByID { e.drawPlayers = { joiners, _ in joiners.sorted() } }
                 return (id, e)
             })
             self.skew = skew
@@ -253,11 +256,32 @@ final class PlazaBerryEngineTests: XCTestCase {
         XCTAssertEqual(Set(room.live.map { room[$0].state }).count, 1)
     }
 
-    func testNineAnswersLockTheFirstEightByID() {
-        var room = Room(["a", "b", "c", "d", "e", "f", "g", "h", "i"])
+    /// Nine pressed at the same moment: eight are drawn from the seed and sit in the drawn order (before 2026-12-04 the eight smallest
+    /// ids, in id order, every game).
+    func testNineAnswersLockEightDrawnFromTheSeed() {
+        let ids = ["a", "b", "c", "d", "e", "f", "g", "h", "i"]
+        var room = Room(ids, seed: 7, seatsByID: false)
         room.start(host: "c")
-        XCTAssertEqual(room["c"].state?.players, ["a", "b", "c", "d", "e", "f", "g", "h"])
+        let players = room["c"].state?.players
+        XCTAssertEqual(players, Array(PlazaGame.drawn(ids, seed: 7).prefix(8)))
+        XCTAssertNotEqual(players, players?.sorted(), "test precondition: seed 7 does not happen to draw the id order")
+        XCTAssertEqual(room["a"].state?.players, players, "a teammate keeps the host's order")
         XCTAssertEqual(room["c"].state?.berry?.scores.count, 8)
+    }
+
+    /// The first card is turned by seat 0, and seat 0 is whoever the draw put there: over 30 games of the same three, each of them.
+    func testTheFirstFlipIsNotAlwaysTheSmallestID() {
+        var first: Set<String> = []
+        for seed in UInt64(1)...30 {
+            var room = Room(["a", "b", "c"], seed: seed, seatsByID: false)
+            let lock = room.start()
+            room.run(to: lock + PlazaGame.countdownSeconds + 0.4)
+            guard let s = room.dealt, let seat = s.berry?.flips.first else { return XCTFail("seed \(seed): no card was turned") }
+            XCTAssertEqual(seat, 0, "seed \(seed): seat 0 turns first")
+            XCTAssertEqual(s.players, PlazaGame.drawn(["a", "b", "c"], seed: seed))
+            first.insert(s.players[seat])
+        }
+        XCTAssertEqual(first, ["a", "b", "c"])
     }
 
     // MARK: - The judging window
