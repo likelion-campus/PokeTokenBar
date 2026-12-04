@@ -247,8 +247,8 @@ final class PlazaChipTablePanelTests: XCTestCase {
             for (engine, graphics) in engines() {
                 for n in 2...7 {
                     for over in [false, true] {
-                        var cases: [(String, [[Int]])] = [("early", Self.hands("early", seats: n)), ("late", Self.hands("late", seats: n)), ("none", Array(repeating: [], count: n))]
-                        for held in 0..<n { cases.append(("worst in \(held)", Self.hands("worst", seats: n, held: held))) }
+                        // Three hands a board: the layout sweep has every hand in every seat; each render here is slow on Windows.
+                        let cases: [(String, [[Int]])] = [("late", Self.hands("late", seats: n)), ("worst", Self.hands("worst", seats: n, held: n - 1)), ("none", Array(repeating: [], count: n))]
                         for (kind, hands) in cases {
                             let tag = "\(Int(viewport.width))x\(Int(viewport.height)) \(engine) n=\(n) \(over ? "result" : "play") \(kind)"
                             var board = Self.board(seats: n, hands: hands, center: over ? .result(lines: ["공동 1등", "끝"]) : nil)
@@ -280,6 +280,26 @@ final class PlazaChipTablePanelTests: XCTestCase {
                 }
             }
         }
+    }
+
+    /// The hand's picture is keyed by what is drawn: the same tiles (labels and frames) with a card marked hidden, or taken, draw differently.
+    func testTheHandPictureChangesWithTheHiddenMark() async throws {
+        let hand = [12, 13, 14, 27, 28]
+        let r = Rig(viewport: wide, board: Self.board(seats: 3, hands: [hand, [], []]))
+        func handImage(_ board: Board) throws -> ObjectIdentifier {
+            r.model.board = board
+            let drawing = r.panel.render(scale: 2, viewport: wide, graphics: PlatformPlaza.graphics)
+            let area = try XCTUnwrap(r.panel.placed.layout?.seats[0].hand)
+            let images: [ObjectIdentifier] = drawing.layers.compactMap { if case .image(let image, let frame) = $0, frame == area { ObjectIdentifier(image) } else { nil } }
+            return try XCTUnwrap(images.first)
+        }
+        let taken = try handImage(Self.board(seats: 3, hands: [hand, [], []]))
+        let tiles = r.panel.placed.items.filter { $0.kind == .tile && $0.seat == 0 }.map { "\($0.text) \($0.frame)" }
+        var marked = Self.board(seats: 3, hands: [[12, 13, 14, 27], [], []])
+        marked.seats[0].hidden = .shown(28)
+        let shown = try handImage(marked)
+        XCTAssertEqual(r.panel.placed.items.filter { $0.kind == .tile && $0.seat == 0 }.map { "\($0.text) \($0.frame)" }, tiles, "same labels and frames")
+        XCTAssertNotEqual(shown, taken, "the marked tile draws a new picture")
     }
 
     func testASeatWithoutAHiddenCardKeepsItsOldLabel() async throws {
