@@ -690,7 +690,22 @@ struct PlazaChipBoard: Equatable {
         case .playing: return
         }
         let name = l.plazaChipGameName
-        let laid = PlazaTablePlate.lay(head: name, content, in: layout.result, u: s.u, scale: s.scale, text: s.tt)
+        func lay(_ content: PlazaTablePlate.Content) -> PlazaTablePlate.Laid {
+            PlazaTablePlate.lay(head: name, content, in: layout.result, u: s.u, scale: s.scale, text: s.tt)
+        }
+        var laid = lay(content)
+        // A rank line with its hidden-card suffix that wraps or is shed gives the suffix up before any rank is lost (a rank without it beats none).
+        if case .result(let lines) = board.center {
+            let suffixed = lines.indices.filter { Self.withoutHiddenSuffix(lines[$0]) != nil }
+            func hurt(_ laid: PlazaTablePlate.Laid) -> Set<Int> { Set(suffixed.filter { i in laid.rows.filter { $0.group == i }.count != 1 }) }
+            var cut = hurt(laid)
+            while !cut.isEmpty {
+                laid = lay(.result(lines.enumerated().map { cut.contains($0) ? Self.withoutHiddenSuffix($1) ?? $1 : $1 }))
+                let more = hurt(laid).subtracting(cut)
+                if more.isEmpty { break }
+                cut.formUnion(more)
+            }
+        }
         guard !laid.isEmpty else { return }
         let plate = laid.plate, platePad = laid.pad, innerW = laid.innerWidth
         s.placed.plate = plate
@@ -706,6 +721,12 @@ struct PlazaChipBoard: Equatable {
             guard let first = indices.first, let last = indices.last else { continue }
             s.access.append(PlazaAccessibilityItem(frame: laid.rows[first].frame.union(laid.rows[last].frame).offsetBy(dx: plate.minX, dy: plate.minY), role: .staticText, label: laid.groupTexts[g]))
         }
+    }
+
+    /// A result line without its " · 숨김 24" tail, nil when it has none.
+    static func withoutHiddenSuffix(_ line: String) -> String? {
+        guard let r = line.range(of: " · 숨김 ", options: .backwards), !line[r.upperBound...].isEmpty, line[r.upperBound...].allSatisfy(\.isNumber) else { return nil }
+        return String(line[..<r.lowerBound])
     }
 
     // MARK: seats and hands

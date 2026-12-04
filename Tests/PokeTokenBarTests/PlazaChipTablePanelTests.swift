@@ -929,6 +929,36 @@ final class PlazaChipTablePanelTests: XCTestCase {
         }
     }
 
+    /// The hidden-card suffix on the rank lines never costs a rank: at 7 seats and names of 2 and 6 characters every viewport and both text engines
+    /// draw as many whole rank lines as the same lines without the suffix, and the real engine draws all seven with it.
+    func testTheHiddenSuffixNeverCostsARankLine() async throws {
+        let l = L(.ko)
+        for viewport in sweepViewports {
+            for scale: CGFloat in [1, 2] {
+                for (engine, graphics) in engines() {
+                    for length in [2, 6] {
+                        let name = String(repeating: "가", count: length)
+                        func rank(_ suffix: Bool) throws -> (ranks: Int, wrapped: Bool, suffixes: Int) {
+                            var lines = [l.plazaChipWinner(nickname: name)]
+                            for _ in 0..<7 { lines.append(l.plazaChipResultLine(name: name, cards: 31, chips: 9, score: 22, hidden: suffix ? 24 : nil)) }
+                            lines += [l.plazaChipRemoved([4, 9]), l.plazaChipCloseHint]
+                            let r = Rig(viewport: viewport, scale: scale, board: Self.board(seats: 7, turn: nil, mine: nil, bar: nil, center: .result(lines: lines)))
+                            let drawing = r.panel.render(scale: scale, viewport: viewport, graphics: graphics)
+                            let ranks = drawing.accessibility.filter { $0.label.contains(" = ") }
+                            let rows = r.panel.placed.items.filter { $0.kind == .plateRow && $0.text.contains("카드") }
+                            return (ranks.count, rows.count != ranks.count, ranks.filter { $0.label.contains(" · 숨김 24") }.count)
+                        }
+                        let tag = "\(Int(viewport.width)) @\(scale) \(engine) name \(length)"
+                        let base = try rank(false), with = try rank(true)
+                        XCTAssertEqual(with.ranks, base.ranks, "the suffix costs a rank: \(tag)")
+                        XCTAssertEqual(with.wrapped, base.wrapped, "the suffix makes a rank wrap: \(tag)")
+                        if engine == "real", length == 6 { XCTAssertEqual(with.suffixes, 7, "all seven keep their suffix: \(tag)") }
+                    }
+                }
+            }
+        }
+    }
+
     /// The plate is as big as its content, not as big as the middle: a short result at 960x640 takes less than the room it may have.
     func testThePlateIsAsBigAsItsContent() async throws {
         let lines = ["하늘님이 이겼어요!", "1등 하늘 카드 31 - 칩 9 = 22점", "스페이스나 Esc로 닫기"]

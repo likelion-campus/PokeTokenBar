@@ -570,7 +570,7 @@ extension L {
     func plazaChipTimedOut(nickname: String?) -> String { nickname.map { "\($0)님 시간 초과 · 대신 넘겼어요" } ?? "시간이 지나 대신 넘겼어요" }
     /// `hidden`: the seat's hidden card, already counted in `cards`; nil in a game without them.
     func plazaChipResultLine(name: String, cards: Int, chips: Int, score: Int, hidden: Int? = nil) -> String {
-        "\(name) 카드 \(cards) - 칩 \(chips) = \(score)점" + (hidden.map { " · 숨긴 카드 \($0)" } ?? "")
+        "\(name) 카드 \(cards) - 칩 \(chips) = \(score)점" + (hidden.map { " · 숨김 \($0)" } ?? "")
     }
     func plazaChipResultLeft(name: String) -> String { "\(name) 나감" }
     func plazaChipRemoved(_ cards: [Int]) -> String { "빠진 카드 \(cards.map(String.init).joined(separator: " · "))" }
