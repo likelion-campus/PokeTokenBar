@@ -1102,7 +1102,7 @@ final class PlazaChipControllerTests: XCTestCase {
         let s = try XCTUnwrap(w.c.gameState)
         let hidden = PlazaChip.hiddenCards(s)
         XCTAssertEqual(s.players, ["a-host", "m-me", "z-last"], "test precondition: I am seat 1")
-        XCTAssertEqual(hidden.count, 3)
+        guard hidden.count == 3 else { return XCTFail("the host dealt no hidden cards: \(hidden)") }
         let chips = PlazaChip.startingChips(players: 3)
         let board = try XCTUnwrap(w.c.chipBoard)
         XCTAssertEqual(board.seats.map(\.hidden), [.shown(hidden[1]), .faceDown, .faceDown])
@@ -1121,6 +1121,7 @@ final class PlazaChipControllerTests: XCTestCase {
         await endGame(w, takers: [1, 1, 2, 0], chips: [10, 13, 10])
         let s = try XCTUnwrap(w.c.gameState)
         let hidden = PlazaChip.hiddenCards(s), hands = PlazaChip.hands(s)
+        guard hidden.count == 3 else { return XCTFail("the host dealt no hidden cards: \(hidden)") }
         let board = try XCTUnwrap(w.c.chipBoard)
         XCTAssertEqual(board.seats.map(\.hidden), [.shown(hidden[1]), .shown(hidden[2]), .shown(hidden[0])])
         XCTAssertEqual(board.seats.map(\.score), [1, 2, 0].map { PlazaChip.score(cards: hands[$0] + [hidden[$0]], chips: [10, 13, 10][$0]) })
