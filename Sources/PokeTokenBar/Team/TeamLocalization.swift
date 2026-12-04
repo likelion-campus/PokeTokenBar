@@ -552,7 +552,11 @@ extension L {
     /// My score line when even the two halves do not fit: "33점 → 51점" (nil: "33점").
     func plazaChipMyScoreCompact(now: Int, ifTaken: Int?) -> String { ifTaken.map { "\(now)점 → \($0)점" } ?? "\(now)점" }
     /// `score` nil: an opponent's seat, whose points do not show while the game runs.
-    func plazaChipSeatLabel(name: String, chips: Int, score: Int?) -> String { "\(name) 칩 \(chips)개" + (score.map { " · \($0)점" } ?? "") }
+    func plazaChipSeatLabel(name: String, chips: Int, score: Int?, hidden: String? = nil) -> String {
+        "\(name) 칩 \(chips)개" + (score.map { " · \($0)점" } ?? "") + (hidden.map { " · \($0)" } ?? "")
+    }
+    /// A seat's hidden card for the accessibility label: its number, or nil for one lying face down.
+    func plazaChipHiddenLabel(_ card: Int?) -> String { card.map { "숨긴 카드 \($0)" } ?? "숨긴 카드 1장" }
     func plazaChipCardLabel(card: Int, name: String?, chips: Int) -> String { "가운데 카드 \(card)\(name.map { " \($0)" } ?? "") · 칩 \(chips)개" }
     var plazaChipCountdownNote: String { "내 차례에 ← 넘기기 · → 가져가기" }
     func plazaChipNoChipsTook(nickname: String?) -> String { "\(nickname.map { "\($0)님이 " } ?? "")칩이 없어 가져갔어요" }
@@ -564,7 +568,18 @@ extension L {
         "\(nickname.map { "\($0)님이 " } ?? "내가 ")\(card) 가져갔어요 · 칩 +\(chips)"
     }
     func plazaChipTimedOut(nickname: String?) -> String { nickname.map { "\($0)님 시간 초과 · 대신 넘겼어요" } ?? "시간이 지나 대신 넘겼어요" }
-    func plazaChipResultLine(name: String, cards: Int, chips: Int, score: Int) -> String { "\(name) 카드 \(cards) - 칩 \(chips) = \(score)점" }
+    /// `hidden`: the seat's hidden card, already counted in `cards`; nil in a game without them.
+    func plazaChipResultLine(name: String, cards: Int, chips: Int, score: Int, hidden: Int? = nil) -> String {
+        "\(name) 카드 \(cards) - 칩 \(chips) = \(score)점" + (hidden.map { "\(plazaChipResultHiddenMark)\($0)" } ?? "")
+    }
+    /// What comes before the hidden card's number at the end of a result line.
+    var plazaChipResultHiddenMark: String { " · 숨김 " }
+    /// A result line without its hidden card's tail (the plate drops it when the line has no room); nil when the line has none.
+    func plazaChipResultLineWithoutHidden(_ line: String) -> String? {
+        guard let r = line.range(of: plazaChipResultHiddenMark, options: .backwards), !line[r.upperBound...].isEmpty,
+              line[r.upperBound...].allSatisfy(\.isNumber) else { return nil }
+        return String(line[..<r.lowerBound])
+    }
     func plazaChipResultLeft(name: String) -> String { "\(name) 나감" }
     func plazaChipRemoved(_ cards: [Int]) -> String { "빠진 카드 \(cards.map(String.init).joined(separator: " · "))" }
     func plazaChipWinner(nickname: String?) -> String { nickname.map { "\($0)님이 이겼어요!" } ?? "내가 이겼어요!" }
@@ -645,12 +660,16 @@ extension L {
     /// The roster line for a teammate who is not at the table. `cardsLeft` is the deck's count as the table shows it; nil for a copy that has no payload.
     func plazaAuctionStatus(cardsLeft: Int?) -> String { "\(plazaAuctionGameName) 진행 중" + (cardsLeft.map { " · \(plazaAuctionDeckLeft($0))" } ?? "") }
     var plazaGameUnknownName: String { "새 미니게임" }
+    /// A game's name by its kind on the wire: an older host's chip pass is still chip pass, a kind this version does not know is a new game.
+    func plazaGameName(ofKind raw: String) -> String {
+        PlazaGameKind(rawValue: raw).map(plazaGameName) ?? (raw == PlazaGameKind.legacyChip ? plazaChipGameName : plazaGameUnknownName)
+    }
     func plazaGameRules(_ kind: PlazaGameKind) -> [String] {
         switch kind {
         case .bomb: ["폭탄은 몸통박치기(C)로 넘길 수 있어요", "터질 때 들고 있으면 탈락!", "마지막 한 명이 이겨요 · 한 판 1~3분"]
         case .draw: ["돌아가며 한 명씩 무작위 제시어를 그림으로 그려요", "나머지는 한마디(Enter)로 맞혀요 · 맞히면 +10점, 그린 사람 +5점", "그림에 글자·숫자로 정답을 쓰면 반칙! · 한 판 2~12분"]
         case .berry: ["탁자에 보이는 같은 열매가 딱 5개면 스페이스로 종을 쳐요", "가장 먼저 치면 +1점, 잘못 치면 −1점이고 1초 쉬어요", "먼저 5점을 내면 이겨요 · 한 판 1~2분"]
-        case .chip: ["내 차례에 칩 1개를 올리고 넘기거나(←), 가운데 카드를 가져가요(→)", "카드는 숫자만큼 벌점, 칩은 개당 -1점 · 이어진 숫자는 가장 작은 것만 세요", "가져가면 카드 위 칩도 내 것 · 점수가 가장 낮으면 이겨요 · 한 판 4~6분"]
+        case .chip: ["내 차례에 칩 1개를 올리고 넘기거나(←), 가운데 카드를 가져가요(→)", "카드는 숫자만큼 벌점, 칩은 개당 -1점 · 이어진 숫자는 가장 작은 것만 세요", "숨긴 카드 1장도 벌점(끝에 공개) · 점수가 가장 낮으면 이겨요 · 한 판 4~6분"]
         case .auction: ["점수 카드를 걸고 모두 1~15 카드를 몰래 한 장씩 내요", "플러스는 가장 큰 수, 마이너스는 가장 작은 수가 가져가요", "같은 수끼리는 꽝 · 점수가 가장 높으면 이겨요 · 한 판 2~4분"]
         }
     }
@@ -694,6 +713,8 @@ extension L {
     var plazaGameJoined: String { "참가했어요!" }
     var plazaGameEggNote: String { "알은 걸을 수 없어 구경만 해요" }
     var plazaGameUpdateNote: String { "앱을 업데이트하면 참가할 수 있어요" }
+    /// The invitation of a game an older version opened, which this version cannot join.
+    var plazaGameHostOutdatedNote: String { "판을 연 사람의 앱이 예전 버전이에요 · 그쪽이 업데이트하면 같이 할 수 있어요" }
     /// 참가자 이름 줄. 셋까지 이름을 적고 나머지는 수로 줄인다.
     func plazaGamePlayers(_ names: [String]) -> String {
         let shown = names.prefix(3).joined(separator: ", ")

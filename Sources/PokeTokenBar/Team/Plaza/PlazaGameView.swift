@@ -77,7 +77,7 @@ struct PlazaGameView: Equatable {
         guard let s = engine.state, let phase = engine.phase(now: now) else { return view }
         let l = L(.ko), t = now.timeIntervalSince1970, me = engine.me
         let kind = PlazaGameKind(rawValue: s.kind)
-        let game = kind.map(l.plazaGameName) ?? l.plazaGameUnknownName
+        let game = l.plazaGameName(ofKind: s.kind)
         let isPlayer = engine.isPlayer
         func nick(_ id: String) -> String { name(id) ?? l.plazaGroupPhotoSomeone }
         if kind == .draw, phase != .recruiting {
@@ -109,7 +109,7 @@ struct PlazaGameView: Equatable {
             let left = max(0, Int((s.opensAt + PlazaGame.recruitSeconds - t).rounded(.up)))
             var card = Card(title: l.plazaGameCardTitle(host: s.host == me ? nil : nick(s.host), game: game), lines: [])
             guard let kind, engine.joinableKind(s.kind) != nil else {
-                card.lines = [l.plazaGameUpdateNote]
+                card.lines = [s.kind == PlazaGameKind.legacyChip ? l.plazaGameHostOutdatedNote : l.plazaGameUpdateNote]
                 card.buttons = [Button(label: l.plazaGameButtonClose, action: "decline")]
                 view.card = card
                 break

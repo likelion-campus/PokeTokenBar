@@ -18,8 +18,12 @@ struct PlazaChipBoard: Equatable {
         /// Cards minus chips, as the rules count them.
         var score: Int
         var state: State
+        /// The seat's hidden card in a game that deals them: mine shows its number from the start, the others' lie face down until the game is
+        /// over, when every one shows. nil in a game without them.
+        var hidden: Hidden? = nil
         /// `away` is the controller's reading of the state's timeouts; the panel only draws what it is told.
         enum State: Equatable { case playing, away, left }
+        enum Hidden: Equatable { case faceDown, shown(Int) }
     }
 
     enum Center: Equatable {
@@ -97,6 +101,8 @@ struct PlazaChipBoard: Equatable {
 
     private static let gold = PlazaTablePlate.gold
     private static let ink = PlazaColor(hex: 0x2A2A2A)
+    /// The hidden card's violet: the owner's pick from the rendered sheet (candidate 2, 2026-12-04), for its tile's top strip and the face-down tile.
+    private static let hiddenViolet = PlazaColor(hex: 0x7B4FC9)
     private static let guideColor = PlazaColor(srgbRed: 41 / 255, green: 88 / 255, blue: 104 / 255, alpha: 0.95)
 
     init(model: PlazaChipModel, chat: PlazaTableChatModel, icons: any PlazaIconSource, art: PlazaChipArt = PlazaChip.art,
@@ -433,6 +439,7 @@ struct PlazaChipBoard: Equatable {
         let pieces: [[PlazaChipPiece]] = board.seats.indices.map { i in
             let font = i == 0 ? s.body : s.small
             return PlazaChipHand.arrange(board.seats[i].cards, current: currentCard, in: layout.seats[i].hand, tile: i == 0 ? layout.myTile : layout.tile, mine: i == 0, minHeight: i == 0 ? layout.myTileMinHeight : layout.tileMinHeight,
+                                         hidden: board.seats[i].hidden,
                                          measure: { s.text.line($0, font: font).width })
         }
         let hidden: (seat: Int, card: Int)? = flyingTake.flatMap { m in m.card.map { (m.seat, $0) } }
@@ -683,7 +690,22 @@ struct PlazaChipBoard: Equatable {
         case .playing: return
         }
         let name = l.plazaChipGameName
-        let laid = PlazaTablePlate.lay(head: name, content, in: layout.result, u: s.u, scale: s.scale, text: s.tt)
+        func lay(_ content: PlazaTablePlate.Content) -> PlazaTablePlate.Laid {
+            PlazaTablePlate.lay(head: name, content, in: layout.result, u: s.u, scale: s.scale, text: s.tt)
+        }
+        var laid = lay(content)
+        // A rank line with its hidden-card suffix that wraps or is shed gives the suffix up before any rank is lost (a rank without it beats none).
+        if case .result(let lines) = board.center {
+            let suffixed = lines.indices.filter { Self.withoutHiddenSuffix(lines[$0]) != nil }
+            func hurt(_ laid: PlazaTablePlate.Laid) -> Set<Int> { Set(suffixed.filter { i in laid.rows.filter { $0.group == i }.count != 1 }) }
+            var cut = hurt(laid)
+            while !cut.isEmpty {
+                laid = lay(.result(lines.enumerated().map { cut.contains($0) ? Self.withoutHiddenSuffix($1) ?? $1 : $1 }))
+                let more = hurt(laid).subtracting(cut)
+                if more.isEmpty { break }
+                cut.formUnion(more)
+            }
+        }
         guard !laid.isEmpty else { return }
         let plate = laid.plate, platePad = laid.pad, innerW = laid.innerWidth
         s.placed.plate = plate
@@ -700,6 +722,9 @@ struct PlazaChipBoard: Equatable {
             s.access.append(PlazaAccessibilityItem(frame: laid.rows[first].frame.union(laid.rows[last].frame).offsetBy(dx: plate.minX, dy: plate.minY), role: .staticText, label: laid.groupTexts[g]))
         }
     }
+
+    /// A result line without its hidden card's tail, nil when it has none.
+    static func withoutHiddenSuffix(_ line: String) -> String? { L(.ko).plazaChipResultLineWithoutHidden(line) }
 
     // MARK: seats and hands
 
@@ -809,32 +834,43 @@ struct PlazaChipBoard: Equatable {
                 }
             }
         }
-        s.access.append(PlazaAccessibilityItem(frame: box, role: .staticText, label: l.plazaChipSeatLabel(name: seat.name, chips: seat.chips, score: i == 0 || PlazaChip.Shows.seatScore ? seat.score : nil), key: seat.id))
+        s.access.append(PlazaAccessibilityItem(frame: box, role: .staticText, label: l.plazaChipSeatLabel(name: seat.name, chips: seat.chips, score: i == 0 || PlazaChip.Shows.seatScore ? seat.score : nil,
+                                                                                          hidden: seat.hidden.map { h in
+                                                                                              switch h {
+                                                                                              case .faceDown: return l.plazaChipHiddenLabel(nil)
+                                                                                              case .shown(let n): return l.plazaChipHiddenLabel(n)
+                                                                                              }
+                                                                                          }), key: seat.id))
     }
 
     /// A hand of number tiles: cream with the number and a bottom band; grey when the number is not counted; a gold rim on a tile next to the card in the middle.
+    /// The hidden card's tile has a violet strip along its top; the face-down tile is violet with "?".
     private func drawHand(_ s: Scene, _ i: Int, pieces: [PlazaChipPiece], layout: PlazaChipTableLayout) {
         guard !pieces.isEmpty else { return }
         let area = layout.seats[i].hand
         let font = i == 0 ? s.body : s.small, metrics = i == 0 ? s.mb : s.ms
         let lineH = (metrics.ascender - metrics.descender).rounded()
-        let signature = pieces.map { "\($0.label)\($0.cards.first ?? 0)\($0.counts)\($0.rim)\($0.frame.minX - area.minX),\($0.frame.minY - area.minY),\($0.frame.size)" }.joined(separator: ";")
+        let signature = pieces.map { "\($0.label)\($0.cards.first ?? 0)\($0.counts)\($0.rim)\($0.hidden)\($0.faceDown)\($0.frame.minX - area.minX),\($0.frame.minY - area.minY),\($0.frame.size)" }.joined(separator: ";")
         s.part("hand \(i == 0) \(signature)", area) { ink in
             for piece in pieces {
                 let r = piece.frame.offsetBy(dx: -area.minX, dy: -area.minY)
                 let radius = max(2, r.height * 0.16), bandH = max(2, (r.height * 0.2).rounded())
+                var faceColor = piece.counts ? PlazaColor(hex: 0xFBF8EF) : PlazaColor(hex: 0xCFD3CF)
+                var bandColor = piece.counts ? PlazaChip.bandColor(piece.cards.first ?? PlazaChip.lowestCard) : PlazaColor(hex: 0x9CA09C)
+                var textColor = piece.counts ? Self.ink : PlazaColor(hex: 0x6B6F6B)
+                if piece.faceDown { faceColor = Self.hiddenViolet; bandColor = PlazaColor(hex: 0x4E2D8F); textColor = .white }
                 ink.canvas.setShadow(PlazaShadow(offset: CGSize(width: 0, height: -0.5), blur: 1.5 * s.scale, color: PlazaColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.5)))
                 ink.fill(r, piece.rim ? Self.gold : PlazaColor(hex: 0xFBF8EF), radius: radius)
                 ink.canvas.setShadow(nil)
                 let face = piece.rim ? r.insetBy(dx: 2, dy: 2) : r
                 ink.canvas.saveState()
                 ink.canvas.clip(toRoundedRect: ink.flip(face), radius: radius)
-                ink.fill(face, piece.counts ? PlazaColor(hex: 0xFBF8EF) : PlazaColor(hex: 0xCFD3CF))
-                ink.fill(CGRect(x: face.minX, y: face.maxY - bandH, width: face.width, height: bandH),
-                         piece.counts ? PlazaChip.bandColor(piece.cards.first ?? PlazaChip.lowestCard) : PlazaColor(hex: 0x9CA09C))
+                ink.fill(face, faceColor)
+                ink.fill(CGRect(x: face.minX, y: face.maxY - bandH, width: face.width, height: bandH), bandColor)
+                if piece.hidden { ink.fill(CGRect(x: face.minX, y: face.minY, width: face.width, height: bandH), Self.hiddenViolet) }
                 ink.canvas.restoreState()
                 let line = s.line(piece.label, font)
-                ink.text(line, metrics, x: face.midX - line.width / 2, y: face.minY + (face.height - bandH - lineH) / 2, color: piece.counts ? Self.ink : PlazaColor(hex: 0x6B6F6B))
+                ink.text(line, metrics, x: face.midX - line.width / 2, y: face.minY + (face.height - bandH - lineH) / 2, color: textColor)
             }
         }
         for piece in pieces { s.place(.tile, seat: i, piece.label, piece.frame, width: s.line(piece.label, font).width) }

@@ -180,7 +180,7 @@ final class TeamHostilePeerTests: XCTestCase {
         let peer = join("hostile")
         func frame(_ edit: (inout PlazaChipState) -> Void) throws -> TeamMessage {
             let at = now.timeIntervalSince1970
-            var state = PlazaGameState(id: "hostile@1", kind: "chip", host: "hostile", opensAt: at - 10, startsAt: at - 5,
+            var state = PlazaGameState(id: "hostile@1", kind: PlazaGameKind.chip.rawValue, host: "hostile", opensAt: at - 10, startsAt: at - 5,
                                        players: ["hostile", "me"], seed: 3)
             state.chip = PlazaChipState(players: 2)
             edit(&state.chip!)

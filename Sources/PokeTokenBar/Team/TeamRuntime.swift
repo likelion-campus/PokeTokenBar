@@ -246,7 +246,7 @@ final class TeamRuntime {
         }
         guard let (host, game) = open.max(by: { $0.1.opensAt < $1.1.opensAt }), game.id != noticedGameID else { return }
         noticedGameID = game.id
-        let name = PlazaGameKind(rawValue: game.kind).map(L(.ko).plazaGameName) ?? L(.ko).plazaGameUnknownName
+        let name = L(.ko).plazaGameName(ofKind: game.kind)
         notifier?.gameInvite(from: host, game: name)
     }
 

@@ -118,6 +118,60 @@ final class PlazaChipTableLayoutTests: XCTestCase {
         }
             }
 
+    /// With a hidden card on every seat (mine shown and the others face down in play; all shown at the result) the tiles still stay inside their
+    /// hand, apart and uncut, every card shows once, a face-down tile is first, plain and never the one that gives way.
+    func testHiddenCardsKeepEveryTileClearAtEverySize() async {
+        for viewport in viewports {
+            for scale: CGFloat in [1, 2] {
+                for (name, text) in engines() {
+                    for n in 2...7 {
+                        let layout = Layout.make(viewport: viewport, seats: n, scale: scale, text: text, corner: nil)
+                        var cases: [(String, [[Int]])] = [("none", Array(repeating: [], count: n)), ("four", Array(repeating: [4, 9, 10, 30], count: n))]
+                        for i in 0..<n {
+                            var odd = Array(repeating: [Int](), count: n), run = odd
+                            odd[i] = Array(stride(from: 3, through: 35, by: 2))
+                            run[i] = Array(3...26)
+                            cases += [("odd in \(i)", odd), ("run in \(i)", run)]
+                        }
+                        for over in [false, true] {
+                            for (what, hands) in cases {
+                                for i in 0..<n {
+                                    let tag = "\(Int(viewport.width))x\(Int(viewport.height)) @\(scale) \(name) n=\(n) \(over ? "over" : "play") \(what) seat \(i)"
+                                    let area = layout.seats[i].hand
+                                    let absent = (3...35).filter { !hands[i].contains($0) }
+                                    let card = absent[absent.count / 4]
+                                    let hidden: PlazaChipBoard.Seat.Hidden = over || i == 0 ? .shown(card) : .faceDown
+                                    let pieces = PlazaChipHand.arrange(hands[i], current: 20, in: area, tile: i == 0 ? layout.myTile : layout.tile, mine: i == 0,
+                                                                       minHeight: i == 0 ? layout.myTileMinHeight : layout.tileMinHeight, hidden: hidden,
+                                                                       measure: measure(text, mine: i == 0))
+                                    XCTAssertFalse(pieces.isEmpty, tag)
+                                    for (k, p) in pieces.enumerated() {
+                                        XCTAssertTrue(PlazaTestGeometry.inside(p.frame, area), "\(tag): \(p.label) \(p.frame) leaves \(area)")
+                                        XCTAssertLessThanOrEqual(measure(text, mine: i == 0)(p.label), p.frame.width - 2, "\(tag): \(p.label) is cut")
+                                        for q in pieces[(k + 1)...] { XCTAssertFalse(PlazaTestGeometry.overlaps(p.frame, q.frame), "\(tag): \(p.label) and \(q.label) overlap") }
+                                    }
+                                    switch hidden {
+                                    case .faceDown:
+                                        XCTAssertEqual(pieces.filter(\.faceDown).count, 1, tag)
+                                        XCTAssertTrue(pieces.first?.faceDown == true && pieces.first?.label == "?", "\(tag): the face-down tile is first")
+                                        XCTAssertTrue(pieces.first.map { $0.counts && !$0.rim && !$0.hidden && $0.cards.isEmpty } == true, tag)
+                                        XCTAssertEqual(pieces.flatMap(\.cards).sorted(), hands[i].sorted(), tag)
+                                        XCTAssertFalse(pieces.contains { $0.hidden }, tag)
+                                    case .shown(let n):
+                                        XCTAssertFalse(pieces.contains(where: \.faceDown), tag)
+                                        XCTAssertEqual(pieces.flatMap(\.cards).sorted(), (hands[i] + [n]).sorted(), "\(tag): a card is lost or shown twice")
+                                        XCTAssertEqual(pieces.filter(\.hidden).count, 1, "\(tag): one tile carries the mark")
+                                        XCTAssertTrue(pieces.first(where: \.hidden)?.cards.contains(n) == true, tag)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// My cards each show as a tile of the legible size (number plus 4 wide, number's line plus 4 tall), inside the window and apart from
     /// everything else, for 1, 4, 9 and 12 cards: odd ones (each its own tile) and ones with runs (a run may fold to "a–b"), at every size.
     func testEveryCardOfMineShowsAsItsOwnLegibleTile() async {
@@ -219,6 +273,39 @@ final class PlazaChipTableLayoutTests: XCTestCase {
         let five = PlazaChipHand.arrange([3, 6, 9, 12, 15, 18, 21], current: nil, in: CGRect(x: 0, y: 0, width: 68, height: 40), tile: tile, measure: chars)
         XCTAssertFalse(five.contains { $0.label.hasPrefix("+") })
         XCTAssertLessThan(five[0].frame.height, 26)
+    }
+
+    func testAShownHiddenCardIsHandledLikeAnyCardAndMarked() async {
+        // It joins a run (28 after 27 is not counted, grey), is rimmed beside the card in the middle, and folds into a run tile that carries the mark.
+        let joined = PlazaChipHand.arrange([12, 13, 14, 27], current: 29, in: area, tile: tile, hidden: .shown(28), measure: chars)
+        XCTAssertEqual(joined.map(\.label), ["12", "13", "14", "27", "28"])
+        XCTAssertEqual(joined.map(\.hidden), [false, false, false, false, true])
+        XCTAssertEqual(joined.map(\.counts), [true, false, false, true, false])
+        XCTAssertEqual(joined.map(\.rim), [false, false, false, false, true])
+        let folded = PlazaChipHand.arrange([3, 4, 5, 6, 7, 20, 21, 22], current: nil, in: area, tile: tile, hidden: .shown(8), measure: chars)
+        XCTAssertEqual(folded.map(\.label), ["3–8", "20–22"])
+        XCTAssertEqual(folded.map(\.hidden), [true, false])
+        // Only the hidden card: one marked tile. A hand of nothing and no hidden card is still empty.
+        XCTAssertEqual(PlazaChipHand.arrange([], current: nil, in: area, tile: tile, hidden: .shown(9), measure: chars).map(\.hidden), [true])
+        XCTAssertEqual(PlazaChipHand.arrange([], current: nil, in: area, tile: tile, hidden: nil, measure: chars), [])
+    }
+
+    func testAFaceDownCardIsOneMoreTileFirstAndNeverGivesWay() async {
+        let alone = PlazaChipHand.arrange([], current: nil, in: area, tile: tile, hidden: .faceDown, measure: chars)
+        XCTAssertEqual(alone.map(\.label), ["?"])
+        XCTAssertEqual(alone.first?.frame.size, tile)
+        let run = PlazaChipHand.arrange([3, 4, 5, 6, 7, 8], current: 9, in: area, tile: tile, hidden: .faceDown, measure: chars)
+        XCTAssertEqual(run.map(\.label), ["?", "3–8"], "it is outside the run")
+        XCTAssertEqual(run.first.map { [$0.counts, $0.rim, $0.hidden, $0.faceDown] }, [true, false, false, true])
+        // Too many cards for the room: the cards give way to "+n", the face-down tile stays first.
+        let many = PlazaChipHand.arrange(Array(stride(from: 3, through: 35, by: 2)), current: nil, in: area, tile: tile, hidden: .faceDown, measure: chars)
+        XCTAssertEqual(many.first?.label, "?")
+        XCTAssertEqual(many.last?.label.first, "+")
+        XCTAssertEqual(many.filter(\.faceDown).count, 1)
+        XCTAssertEqual(many.flatMap(\.cards).sorted(), Array(stride(from: 3, through: 35, by: 2)))
+        // No hidden card: the same pieces as before.
+        XCTAssertEqual(PlazaChipHand.arrange([12, 13, 14, 27], current: nil, in: area, tile: tile, hidden: nil, measure: chars),
+                       PlazaChipHand.arrange([12, 13, 14, 27], current: nil, in: area, tile: tile, measure: chars))
     }
 
     func testOnlyTheNeighboursOfTheCardAreRimmed() async {

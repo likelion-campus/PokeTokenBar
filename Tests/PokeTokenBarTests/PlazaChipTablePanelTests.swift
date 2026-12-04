@@ -240,6 +240,77 @@ final class PlazaChipTablePanelTests: XCTestCase {
         }
     }
 
+    /// A hidden card on every seat (mine shown and the others face down in play, all shown at the result): nothing overlaps or is cut at any
+    /// size, every face-down seat draws its "?" tile, and the seat labels say what is known of the card.
+    func testHiddenCardsNeverOverlapAndTheSeatLabelsSayThem() async throws {
+        for viewport in sweepViewports {
+            for (engine, graphics) in engines() {
+                for n in 2...7 {
+                    for over in [false, true] {
+                        // Three hands a board: the layout sweep has every hand in every seat; each render here is slow on Windows.
+                        let cases: [(String, [[Int]])] = [("late", Self.hands("late", seats: n)), ("worst", Self.hands("worst", seats: n, held: n - 1)), ("none", Array(repeating: [], count: n))]
+                        for (kind, hands) in cases {
+                            let tag = "\(Int(viewport.width))x\(Int(viewport.height)) \(engine) n=\(n) \(over ? "result" : "play") \(kind)"
+                            var board = Self.board(seats: n, hands: hands, center: over ? .result(lines: ["공동 1등", "끝"]) : nil)
+                            for i in board.seats.indices {
+                                let free = (3...35).filter { !hands[i].contains($0) }
+                                board.seats[i].hidden = over || i == 0 ? .shown(free[free.count / 3]) : .faceDown
+                            }
+                            let r = Rig(viewport: viewport, scale: 2, board: board)
+                            let drawing = r.panel.render(scale: 2, viewport: viewport, graphics: graphics)
+                            let placed = r.panel.placed
+                            XCTAssertEqual(overlaps(placed.items), [], tag)
+                            let window = CGRect(origin: .zero, size: viewport)
+                            for item in placed.items {
+                                XCTAssertTrue(PlazaTestGeometry.inside(item.frame, window), "\(tag): \(item.kind) \(item.text) \(item.frame) leaves the window")
+                                XCTAssertGreaterThanOrEqual(item.frame.width + 0.01, item.textWidth, "\(tag): \(item.kind) \(item.text) is wider than its frame")
+                            }
+                            for (i, seat) in board.seats.enumerated() {
+                                let faceDown = seat.hidden == .faceDown
+                                XCTAssertEqual(placed.items.contains { $0.kind == .tile && $0.seat == i && $0.text == "?" }, faceDown, "\(tag): seat \(i) draws its face-down tile")
+                                let label = try XCTUnwrap(drawing.accessibility.first { $0.key == seat.id }?.label, tag)
+                                switch seat.hidden {
+                                case .faceDown?: XCTAssertTrue(label.hasSuffix(" · 숨긴 카드 1장"), "\(tag): \(label)")
+                                case .shown(let card)?: XCTAssertTrue(label.hasSuffix(" · 숨긴 카드 \(card)"), "\(tag): \(label)")
+                                case nil: XCTFail(tag)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The hand's picture is keyed by what is drawn: the same tiles (labels and frames) with a card marked hidden, or taken, draw differently.
+    func testTheHandPictureChangesWithTheHiddenMark() async throws {
+        let hand = [12, 13, 14, 27, 28]
+        let r = Rig(viewport: wide, board: Self.board(seats: 3, hands: [hand, [], []]))
+        // The pictures themselves are returned and held to the end: an identity is only comparable while both objects live.
+        func handImage(_ board: Board) throws -> PlazaImage {
+            r.model.board = board
+            let drawing = r.panel.render(scale: 2, viewport: wide, graphics: PlatformPlaza.graphics)
+            let area = try XCTUnwrap(r.panel.placed.layout?.seats[0].hand)
+            let images: [PlazaImage] = drawing.layers.compactMap { if case .image(let image, let frame) = $0, frame == area { image } else { nil } }
+            return try XCTUnwrap(images.first)
+        }
+        let taken = try handImage(Self.board(seats: 3, hands: [hand, [], []]))
+        let tiles = r.panel.placed.items.filter { $0.kind == .tile && $0.seat == 0 }.map { "\($0.text) \($0.frame)" }
+        var marked = Self.board(seats: 3, hands: [[12, 13, 14, 27], [], []])
+        marked.seats[0].hidden = .shown(28)
+        let shown = try handImage(marked)
+        XCTAssertEqual(r.panel.placed.items.filter { $0.kind == .tile && $0.seat == 0 }.map { "\($0.text) \($0.frame)" }, tiles, "same labels and frames")
+        XCTAssertFalse(shown === taken, "the marked tile draws a new picture")
+    }
+
+    func testASeatWithoutAHiddenCardKeepsItsOldLabel() async throws {
+        let r = Rig(viewport: wide, board: Self.board(seats: 3))
+        let drawing = r.panel.render(scale: 2, viewport: wide, graphics: PlatformPlaza.graphics)
+        let seat = try XCTUnwrap(r.model.board?.seats[1])
+        XCTAssertEqual(drawing.accessibility.first { $0.key == seat.id }?.label, L(.ko).plazaChipSeatLabel(name: seat.name, chips: seat.chips, score: nil))
+        XCTAssertEqual(r.panel.placed.items.filter { $0.text == "?" }.count, 0)
+    }
+
     /// An away or a left seat says so in words, whole and inside its seat box, with its chip count whole beside or above it, at every size.
     func testAwayAndLeftSeatsKeepTheirWords() async throws {
         let l = L(.ko)
@@ -873,6 +944,39 @@ final class PlazaChipTablePanelTests: XCTestCase {
                         }
                         let shown = (1...7).filter { text.contains("\($0)등") }
                         XCTAssertEqual(shown, Array(1...(shown.last ?? 0)), "ranks are shed from the bottom: \(tag)")
+                    }
+                }
+            }
+        }
+    }
+
+    /// The hidden-card suffix on the rank lines never costs a rank: at 7 seats and names of 2 and 6 characters every viewport and both text engines
+    /// draw as many whole rank lines as the same lines without the suffix, and the real engine draws all seven with it.
+    func testTheHiddenSuffixNeverCostsARankLine() async throws {
+        let l = L(.ko)
+        for viewport in sweepViewports {
+            for scale: CGFloat in [1, 2] {
+                for (engine, graphics) in engines() {
+                    for length in [2, 6] {
+                        let name = String(repeating: "가", count: length)
+                        func rank(_ suffix: Bool) throws -> (ranks: Int, wrapped: Bool, suffixes: Int) {
+                            var lines = [l.plazaChipWinner(nickname: name)]
+                            for _ in 0..<7 { lines.append(l.plazaChipResultLine(name: name, cards: 31, chips: 9, score: 22, hidden: suffix ? 24 : nil)) }
+                            lines += [l.plazaChipRemoved([4, 9]), l.plazaChipCloseHint]
+                            let r = Rig(viewport: viewport, scale: scale, board: Self.board(seats: 7, turn: nil, mine: nil, bar: nil, center: .result(lines: lines)))
+                            let drawing = r.panel.render(scale: scale, viewport: viewport, graphics: graphics)
+                            let ranks = drawing.accessibility.filter { $0.label.contains(" = ") }
+                            // The rows a rank line takes: every plate row but the headline, the removed-cards line and the close hint. A rank that
+                            // wraps takes two.
+                            let fixed = [lines[0], l.plazaChipRemoved([4, 9]), l.plazaChipCloseHint]
+                            let rows = r.panel.placed.items.filter { $0.kind == .plateRow && !fixed.contains($0.text) }
+                            return (ranks.count, rows.count > ranks.count, ranks.filter { $0.label.contains(" · 숨김 24") }.count)
+                        }
+                        let tag = "\(Int(viewport.width)) @\(scale) \(engine) name \(length)"
+                        let base = try rank(false), with = try rank(true)
+                        XCTAssertEqual(with.ranks, base.ranks, "the suffix costs a rank: \(tag)")
+                        XCTAssertEqual(with.wrapped, base.wrapped, "the suffix makes a rank wrap: \(tag)")
+                        if engine == "real", length == 6 { XCTAssertEqual(with.suffixes, 7, "all seven keep their suffix: \(tag)") }
                     }
                 }
             }

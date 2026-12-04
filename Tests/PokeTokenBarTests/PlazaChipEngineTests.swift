@@ -33,10 +33,13 @@ final class PlazaChipEngineTests: XCTestCase {
         /// Seed 348 starts seat 0 at every table size (2 to 7), so a test that does not say otherwise has "a" playing first.
         /// `seatsByID`: the host seats the players by id, as the rule tests below read them ("a" is seat 0). The lock's own draw is
         /// `PlazaGameTests` and the tests here that pass false.
-        init(_ ids: [String], skew: [String: Double] = [:], seed: UInt64 = 348, seatsByID: Bool = true) {
+        /// `hidden`: the host deals the hidden cards. The rule tests below read hands and scores without them; the tests of the hidden
+        /// cards pass true.
+        init(_ ids: [String], skew: [String: Double] = [:], seed: UInt64 = 348, seatsByID: Bool = true, hidden: Bool = false) {
             engines = Dictionary(uniqueKeysWithValues: ids.map { id in
                 var e = PlazaGameEngine(me: id)
                 e.makeSeed = { seed }
+                e.dealsHiddenCards = hidden
                 if seatsByID { e.drawPlayers = { joiners, _ in joiners.sorted() } }
                 return (id, e)
             })
@@ -214,6 +217,22 @@ final class PlazaChipEngineTests: XCTestCase {
         XCTAssertEqual(room["a"].chipChoice?.serial, 1)
         XCTAssertEqual(room["a"].chipChoice?.step, 0)
         XCTAssertEqual(room.chip()?.turn, 0)
+    }
+
+    /// The host deals the hidden cards when it locks (the user's call on 2026-12-04), every player reads the same ones, and a host told
+    /// not to locks the game without them.
+    func testTheHostDealsTheHiddenCardsAtTheLock() {
+        var room = Room(["a", "b", "c"], hidden: true)
+        room.start()
+        XCTAssertEqual(room.chip("a")?.hidden, true)
+        let hidden = room["a"].state.map(PlazaChip.hiddenCards)
+        XCTAssertEqual(hidden?.count, 3)
+        for id in ["b", "c"] { XCTAssertEqual(room[id].state.map(PlazaChip.hiddenCards), hidden, "\(id) reads the host's deal") }
+        var plain = Room(["a", "b", "c"])
+        plain.start()
+        XCTAssertNil(plain.chip("a")?.hidden)
+        XCTAssertEqual(plain["b"].state.map(PlazaChip.hiddenCards), [])
+        XCTAssertTrue(PlazaGameEngine(me: "a").dealsHiddenCards, "a host deals them unless told otherwise")
     }
 
     /// Eight pressed at the same moment: seven are drawn from the seed and sit in the drawn order (before 2026-12-04 the seven smallest

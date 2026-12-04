@@ -12,8 +12,10 @@ extension PlazaChipBoard {
         guard engine.isPlayer, let s = engine.state, let c = s.chip, let phase = engine.chipPhase(now: now),
               let mySeat = s.players.firstIndex(of: engine.me) else { return nil }
         let l = L(.ko), n = s.players.count
-        let hands = PlazaChip.hands(s)
+        let hands = PlazaChip.hands(s), hidden = PlazaChip.hiddenCards(s)
         let over = phase == .over
+        // A seat's hidden card counts on my table only where I may know it: my own, and everyone's once the game is over.
+        func known(_ i: Int) -> [Int] { hands[i] + (hidden.indices.contains(i) && (i == mySeat || over) ? [hidden[i]] : []) }
         let playing = engine.chipPlaying
         func seatState(_ i: Int) -> Seat.State {
             if over ? c.left.contains(i) : !playing.contains(s.players[i]) { return .left }
@@ -24,7 +26,8 @@ extension PlazaChipBoard {
             let who = look(s.players[i])
             let chips = c.chips.indices.contains(i) ? c.chips[i] : 0
             return Seat(id: s.players[i], name: who.name, nameColor: who.color, mon: who.mon, chips: chips, cards: hands[i],
-                        score: PlazaChip.score(cards: hands[i], chips: chips), state: seatState(i))
+                        score: PlazaChip.score(cards: known(i), chips: chips), state: seatState(i),
+                        hidden: hidden.indices.contains(i) ? (i == mySeat || over ? .shown(hidden[i]) : .faceDown) : nil)
         }
         func rotated(_ seat: Int) -> Int { (seat - mySeat + n) % n }
         func lineName(of seat: Int) -> String { Self.lineName(look(s.players[seat]).name) }
@@ -62,7 +65,7 @@ extension PlazaChipBoard {
             if mine, started, !away, !sent {
                 let myChips = c.chips[mySeat]
                 board.mine = Mine(canPass: myChips > 0, pot: c.pot,
-                                  scoreIfTaken: PlazaChip.score(cards: hands[mySeat] + [card], chips: myChips + c.pot))
+                                  scoreIfTaken: PlazaChip.score(cards: known(mySeat) + [card], chips: myChips + c.pot))
                 if myChips == 0 { board.note = l.plazaChipNoChipsNote }
             }
             if away { board.note = l.plazaChipAwayNote }
@@ -74,7 +77,7 @@ extension PlazaChipBoard {
     @MainActor private static func resultLines(_ s: PlazaGameState, me: String,
                                                look: (String) -> (name: String, color: PlazaColor, mon: TeamMonSummary)) -> [String] {
         let l = L(.ko)
-        let standings = PlazaChip.standings(s)
+        let standings = PlazaChip.standings(s), hidden = PlazaChip.hiddenCards(s)
         let ranked = standings.filter { PlazaChip.ranksLeavers || !$0.left }
         var lines: [String] = []
         if let best = ranked.first {
@@ -86,9 +89,10 @@ extension PlazaChipBoard {
         for row in standings {
             let name = look(row.id).name
             lines.append(row.left ? l.plazaChipResultLeft(name: name)
-                                  : l.plazaChipResultLine(name: name, cards: row.score + row.chips, chips: row.chips, score: row.score))
+                                  : l.plazaChipResultLine(name: name, cards: row.score + row.chips, chips: row.chips, score: row.score,
+                                                          hidden: hidden.indices.contains(row.seat) ? hidden[row.seat] : nil))
         }
-        if PlazaChip.Shows.removedCards { lines.append(l.plazaChipRemoved(PlazaChip.removed(seed: s.seed))) }
+        if PlazaChip.Shows.removedCards { lines.append(l.plazaChipRemoved(PlazaChip.removed(s))) }
         lines.append(l.plazaChipCloseHint)
         return lines
     }

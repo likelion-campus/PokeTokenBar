@@ -648,6 +648,61 @@ import CoreText
         try page.finish(to: out.appendingPathComponent("chip-4-picked-chip.png"))
     }
 
+    // MARK: hidden card looks
+
+    /// Five seats with hidden cards: in play mine shows (28, next to my 27, so it is grey; my 22 is next to the card in the middle) and the others lie
+    /// face down (seat 1 has taken nothing, seat 2 has many cards); at the result every one shows.
+    private func hiddenBoard(result: Bool) -> PlazaChipBoard {
+        var b = board(5, result ? .result : .early)
+        b.seats[4].name = Self.people[4].name
+        let mineHidden = [28, 6, 10, 34, 3]
+        var hands: [[Int]] = [[12, 13, 14, 22, 27], [], [5, 7, 9, 11, 15, 17, 19, 24, 26], [8, 31], [4, 30, 33]]
+        if result { hands[1] = [16, 18] }
+        for i in b.seats.indices {
+            b.seats[i].cards = hands[i]
+            b.seats[i].hidden = result || i == 0 ? .shown(mineHidden[i]) : .faceDown
+            b.seats[i].score = PlazaChip.score(cards: hands[i] + (b.seats[i].hidden.map { h -> [Int] in if case .shown(let n) = h { return [n] } else { return [] } } ?? []), chips: b.seats[i].chips)
+        }
+        if !result {
+            b.mine = PlazaChipBoard.Mine(canPass: true, pot: 3, scoreIfTaken: PlazaChip.score(cards: hands[0] + [28, 21], chips: b.seats[0].chips + 3))
+            // The last move belongs to a seat that holds the card it names.
+            if case .playing(let card, let pot, let deckLeft, let guide, _) = b.center {
+                b.center = .playing(card: card, pot: pot, deckLeft: deckLeft, guide: guide, event: L(.ko).plazaChipTook(nickname: b.seats[2].name, card: 26, chips: 2))
+            }
+        }
+        return b
+    }
+
+    /// `chip-hidden-play.png` and `chip-hidden-result.png`: the table with a hidden card on every seat, 960x640 drawn down from a 2x render as the
+    /// screenshot is (sample data: invented names). In play only mine shows; at the result every one does and the lines are the real ones.
+    func testWriteHiddenScreenshots() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["PTB_PLAZA_HUD_OUT"] else { throw XCTSkip("PTB_PLAZA_HUD_OUT not set") }
+        let out = URL(fileURLWithPath: dir)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let map = try XCTUnwrap(PlatformPlaza.tileSheet().map { PlazaTileArt.mapImage(PlazaMapData.map, sheet: $0, tallGrass: nil) })
+        let env = Env(map: map)
+        for p in Self.people { _ = await env.icons.sprite(speciesID: p.species, shiny: false, form: nil) }
+        let l = L(.ko)
+        var result = hiddenBoard(result: true)
+        let standings = result.seats.sorted { $0.score < $1.score }
+        let best = standings[0]
+        var lines = [l.plazaChipWinner(nickname: best.name)]
+        for seat in standings {
+            guard case .shown(let card)? = seat.hidden else { continue }
+            lines.append(l.plazaChipResultLine(name: seat.name, cards: seat.score + seat.chips, chips: seat.chips, score: seat.score, hidden: card))
+        }
+        lines += [l.plazaChipRemoved([20, 23, 29, 35]), l.plazaChipCloseHint]   // four of the nine left out: five were dealt as hidden cards
+        result.center = .result(lines: lines)
+        for (name, board) in [("chip-hidden-play.png", hiddenBoard(result: false)), ("chip-hidden-result.png", result)] {
+            let r = try await render(Spec(viewport: wide, board: board), env: env)
+            let ctx = K.context(Int(wide.width), Int(wide.height))
+            ctx.interpolationQuality = .high
+            ctx.draw(r.image, in: CGRect(origin: .zero, size: wide))
+            try K.write(try XCTUnwrap(ctx.makeImage()), out.appendingPathComponent(name))
+            print("CHIP \(name): issues \(r.issues.map(\.what))")
+        }
+    }
+
     // MARK: entry
 
     func testWriteTableSheet() async throws {
