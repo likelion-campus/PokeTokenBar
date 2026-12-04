@@ -24,9 +24,6 @@ enum PlazaChip {
     /// `seatScore` (an opponent's points on its seat while the game runs) is off on the user's word of 2026-12-02; my own points always show.
     enum Shows {
         static let seatScore = false, scoreIfTaken = true, neighbourRim = true, compressRuns = true, emptyPot = true, removedCards = true
-        /// How a hidden card's tile and the face-down tile look: a dark slate tile, a violet mark and tile, or a "숨김" caption and a striped tile.
-        enum HiddenLook { case slate, violet, caption }
-        static let hiddenLook = HiddenLook.slate
     }
 
     /// The colour of a card's bands: 3 green, 35 red (`PlazaCardFace.bandColor`).

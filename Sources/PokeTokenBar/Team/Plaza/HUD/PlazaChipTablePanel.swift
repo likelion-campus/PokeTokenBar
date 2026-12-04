@@ -88,8 +88,6 @@ struct PlazaChipBoard: Equatable {
     let anchor = PlazaPanelAnchor.fill
     let offset = CGPoint.zero
     var onChange: (() -> Void)?
-    /// `PlazaChip.Shows.hiddenLook`; a test may draw the others.
-    var hiddenLook = PlazaChip.Shows.hiddenLook
 
     private let model: PlazaChipModel
     private let chat: PlazaTableChatModel
@@ -103,6 +101,8 @@ struct PlazaChipBoard: Equatable {
 
     private static let gold = PlazaTablePlate.gold
     private static let ink = PlazaColor(hex: 0x2A2A2A)
+    /// The hidden card's violet: the owner's pick from the rendered sheet (candidate 2, 2026-12-04), for its tile's top strip and the face-down tile.
+    private static let hiddenViolet = PlazaColor(hex: 0x7B4FC9)
     private static let guideColor = PlazaColor(srgbRed: 41 / 255, green: 88 / 255, blue: 104 / 255, alpha: 0.95)
 
     init(model: PlazaChipModel, chat: PlazaTableChatModel, icons: any PlazaIconSource, art: PlazaChipArt = PlazaChip.art,
@@ -847,36 +847,21 @@ struct PlazaChipBoard: Equatable {
     }
 
     /// A hand of number tiles: cream with the number and a bottom band; grey when the number is not counted; a gold rim on a tile next to the card in the middle.
-    /// The hidden card's tile and the face-down tile are marked as `PlazaChip.Shows.hiddenLook` says.
+    /// The hidden card's tile has a violet strip along its top; the face-down tile is violet with "?".
     private func drawHand(_ s: Scene, _ i: Int, pieces: [PlazaChipPiece], layout: PlazaChipTableLayout) {
         guard !pieces.isEmpty else { return }
         let area = layout.seats[i].hand
         let font = i == 0 ? s.body : s.small, metrics = i == 0 ? s.mb : s.ms
         let lineH = (metrics.ascender - metrics.descender).rounded()
-        let look = hiddenLook
         let signature = pieces.map { "\($0.label)\($0.cards.first ?? 0)\($0.counts)\($0.rim)\($0.hidden)\($0.faceDown)\($0.frame.minX - area.minX),\($0.frame.minY - area.minY),\($0.frame.size)" }.joined(separator: ";")
-        s.part("hand \(i == 0) \(look) \(signature)", area) { ink in
+        s.part("hand \(i == 0) \(signature)", area) { ink in
             for piece in pieces {
                 let r = piece.frame.offsetBy(dx: -area.minX, dy: -area.minY)
                 let radius = max(2, r.height * 0.16), bandH = max(2, (r.height * 0.2).rounded())
-                let marked = piece.hidden && !piece.faceDown
-                // Colours of the face, the band and the number; the looks that recolour a hidden tile keep a grey form for an uncounted one.
                 var faceColor = piece.counts ? PlazaColor(hex: 0xFBF8EF) : PlazaColor(hex: 0xCFD3CF)
                 var bandColor = piece.counts ? PlazaChip.bandColor(piece.cards.first ?? PlazaChip.lowestCard) : PlazaColor(hex: 0x9CA09C)
                 var textColor = piece.counts ? Self.ink : PlazaColor(hex: 0x6B6F6B)
-                switch (look, piece.faceDown, marked) {
-                case (.slate, true, _):
-                    faceColor = PlazaColor(hex: 0x39414D); bandColor = PlazaColor(hex: 0x1F252C); textColor = PlazaColor(hex: 0xFBF8EF)
-                case (.slate, false, true):
-                    faceColor = piece.counts ? PlazaColor(hex: 0x39414D) : PlazaColor(hex: 0x7D858F)
-                    textColor = piece.counts ? PlazaColor(hex: 0xFBF8EF) : PlazaColor(hex: 0xD5D9DD)
-                case (.violet, true, _):
-                    faceColor = PlazaColor(hex: 0x7B4FC9); bandColor = PlazaColor(hex: 0x4E2D8F); textColor = .white
-                case (.caption, true, _):
-                    faceColor = PlazaColor(hex: 0x4F5F82); bandColor = PlazaColor(hex: 0x2F3A55); textColor = PlazaColor(hex: 0xFBF8EF)
-                case (.violet, false, _), (.caption, false, _), (.slate, false, false):
-                    break
-                }
+                if piece.faceDown { faceColor = Self.hiddenViolet; bandColor = PlazaColor(hex: 0x4E2D8F); textColor = .white }
                 ink.canvas.setShadow(PlazaShadow(offset: CGSize(width: 0, height: -0.5), blur: 1.5 * s.scale, color: PlazaColor(srgbRed: 0, green: 0, blue: 0, alpha: 0.5)))
                 ink.fill(r, piece.rim ? Self.gold : PlazaColor(hex: 0xFBF8EF), radius: radius)
                 ink.canvas.setShadow(nil)
@@ -884,37 +869,11 @@ struct PlazaChipBoard: Equatable {
                 ink.canvas.saveState()
                 ink.canvas.clip(toRoundedRect: ink.flip(face), radius: radius)
                 ink.fill(face, faceColor)
-                if piece.faceDown, look == .caption {
-                    // Two-tone stripes across the face.
-                    let stripe = max(2, (face.width / 6).rounded())
-                    var x = face.minX
-                    var odd = false
-                    while x < face.maxX {
-                        if odd { ink.fill(CGRect(x: x, y: face.minY, width: min(stripe, face.maxX - x), height: face.height), PlazaColor(hex: 0x6A7BA3)) }
-                        x += stripe
-                        odd.toggle()
-                    }
-                }
                 ink.fill(CGRect(x: face.minX, y: face.maxY - bandH, width: face.width, height: bandH), bandColor)
-                if marked, look == .violet {
-                    ink.fill(CGRect(x: face.minX, y: face.minY, width: face.width, height: bandH), PlazaColor(hex: 0x7B4FC9))
-                }
+                if piece.hidden { ink.fill(CGRect(x: face.minX, y: face.minY, width: face.width, height: bandH), Self.hiddenViolet) }
                 ink.canvas.restoreState()
                 let line = s.line(piece.label, font)
-                // The caption look names the hidden tile in its top strip when the strip is roomy enough, else it paints the strip dark.
-                let caption = s.line("숨김", font)
-                let captioned = marked && look == .caption
-                let room = face.height - bandH
-                let roomy = captioned && room >= lineH * 2 && face.width >= caption.width + 2
-                if captioned, !roomy {
-                    ink.canvas.saveState()
-                    ink.canvas.clip(toRoundedRect: ink.flip(face), radius: radius)
-                    ink.fill(CGRect(x: face.minX, y: face.minY, width: face.width, height: bandH), PlazaColor(hex: 0x39414D))
-                    ink.canvas.restoreState()
-                }
-                if roomy { ink.text(caption, metrics, x: face.midX - caption.width / 2, y: face.minY, color: PlazaColor(hex: 0x4E5A78)) }
-                let textTop = roomy ? face.minY + lineH * 0.6 : face.minY
-                ink.text(line, metrics, x: face.midX - line.width / 2, y: textTop + (face.height - bandH - (roomy ? lineH * 0.6 : 0) - lineH) / 2, color: textColor)
+                ink.text(line, metrics, x: face.midX - line.width / 2, y: face.minY + (face.height - bandH - lineH) / 2, color: textColor)
             }
         }
         for piece in pieces { s.place(.tile, seat: i, piece.label, piece.frame, width: s.line(piece.label, font).width) }
