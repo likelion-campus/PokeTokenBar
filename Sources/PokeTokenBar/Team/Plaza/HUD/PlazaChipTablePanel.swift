@@ -18,8 +18,12 @@ struct PlazaChipBoard: Equatable {
         /// Cards minus chips, as the rules count them.
         var score: Int
         var state: State
+        /// The seat's hidden card in a game that deals them: mine shows its number from the start, the others' lie face down until the game is
+        /// over, when every one shows. nil in a game without them.
+        var hidden: Hidden? = nil
         /// `away` is the controller's reading of the state's timeouts; the panel only draws what it is told.
         enum State: Equatable { case playing, away, left }
+        enum Hidden: Equatable { case faceDown, shown(Int) }
     }
 
     enum Center: Equatable {

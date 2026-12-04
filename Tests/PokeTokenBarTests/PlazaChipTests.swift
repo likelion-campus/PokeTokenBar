@@ -38,10 +38,90 @@ final class PlazaChipTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(Set((1...20).map { C.deck(seed: UInt64($0)) }).count, 2)
     }
 
+    // MARK: - Hidden cards
+
+    /// A game that deals them gives each seat one of the nine cards left out; the rest stay out. A game without the flag has none.
+    func testEachSeatHoldsOneOfTheCardsLeftOut() {
+        for players in 2...7 {
+            for seed in UInt64(1)...40 {
+                let s = game(players: players, seed: seed) { $0.hidden = true }
+                let hidden = C.hiddenCards(s)
+                XCTAssertEqual(hidden.count, players)
+                XCTAssertEqual(Set(hidden).count, players, "no card twice")
+                XCTAssertTrue(Set(hidden).isSubset(of: Set(C.removed(seed: seed))), "none of them is in play")
+                XCTAssertEqual(C.removed(s), C.removed(seed: seed).filter { !hidden.contains($0) })
+                XCTAssertEqual(C.removed(s).count, 9 - players)
+                XCTAssertEqual(hidden, C.hiddenCards(s), "one seed, one deal")
+            }
+        }
+        let plain = game(players: 4, seed: 3)
+        XCTAssertEqual(C.hiddenCards(plain), [])
+        XCTAssertEqual(C.removed(plain), C.removed(seed: 3))
+        XCTAssertEqual(C.scored(plain), C.hands(plain))
+        XCTAssertGreaterThanOrEqual(Set((1...40).map { C.hiddenCards(game(players: 3, seed: UInt64($0)) { $0.hidden = true })[0] }).count, 15,
+                                    "seat 0's hidden card differs from game to game")
+    }
+
+    /// The hidden card is scored with the hand, runs included: the card above it is free, and the card below it costs one point less than
+    /// the hidden card alone.
+    func testTheHiddenCardScoresWithTheHand() throws {
+        // A seed whose first seat's hidden card has both neighbours in play.
+        let seed = try XCTUnwrap((UInt64(1)...500).first { seed in
+            let deck = C.deck(seed: seed), h = deck[C.cardsInPlay]
+            return deck.prefix(C.cardsInPlay).contains(h - 1) && deck.prefix(C.cardsInPlay).contains(h + 1)
+        })
+        let deck = C.deck(seed: seed), h = deck[C.cardsInPlay]
+        func score(taking cards: [Int], hidden: Bool = true) -> Int {
+            // Seat 0 takes `cards`, seat 1 everything else that has come up so far.
+            let s = game(players: 2, seed: seed) {
+                $0.hidden = hidden ? true : nil
+                $0.takers = deck.prefix(C.cardsInPlay).map { cards.contains($0) ? 0 : 1 }
+            }
+            XCTAssertEqual(C.hiddenCards(s).first, hidden ? h : nil)
+            return C.standings(s).first { $0.seat == 0 }!.score
+        }
+        let chips = C.startingChips(players: 2)
+        XCTAssertEqual(score(taking: []), h - chips, "the hidden card alone")
+        XCTAssertEqual(score(taking: [h + 1]), h - chips, "the card above joins its run: nothing more")
+        XCTAssertEqual(score(taking: [h - 1]), h - 1 - chips, "the card below starts the run: one point less")
+        XCTAssertEqual(score(taking: [h - 1, h + 1]), h - 1 - chips)
+        XCTAssertEqual(score(taking: [h + 1], hidden: false), h + 1 - chips, "the game without hidden cards counts the taken card alone")
+        XCTAssertEqual(score(taking: [], hidden: false), -chips)
+    }
+
+    /// The winner is found with the hidden cards: two players who took nothing tie without them, and the smaller hidden card wins with them.
+    func testTheWinnerCountsTheHiddenCards() {
+        let plain = C.ended(game(players: 2, seed: 9), playing: [0, 1], at: 1_800_000_100)
+        XCTAssertNil(plain.winner, "test precondition: a tie without hidden cards")
+        let dealt = game(players: 2, seed: 9) { $0.hidden = true }
+        let hidden = C.hiddenCards(dealt)
+        let ended = C.ended(dealt, playing: [0, 1], at: 1_800_000_100)
+        XCTAssertEqual(ended.winner, hidden[0] < hidden[1] ? "p0" : "p1")
+        XCTAssertEqual(C.standings(ended).map(\.score), hidden.sorted().map { $0 - C.startingChips(players: 2) })
+    }
+
+    /// The flag is not on the wire of a game without hidden cards, a payload without it decodes, and at one step the copy that has it wins
+    /// over a copy that lost it on the way (passed on by a version that does not know the field).
+    func testTheHiddenFlagOnTheWire() throws {
+        let plain = game(players: 3, seed: 5), dealt = game(players: 3, seed: 5) { $0.hidden = true }
+        let plainJSON = String(data: try JSONEncoder().encode(plain), encoding: .utf8) ?? ""
+        XCTAssertFalse(plainJSON.contains("hidden"), plainJSON)
+        XCTAssertNil(try JSONDecoder().decode(PlazaGameState.self, from: Data(plainJSON.utf8)).chip?.hidden)
+        let back = try JSONDecoder().decode(PlazaGameState.self, from: try JSONEncoder().encode(dealt))
+        XCTAssertEqual(back.chip?.hidden, true)
+        XCTAssertNotNil(PlazaGame.accepted(back, now: Date(timeIntervalSince1970: 1_800_000_031)))
+        XCTAssertTrue(PlazaGame.precedes(plain, dealt), "the copy without the flag loses")
+        XCTAssertFalse(PlazaGame.precedes(dealt, plain))
+        var later = plain
+        later.chip?.step = 1
+        XCTAssertTrue(PlazaGame.precedes(dealt, later), "a later step still wins: the step comes first")
+    }
+
     /// Pinned on the Mac; the Windows run proves the same cards are dealt there.
     func testTheSameSeedDealsTheSameCardsOnEverySystem() {
         XCTAssertEqual(fnv1a64(C.deck(seed: 7)), 10005529568408983296)
         XCTAssertEqual(fnv1a64(Array(C.deck(seed: 7).prefix(5))), 15456712547112591360)
+        XCTAssertEqual(C.hiddenCards(game(players: 7, seed: 7) { $0.hidden = true }), Array(C.deck(seed: 7)[C.cardsInPlay..<C.cardsInPlay + 7]))
     }
 
     /// The first turn is drawn from the seed: every seat gets it for some seed, about equally often, and a seed always gives the same seat.

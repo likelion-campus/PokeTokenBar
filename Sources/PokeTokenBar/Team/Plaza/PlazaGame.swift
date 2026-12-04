@@ -380,6 +380,8 @@ struct PlazaGameEngine {
     var makeSeed: () -> UInt64 = { UInt64.random(in: .min ... .max) }
     /// Orders the joiners (given the seed) when I lock a game as its host. Tests that read the seats by id replace it.
     var drawPlayers: ([String], UInt64) -> [String] = PlazaGame.drawn
+    /// A chip pass game I lock as its host deals every seat a hidden card (`PlazaChipState.hidden`). Tests of the game without them clear it.
+    var dealsHiddenCards = true
     /// Draws my word when my turn to draw comes (given the words already used in this game). Tests replace it.
     var drawWord: (_ used: Set<String>) -> String = { PlazaDraw.pickWord(excluding: $0, roll: UInt64.random(in: .min ... .max)) }
 
@@ -608,6 +610,7 @@ struct PlazaGameEngine {
                 } else if s.kind == PlazaGameKind.chip.rawValue {
                     var chip = PlazaChipState(players: s.players.count)
                     chip.turn = PlazaChip.firstSeat(seed: s.seed, players: s.players.count)
+                    if dealsHiddenCards { chip.hidden = true }
                     s.chip = chip
                 } else if s.kind == PlazaGameKind.auction.rawValue {
                     s.auction = PlazaAuctionState(players: s.players.count)

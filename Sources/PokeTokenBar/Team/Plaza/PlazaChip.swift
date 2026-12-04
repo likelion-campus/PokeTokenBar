@@ -62,6 +62,9 @@ struct PlazaChipState: Codable, Hashable, Sendable {
     var handled: [Int]
     /// Seats out of the game, ascending; written once, with the end.
     var left: [Int] = []
+    /// true: every seat holds one of the cards left out, hidden from the others until the end and scored with its hand
+    /// (`PlazaChip.hiddenCards`). The host writes it when it locks; a game locked by v2.5.649 or older has none (nil, never encoded).
+    var hidden: Bool?
     var last: Event?
     /// +1 with every write; a choice names the step it saw.
     var step = 0
@@ -143,8 +146,27 @@ extension PlazaChip {
         return players > 1 ? Int(g.next() % UInt64(players)) : 0
     }
 
-    /// The cards nobody sees, ascending.
+    /// The cards left out of play, ascending.
     static func removed(seed: UInt64) -> [Int] { deck(seed: seed).suffix(highestCard - lowestCard + 1 - cardsInPlay).sorted() }
+
+    /// Each seat's hidden card in a game that deals them (`PlazaChipState.hidden`): the first `players` of the cards left out, in the deck's
+    /// order. Empty in a game without them. Like the deck, every system works it out from the seed; the faces are never sent.
+    static func hiddenCards(_ s: PlazaGameState) -> [Int] {
+        guard s.chip?.hidden == true else { return [] }
+        return Array(deck(seed: s.seed).suffix(highestCard - lowestCard + 1 - cardsInPlay).prefix(s.players.count))
+    }
+
+    /// The cards nobody holds: the ones left out, less the hidden cards; ascending.
+    static func removed(_ s: PlazaGameState) -> [Int] {
+        let hidden = hiddenCards(s)
+        return removed(seed: s.seed).filter { !hidden.contains($0) }
+    }
+
+    /// What each seat is scored on: the cards it took and its hidden card, ascending.
+    static func scored(_ s: PlazaGameState) -> [[Int]] {
+        let hidden = hiddenCards(s)
+        return hands(s).enumerated().map { seat, hand in (hand + (hidden.indices.contains(seat) ? [hidden[seat]] : [])).sorted() }
+    }
 
     /// The card in the middle; nil when all are taken or there is no payload.
     static func card(_ s: PlazaGameState) -> Int? {
@@ -164,10 +186,10 @@ extension PlazaChip {
     /// Lowest score first, then id; seats that left come last unless `ranksLeavers`.
     static func standings(_ s: PlazaGameState) -> [PlazaChipStanding] {
         guard let c = s.chip else { return [] }
-        let hands = hands(s)
+        let hands = hands(s), scored = scored(s)
         let rows = s.players.indices.map { seat in
             PlazaChipStanding(id: s.players[seat], seat: seat, cards: hands[seat].count, chips: c.chips.indices.contains(seat) ? c.chips[seat] : 0,
-                              score: score(cards: hands[seat], chips: c.chips.indices.contains(seat) ? c.chips[seat] : 0), left: c.left.contains(seat))
+                              score: score(cards: scored[seat], chips: c.chips.indices.contains(seat) ? c.chips[seat] : 0), left: c.left.contains(seat))
         }
         return rows.sorted {
             if !ranksLeavers, $0.left != $1.left { return !$0.left }
@@ -300,10 +322,11 @@ extension PlazaChip {
 
     // MARK: Ordering
 
-    /// For `PlazaGame.precedes`: [step]; [-1] for no payload.
+    /// For `PlazaGame.precedes`: [step, hidden]; [-1, 0] for no payload. A copy passed on by a version that does not know `hidden` arrives
+    /// without it: at the same step the copy that has it wins, so the rule a game was locked with does not drop out on the way.
     static func keys(_ c: PlazaChipState?) -> [Double] {
-        guard let c else { return [-1] }
-        return [Double(c.step)]
+        guard let c else { return [-1, 0] }
+        return [Double(c.step), c.hidden == true ? 1 : 0]
     }
 
     /// The last tie-break of `precedes`: the payload's own text, so two different copies never tie both ways.

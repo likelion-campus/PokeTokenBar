@@ -192,9 +192,12 @@ final class PlazaChipControllerTests: XCTestCase {
     /// Seed 348 starts seat 0 at every table size, as the tests below expect unless they pass their own seed.
     /// The host seats the players by id, as the tests below read them (the host is seat 0 and I sit second); the menu's game in
     /// `testThePlayedPathFromTheMenuToTheNextCard` keeps the draw.
-    private func lock(_ w: World, seed: UInt64 = 348, meJoins: Bool = true, dJoins: Bool = true, beforeLock: () async -> Void = {}) async {
+    /// `hidden`: the host deals the hidden cards; the tests below are of the game without them unless they pass true.
+    private func lock(_ w: World, seed: UInt64 = 348, meJoins: Bool = true, dJoins: Bool = true, hidden: Bool = false,
+                      beforeLock: () async -> Void = {}) async {
         w.b.engine.makeSeed = { seed }
         w.b.engine.drawPlayers = { joiners, _ in joiners.sorted() }
+        w.b.engine.dealsHiddenCards = hidden
         XCTAssertTrue(w.b.engine.open(.chip, now: now))
         await sync(w)
         if meJoins { press(w, yKey) }
@@ -211,8 +214,8 @@ final class PlazaChipControllerTests: XCTestCase {
     }
 
     /// Past the countdown: seat 0, the host, has the first turn.
-    private func play(_ w: World, seed: UInt64 = 348) async {
-        await lock(w, seed: seed)
+    private func play(_ w: World, seed: UInt64 = 348, hidden: Bool = false) async {
+        await lock(w, seed: seed, hidden: hidden)
         await run(w, seconds: PlazaGame.countdownSeconds + 0.3)
     }
 
@@ -1088,6 +1091,49 @@ final class PlazaChipControllerTests: XCTestCase {
         XCTAssertEqual(names.filter { $0 == 9 }.count, 2, "asked again")
         XCTAssertEqual(names.filter { $0 == 10 }.count, 1, "a name that arrived is kept")
         XCTAssertEqual(w.c.chipNamesForTesting[9], "이름9")
+    }
+
+    // MARK: - Hidden cards
+
+    /// My table shows my hidden card and counts it in my points and in "if taken"; the others' lie face down and are not counted.
+    func testMyHiddenCardShowsAndCountsAndTheOthersLieFaceDown() async throws {
+        let w = await world()
+        await play(w, hidden: true)
+        let s = try XCTUnwrap(w.c.gameState)
+        let hidden = PlazaChip.hiddenCards(s)
+        XCTAssertEqual(s.players, ["a-host", "m-me", "z-last"], "test precondition: I am seat 1")
+        XCTAssertEqual(hidden.count, 3)
+        let chips = PlazaChip.startingChips(players: 3)
+        let board = try XCTUnwrap(w.c.chipBoard)
+        XCTAssertEqual(board.seats.map(\.hidden), [.shown(hidden[1]), .faceDown, .faceDown])
+        XCTAssertEqual(board.seats.map(\.score), [hidden[1] - chips, -chips, -chips], "only my own hidden card is in the points my table shows")
+        await toMyTurn(w)
+        let mine = try XCTUnwrap(w.c.chipBoard?.mine)
+        guard case .playing(let card, let pot, _, _, _)? = w.c.chipBoard?.center else { return XCTFail("the table is not playing") }
+        XCTAssertEqual(mine.scoreIfTaken, PlazaChip.score(cards: [hidden[1], card], chips: chips + pot))
+    }
+
+    /// The end turns every hidden card up: each seat shows its own, the points and the result lines count it, and the cards left out no
+    /// longer list it.
+    func testTheEndShowsAndCountsEveryHiddenCard() async throws {
+        let w = await world()
+        await play(w, hidden: true)
+        await endGame(w, takers: [1, 1, 2, 0], chips: [10, 13, 10])
+        let s = try XCTUnwrap(w.c.gameState)
+        let hidden = PlazaChip.hiddenCards(s), hands = PlazaChip.hands(s)
+        let board = try XCTUnwrap(w.c.chipBoard)
+        XCTAssertEqual(board.seats.map(\.hidden), [.shown(hidden[1]), .shown(hidden[2]), .shown(hidden[0])])
+        XCTAssertEqual(board.seats.map(\.score), [1, 2, 0].map { PlazaChip.score(cards: hands[$0] + [hidden[$0]], chips: [10, 13, 10][$0]) })
+        let lines = try XCTUnwrap(resultLines(w))
+        let names = ["a-host": "가", "m-me": "나", "z-last": "다"]
+        for row in PlazaChip.standings(s) {
+            XCTAssertEqual(row.score, PlazaChip.score(cards: hands[row.seat] + [hidden[row.seat]], chips: row.chips))
+            XCTAssertTrue(lines.contains(L(.ko).plazaChipResultLine(name: names[row.id]!, cards: row.score + row.chips, chips: row.chips, score: row.score,
+                                                                    hidden: hidden[row.seat])), "\(row) in \(lines)")
+        }
+        XCTAssertTrue(lines.contains(L(.ko).plazaChipRemoved(PlazaChip.removed(s))))
+        XCTAssertEqual(PlazaChip.removed(s).count, 6)
+        XCTAssertTrue(Set(PlazaChip.removed(s)).isDisjoint(with: hidden))
     }
 
     // MARK: - The end
