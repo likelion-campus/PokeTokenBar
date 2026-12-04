@@ -570,7 +570,15 @@ extension L {
     func plazaChipTimedOut(nickname: String?) -> String { nickname.map { "\($0)님 시간 초과 · 대신 넘겼어요" } ?? "시간이 지나 대신 넘겼어요" }
     /// `hidden`: the seat's hidden card, already counted in `cards`; nil in a game without them.
     func plazaChipResultLine(name: String, cards: Int, chips: Int, score: Int, hidden: Int? = nil) -> String {
-        "\(name) 카드 \(cards) - 칩 \(chips) = \(score)점" + (hidden.map { " · 숨김 \($0)" } ?? "")
+        "\(name) 카드 \(cards) - 칩 \(chips) = \(score)점" + (hidden.map { "\(plazaChipResultHiddenMark)\($0)" } ?? "")
+    }
+    /// What comes before the hidden card's number at the end of a result line.
+    var plazaChipResultHiddenMark: String { " · 숨김 " }
+    /// A result line without its hidden card's tail (the plate drops it when the line has no room); nil when the line has none.
+    func plazaChipResultLineWithoutHidden(_ line: String) -> String? {
+        guard let r = line.range(of: plazaChipResultHiddenMark, options: .backwards), !line[r.upperBound...].isEmpty,
+              line[r.upperBound...].allSatisfy(\.isNumber) else { return nil }
+        return String(line[..<r.lowerBound])
     }
     func plazaChipResultLeft(name: String) -> String { "\(name) 나감" }
     func plazaChipRemoved(_ cards: [Int]) -> String { "빠진 카드 \(cards.map(String.init).joined(separator: " · "))" }
