@@ -231,15 +231,17 @@ extension WindowsSelftest {
             let l = L(.ko)
             let turnedUp = [26, 3, 10, 33, 32, 15, 25]
             var revealed = chipBoard(step: 0)
-            var ranks: [String] = []
+            // The rank lines as a game writes them: lowest score first, the headline naming that seat.
+            var ranks: [(score: Int, name: String, line: String)] = []
             for i in revealed.seats.indices {
                 let seat = revealed.seats[i]
                 let score = PlazaChip.score(cards: seat.cards + [turnedUp[i]], chips: seat.chips)
                 revealed.seats[i].hidden = .shown(turnedUp[i])
                 revealed.seats[i].score = score
-                ranks.append(l.plazaChipResultLine(name: seat.name, cards: score + seat.chips, chips: seat.chips, score: score, hidden: turnedUp[i]))
+                ranks.append((score, seat.name, l.plazaChipResultLine(name: seat.name, cards: score + seat.chips, chips: seat.chips, score: score, hidden: turnedUp[i])))
             }
-            revealed.center = .result(lines: [l.plazaChipWinner(nickname: revealed.seats[1].name)] + ranks + [l.plazaChipRemoved([6, 29]), l.plazaChipCloseHint])
+            ranks.sort { $0.score < $1.score }
+            revealed.center = .result(lines: [l.plazaChipWinner(nickname: ranks[0].name)] + ranks.map { $0.line } + [l.plazaChipRemoved([6, 29]), l.plazaChipCloseHint])
             revealed.turn = nil
             revealed.bar = nil
             revealed.mine = nil

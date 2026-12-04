@@ -663,7 +663,13 @@ import CoreText
             b.seats[i].hidden = result || i == 0 ? .shown(mineHidden[i]) : .faceDown
             b.seats[i].score = PlazaChip.score(cards: hands[i] + (b.seats[i].hidden.map { h -> [Int] in if case .shown(let n) = h { return [n] } else { return [] } } ?? []), chips: b.seats[i].chips)
         }
-        if !result { b.mine = PlazaChipBoard.Mine(canPass: true, pot: 3, scoreIfTaken: PlazaChip.score(cards: hands[0] + [28, 21], chips: b.seats[0].chips + 3)) }
+        if !result {
+            b.mine = PlazaChipBoard.Mine(canPass: true, pot: 3, scoreIfTaken: PlazaChip.score(cards: hands[0] + [28, 21], chips: b.seats[0].chips + 3))
+            // The last move belongs to a seat that holds the card it names.
+            if case .playing(let card, let pot, let deckLeft, let guide, _) = b.center {
+                b.center = .playing(card: card, pot: pot, deckLeft: deckLeft, guide: guide, event: L(.ko).plazaChipTook(nickname: b.seats[2].name, card: 26, chips: 2))
+            }
+        }
         return b
     }
 
@@ -685,7 +691,7 @@ import CoreText
             guard case .shown(let card)? = seat.hidden else { continue }
             lines.append(l.plazaChipResultLine(name: seat.name, cards: seat.score + seat.chips, chips: seat.chips, score: seat.score, hidden: card))
         }
-        lines += [l.plazaChipRemoved([6, 29]), l.plazaChipCloseHint]
+        lines += [l.plazaChipRemoved([20, 23, 29, 35]), l.plazaChipCloseHint]   // four of the nine left out: five were dealt as hidden cards
         result.center = .result(lines: lines)
         for (name, board) in [("chip-hidden-play.png", hiddenBoard(result: false)), ("chip-hidden-result.png", result)] {
             let r = try await render(Spec(viewport: wide, board: board), env: env)

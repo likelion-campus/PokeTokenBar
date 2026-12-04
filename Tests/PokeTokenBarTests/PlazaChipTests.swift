@@ -521,6 +521,13 @@ final class PlazaChipTests: XCTestCase {
         XCTAssertEqual(view.card?.title, L(.ko).plazaGameCardTitle(host: "a", game: L(.ko).plazaChipGameName), "it is still called chip pass")
         XCTAssertEqual(view.card?.lines, [L(.ko).plazaGameHostOutdatedNote])
         XCTAssertEqual(view.card?.buttons.map(\.action), ["decline"])
+        // The card's one button (and N) puts it away, here and on the card of a kind this version does not know.
+        guest.answer(join: false, now: now)
+        XCTAssertNil(guest.joined)
+        XCTAssertNil(PlazaGameView.make(engine: guest, now: now, joinedCount: 1, canPlay: true, flash: nil, name: { $0 }).card, "closed")
+        var (_, other, now3) = invitation(.chip, rawKind: "future")
+        other.answer(join: false, now: now3)
+        XCTAssertNil(PlazaGameView.make(engine: other, now: now3, joinedCount: 1, canPlay: true, flash: nil, name: { $0 }).card)
         XCTAssertEqual(L(.ko).plazaGameName(ofKind: PlazaGameKind.legacyChip), L(.ko).plazaChipGameName)
         XCTAssertEqual(L(.ko).plazaGameName(ofKind: "future"), L(.ko).plazaGameUnknownName)
         XCTAssertEqual(L(.ko).plazaGameName(ofKind: PlazaGameKind.chip.rawValue), L(.ko).plazaChipGameName)
@@ -558,6 +565,18 @@ final class PlazaChipTests: XCTestCase {
         XCTAssertTrue(PlazaGame.precedes(kept, later))
         XCTAssertFalse(PlazaGame.precedes(later, kept))
         XCTAssertTrue(PlazaGame.precedes(stripped, kept))
+        // Nobody plays it any more (no teammate says yes to it) while I hear a teammate: I forget it as I forget any abandoned game,
+        // and can open one again.
+        XCTAssertFalse(engine.tick(now: now, present: ["p0"], joins: [], heard: ["p0"]))
+        XCTAssertNotNil(engine.state)
+        let after = now.addingTimeInterval(PlazaDraw.abandonedAfter + 0.1)
+        XCTAssertTrue(engine.tick(now: after, present: ["p0"], joins: [], heard: ["p0"]), "the abandoned older game is dropped")
+        XCTAssertNil(engine.state)
+        var watched = PlazaGameEngine(me: "bystander")
+        XCTAssertTrue(watched.learn(received, from: "p0", now: now))
+        _ = watched.tick(now: now, present: ["p0", "p1"], joins: ["p1"], heard: ["p0", "p1"])
+        _ = watched.tick(now: after, present: ["p0", "p1"], joins: ["p1"], heard: ["p0", "p1"])
+        XCTAssertNotNil(watched.state, "a game someone still plays is kept")
         // Bounds as for this version's own payload; and the older payload belongs to the older kind only.
         var broken = received
         broken.legacyChip?.chips = [99, 0, 0]

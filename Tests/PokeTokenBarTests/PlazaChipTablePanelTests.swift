@@ -286,11 +286,12 @@ final class PlazaChipTablePanelTests: XCTestCase {
     func testTheHandPictureChangesWithTheHiddenMark() async throws {
         let hand = [12, 13, 14, 27, 28]
         let r = Rig(viewport: wide, board: Self.board(seats: 3, hands: [hand, [], []]))
-        func handImage(_ board: Board) throws -> ObjectIdentifier {
+        // The pictures themselves are returned and held to the end: an identity is only comparable while both objects live.
+        func handImage(_ board: Board) throws -> PlazaImage {
             r.model.board = board
             let drawing = r.panel.render(scale: 2, viewport: wide, graphics: PlatformPlaza.graphics)
             let area = try XCTUnwrap(r.panel.placed.layout?.seats[0].hand)
-            let images: [ObjectIdentifier] = drawing.layers.compactMap { if case .image(let image, let frame) = $0, frame == area { ObjectIdentifier(image) } else { nil } }
+            let images: [PlazaImage] = drawing.layers.compactMap { if case .image(let image, let frame) = $0, frame == area { image } else { nil } }
             return try XCTUnwrap(images.first)
         }
         let taken = try handImage(Self.board(seats: 3, hands: [hand, [], []]))
@@ -299,7 +300,7 @@ final class PlazaChipTablePanelTests: XCTestCase {
         marked.seats[0].hidden = .shown(28)
         let shown = try handImage(marked)
         XCTAssertEqual(r.panel.placed.items.filter { $0.kind == .tile && $0.seat == 0 }.map { "\($0.text) \($0.frame)" }, tiles, "same labels and frames")
-        XCTAssertNotEqual(shown, taken, "the marked tile draws a new picture")
+        XCTAssertFalse(shown === taken, "the marked tile draws a new picture")
     }
 
     func testASeatWithoutAHiddenCardKeepsItsOldLabel() async throws {
@@ -965,8 +966,11 @@ final class PlazaChipTablePanelTests: XCTestCase {
                             let r = Rig(viewport: viewport, scale: scale, board: Self.board(seats: 7, turn: nil, mine: nil, bar: nil, center: .result(lines: lines)))
                             let drawing = r.panel.render(scale: scale, viewport: viewport, graphics: graphics)
                             let ranks = drawing.accessibility.filter { $0.label.contains(" = ") }
-                            let rows = r.panel.placed.items.filter { $0.kind == .plateRow && $0.text.contains("카드") }
-                            return (ranks.count, rows.count != ranks.count, ranks.filter { $0.label.contains(" · 숨김 24") }.count)
+                            // The rows a rank line takes: every plate row but the headline, the removed-cards line and the close hint. A rank that
+                            // wraps takes two.
+                            let fixed = [lines[0], l.plazaChipRemoved([4, 9]), l.plazaChipCloseHint]
+                            let rows = r.panel.placed.items.filter { $0.kind == .plateRow && !fixed.contains($0.text) }
+                            return (ranks.count, rows.count > ranks.count, ranks.filter { $0.label.contains(" · 숨김 24") }.count)
                         }
                         let tag = "\(Int(viewport.width)) @\(scale) \(engine) name \(length)"
                         let base = try rank(false), with = try rank(true)

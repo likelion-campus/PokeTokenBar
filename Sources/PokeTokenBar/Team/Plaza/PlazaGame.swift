@@ -503,9 +503,10 @@ struct PlazaGameEngine {
         return true
     }
 
-    /// Y or N on the invitation. Only while recruiting, and only for a game this version can play.
+    /// Y or N on the invitation. Only while recruiting. A yes needs a game this version can play; a no (the card's close button on a
+    /// game it cannot) always puts the card away.
     mutating func answer(join: Bool, now: Date) {
-        guard let state, phase(now: now) == .recruiting, joinableKind(state.kind) != nil, state.host != me else { return }
+        guard let state, phase(now: now) == .recruiting, state.host != me, !join || joinableKind(state.kind) != nil else { return }
         joined = join ? state.id : nil
         declined = join ? nil : state.id
     }
@@ -808,7 +809,7 @@ extension PlazaGameEngine {
     /// and remember its id; nothing shared is written. Players who are out do not count, mine or theirs: a bomb player who
     /// left keeps their yes, and two of them would hold a dead game up for each other.
     fileprivate mutating func dropAbandoned(now: Date, joins: Set<String>, hearing: Bool) -> Bool {
-        guard let s = state, s.startsAt != nil, s.endedAt == nil, s.bomb != nil || s.draw != nil || s.berry != nil || s.chip != nil || s.auction != nil,
+        guard let s = state, s.startsAt != nil, s.endedAt == nil, s.bomb != nil || s.draw != nil || s.berry != nil || s.chip != nil || s.auction != nil || s.legacyChip != nil,
               case let alive = PlazaBomb.alive(s), !(joined == s.id && alive.contains(me)), hearing, joins.isDisjoint(with: alive) else {
             abandonedSince = nil
             return false
