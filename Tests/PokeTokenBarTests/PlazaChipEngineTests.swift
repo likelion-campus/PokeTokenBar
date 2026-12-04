@@ -31,10 +31,13 @@ final class PlazaChipEngineTests: XCTestCase {
         var base: Double { origin + Double(ticks) / 10 }
 
         /// Seed 348 starts seat 0 at every table size (2 to 7), so a test that does not say otherwise has "a" playing first.
-        init(_ ids: [String], skew: [String: Double] = [:], seed: UInt64 = 348) {
+        /// `seatsByID`: the host seats the players by id, as the rule tests below read them ("a" is seat 0). The lock's own draw is
+        /// `PlazaGameTests` and the tests here that pass false.
+        init(_ ids: [String], skew: [String: Double] = [:], seed: UInt64 = 348, seatsByID: Bool = true) {
             engines = Dictionary(uniqueKeysWithValues: ids.map { id in
                 var e = PlazaGameEngine(me: id)
                 e.makeSeed = { seed }
+                if seatsByID { e.drawPlayers = { joiners, _ in joiners.sorted() } }
                 return (id, e)
             })
             self.skew = skew
@@ -213,10 +216,16 @@ final class PlazaChipEngineTests: XCTestCase {
         XCTAssertEqual(room.chip()?.turn, 0)
     }
 
-    func testEightAnswersLockTheFirstSevenByID() {
-        var room = Room(["a", "b", "c", "d", "e", "f", "g", "h"])
+    /// Eight pressed at the same moment: seven are drawn from the seed and sit in the drawn order (before 2026-12-04 the seven smallest
+    /// ids, in id order, every game).
+    func testEightAnswersLockSevenDrawnFromTheSeed() {
+        let ids = ["a", "b", "c", "d", "e", "f", "g", "h"]
+        var room = Room(ids, seatsByID: false)
         room.start(host: "c")
-        XCTAssertEqual(room["c"].state?.players, ["a", "b", "c", "d", "e", "f", "g"])
+        let players = room["c"].state?.players
+        XCTAssertEqual(players, Array(PlazaGame.drawn(ids, seed: 348).prefix(7)))
+        XCTAssertNotEqual(players, players?.sorted(), "test precondition: seed 348 does not happen to draw the id order")
+        XCTAssertEqual(room["a"].state?.players, players, "a teammate keeps the host's order")
         XCTAssertEqual(room.chip("c")?.chips, Array(repeating: 7, count: 7))
         XCTAssertEqual(room.chip("c")?.turn, 0)
     }

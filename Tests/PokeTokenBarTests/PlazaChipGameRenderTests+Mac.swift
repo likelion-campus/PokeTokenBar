@@ -118,6 +118,7 @@ private struct NoSpriteFetcher: PlazaSpriteFetching {
 
         // The host opens, I and the last join, the lobby closes, the countdown runs, the host passes: my turn.
         host.engine.makeSeed = { 348 }   // seat 0 (the host) plays first
+        host.engine.drawPlayers = { joiners, _ in joiners.sorted() }   // the host is seat 0
         XCTAssertTrue(host.engine.open(.chip, now: now))
         for _ in 0..<6 { host.step(now); last.step(now); await settle(); c.advanceGame(); await settle() }
         c.scene?.handleKeyDown(keyCode: 16, characters: "ㅛ", isRepeat: false)   // Y: join

@@ -202,9 +202,12 @@ final class PlazaBerryControllerTests: XCTestCase {
 
     // MARK: the table
 
-    private func lock(_ w: World, seed: UInt64? = nil, meJoins: Bool = true, dJoins: Bool = true, beforeLock: () async -> Void = {}) async {
+    /// `seatsByID`: the host seats the players by id, as the tests below read them (the host is seat 0 and I sit second).
+    private func lock(_ w: World, seed: UInt64? = nil, meJoins: Bool = true, dJoins: Bool = true, seatsByID: Bool = true,
+                      beforeLock: () async -> Void = {}) async {
         let s = seed ?? earlyFive
         w.b.engine.makeSeed = { s }
+        if seatsByID { w.b.engine.drawPlayers = { joiners, _ in joiners.sorted() } }
         XCTAssertTrue(w.b.engine.open(.berry, now: now))
         await sync(w)
         if meJoins { press(w, yKey) }
@@ -826,6 +829,18 @@ final class PlazaBerryControllerTests: XCTestCase {
         XCTAssertEqual(w.c.gameState?.players, ["a-host", "m-me", "z-last"], "test precondition: I sit between")
         XCTAssertEqual(w.c.berryBoard?.seats.map(\.id), ["m-me", "z-last", "a-host"])
         XCTAssertEqual(w.c.berryBoard?.seats.map(\.name), ["나", "다", "가"])
+    }
+
+    /// The seats are the order the host drew, not the ids' order: with the host's own draw the board still starts at me and goes round
+    /// the table in the players' order.
+    func testTheBoardFollowsTheSeatsTheHostDrew() async throws {
+        let ids = ["a-host", "m-me", "z-last"]
+        let seed = try XCTUnwrap((UInt64(1)...200).first { PlazaGame.drawn(ids, seed: $0) == ["a-host", "z-last", "m-me"] })
+        let w = await world()
+        await lock(w, seed: seed, seatsByID: false)
+        XCTAssertEqual(w.c.gameState?.players, ["a-host", "z-last", "m-me"], "test precondition: not the id order, nor a turn of it")
+        XCTAssertEqual(w.c.berryBoard?.seats.map(\.id), ["m-me", "a-host", "z-last"])
+        XCTAssertEqual(w.c.berryBoard?.seats.map(\.name), ["나", "가", "다"])
     }
 
     func testAFiveWithoutABellShowsNoHint() async {

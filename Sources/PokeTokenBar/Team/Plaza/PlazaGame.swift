@@ -32,7 +32,7 @@ struct PlazaGameState: Codable, Hashable, Sendable {
     var opensAt: Double
     /// When play begins, set by the host as it locks the players in. nil while recruiting.
     var startsAt: Double?
-    /// Who plays, sorted. Empty while recruiting.
+    /// Who plays, in the order the host wrote: a table's seats (drawn from the seed), sorted for the bomb and the quiz. Empty while recruiting.
     var players: [String] = []
     /// Decides the fuses and who holds the bomb first; drawn by the host when it locks.
     var seed: UInt64 = 0
@@ -86,6 +86,19 @@ enum PlazaGame {
     static let isolationLimit: TimeInterval = 10
     /// Passes and explosions in one game. A game that reaches it ends with no winner.
     static let maxPass = 100_000
+
+    /// The joiners in the order the host draws from the seed as it locks: who gets in when more joined than the game takes, and a
+    /// table's seats. The same seed and the same joiners give the same order. Integer arithmetic only.
+    static func drawn(_ joiners: [String], seed: UInt64) -> [String] {
+        var ids = joiners.sorted()
+        var g = PlazaSplitMix64(seed: seed ^ 0x5EA7_0BDE)
+        var i = ids.count - 1
+        while i > 0 {
+            ids.swapAt(i, Int(g.next() % UInt64(i + 1)))
+            i -= 1
+        }
+        return ids
+    }
 
     enum Phase: Equatable, Sendable { case recruiting, countdown, playing, ended }
 
@@ -365,6 +378,8 @@ struct PlazaGameEngine {
     fileprivate var lackSince: Double?
     /// Draws the seed when I lock a game as its host.
     var makeSeed: () -> UInt64 = { UInt64.random(in: .min ... .max) }
+    /// Orders the joiners (given the seed) when I lock a game as its host. Tests that read the seats by id replace it.
+    var drawPlayers: ([String], UInt64) -> [String] = PlazaGame.drawn
     /// Draws my word when my turn to draw comes (given the words already used in this game). Tests replace it.
     var drawWord: (_ used: Set<String>) -> String = { PlazaDraw.pickWord(excluding: $0, roll: UInt64.random(in: .min ... .max)) }
 
@@ -574,14 +589,13 @@ struct PlazaGameEngine {
             let timeUp = t >= s.opensAt + PlazaGame.recruitSeconds
             if players.count >= PlazaGame.minPlayers, timeUp || startRequested {
                 let cap = PlazaGameKind.maxPlayers(ofKind: s.kind)
-                if s.kind == PlazaGameKind.draw.rawValue {
-                    // The host is always among the players: it plays the first turn it can, and its own game never starts without it.
-                    s.players = players.count > cap && players.contains(me)
-                        ? ([me] + players.filter { $0 != me }.prefix(cap - 1)).sorted() : Array(players.prefix(cap))
-                } else {
-                    s.players = Array(players.prefix(cap))
-                }
                 s.seed = makeSeed()
+                let drawn = drawPlayers(players, s.seed)
+                // The quiz's host is always among the players: it plays the first turn it can, and its own game never starts without it.
+                let hostFirst = s.kind == PlazaGameKind.draw.rawValue && players.count > cap && players.contains(me)
+                s.players = hostFirst ? [me] + drawn.filter { $0 != me }.prefix(cap - 1) : Array(drawn.prefix(cap))
+                // A table's seats are that order. The bomb and the quiz draw their own order from the seed and keep the list sorted.
+                if s.kind == PlazaGameKind.bomb.rawValue || s.kind == PlazaGameKind.draw.rawValue { s.players.sort() }
                 s.startsAt = t + PlazaGame.countdownSeconds
                 if s.kind == PlazaGameKind.bomb.rawValue {
                     s.bomb = PlazaBombState(round: 1, roundStartsAt: t + PlazaGame.countdownSeconds,

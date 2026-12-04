@@ -993,9 +993,96 @@ extension PlazaGameTests {
             plaza.step(at(PlazaGame.recruitSeconds))
             let players = plaza[ids[0]].state?.players ?? []
             XCTAssertEqual(players.count, kind.maxPlayers)
-            XCTAssertFalse(players.contains(ids.last!))
-            XCTAssertNil(plaza[ids.last!].joined, "\(kind): the cut joiner drops its flag")
+            let cut = Set(ids).subtracting(players)
+            XCTAssertEqual(cut.count, 1, "\(kind): one joiner is over the cap")
+            for id in cut { XCTAssertNil(plaza[id].joined, "\(kind): the cut joiner \(id) drops its flag") }
             for id in players { XCTAssertNotNil(plaza[id].joined, "\(kind): a listed player keeps it") }
         }
+    }
+
+    // MARK: - Seats and the draw over the cap
+
+    /// Everyone in `ids` joins a game of `kind` opened by `host`, and the host locks it with `seed`. The players as a teammate (not the
+    /// host) received them.
+    private func locked(_ kind: PlazaGameKind, ids: [String], host: String = "a", seed: UInt64) -> [String] {
+        var plaza = Plaza(ids, seed: seed)
+        XCTAssertTrue(plaza[host].open(kind, now: at(0)))
+        plaza.step(at(1))
+        for id in ids where id != host { plaza[id].answer(join: true, now: at(2)) }
+        plaza.step(at(PlazaGame.recruitSeconds))
+        let listener = ids.first { $0 != host }!
+        XCTAssertEqual(plaza[listener].state?.players, plaza[host].state?.players, "\(kind) seed \(seed): the order survives the wire")
+        return plaza[listener].state?.players ?? []
+    }
+
+    /// The same people at a table sit in another order from game to game: seat 0 (열매 다섯's first flip) is not always the smallest id.
+    func testATableSeatsTheSamePeopleInAnotherOrderEachGame() {
+        let ids = ["a", "b", "c", "d"]
+        for kind in [PlazaGameKind.berry, .chip, .auction] {
+            var first: Set<String> = [], orders: Set<[String]> = []
+            for seed in UInt64(1)...40 {
+                let players = locked(kind, ids: ids, seed: seed)
+                XCTAssertEqual(players.sorted(), ids, "\(kind) seed \(seed): everyone who joined, once")
+                XCTAssertEqual(players, PlazaGame.drawn(ids, seed: seed), "\(kind) seed \(seed)")
+                first.insert(players.first ?? "")
+                orders.insert(players)
+            }
+            XCTAssertEqual(first, Set(ids), "\(kind): each of the four sits first in some of 40 games")
+            XCTAssertGreaterThanOrEqual(orders.count, 12, "\(kind): 40 games, 24 possible orders")
+        }
+    }
+
+    /// The bomb and the quiz draw their own order from the seed: their list stays sorted, as every version has written it.
+    func testTheBombAndTheQuizKeepTheirPlayersSorted() {
+        let ids = ["a", "b", "c", "d"]
+        for kind in [PlazaGameKind.bomb, .draw] {
+            for seed in UInt64(1)...10 { XCTAssertEqual(locked(kind, ids: ids, seed: seed), ids, "\(kind) seed \(seed)") }
+        }
+    }
+
+    /// More joiners than the game takes (pressed at the same moment): who gets in is drawn, not the smallest ids every time.
+    func testJoinersOverTheCapAreDrawnNotTakenBySmallestID() {
+        for kind in [PlazaGameKind.berry, .chip, .auction] {
+            let ids = (0..<(kind.maxPlayers + 2)).map { "p\($0)" }
+            var leftOut: Set<String> = []
+            for seed in UInt64(1)...40 {
+                let players = locked(kind, ids: ids, host: "p0", seed: seed)
+                XCTAssertEqual(players.count, kind.maxPlayers, "\(kind) seed \(seed)")
+                XCTAssertEqual(Set(players).count, players.count)
+                leftOut.formUnion(Set(ids).subtracting(players))
+            }
+            XCTAssertEqual(leftOut, Set(ids), "\(kind): each joiner is the one left out in some of 40 games")
+        }
+    }
+
+    /// The quiz's host is in every time, whatever the draw; the other places are drawn.
+    func testTheQuizHostIsAlwaysInOverTheCap() {
+        let ids = (0..<(PlazaDraw.maxPlayers + 2)).map { "p\($0)" }
+        var leftOut: Set<String> = []
+        for seed in UInt64(1)...40 {
+            let players = locked(.draw, ids: ids, host: "p9", seed: seed)
+            XCTAssertEqual(players.count, PlazaDraw.maxPlayers)
+            XCTAssertTrue(players.contains("p9"), "seed \(seed): the host plays its own quiz")
+            XCTAssertEqual(players, players.sorted())
+            leftOut.formUnion(Set(ids).subtracting(players))
+        }
+        XCTAssertEqual(leftOut, Set(ids).subtracting(["p9"]), "each of the others is left out in some of 40 games")
+    }
+
+    /// The draw is even: over 24,000 seeds each of four joiners takes each seat about a quarter of the time (6,000; the spread of a fair
+    /// draw is about 67, so 300 is far outside it), and one seed always gives one order.
+    func testTheSeatDrawIsEvenAndRepeatsForOneSeed() {
+        let ids = ["d", "b", "a", "c"]
+        var counts = [[Int]](repeating: [Int](repeating: 0, count: 4), count: 4)
+        for seed in UInt64(1)...24_000 {
+            let order = PlazaGame.drawn(ids, seed: seed)
+            for (seat, id) in order.enumerated() { counts[seat][["a", "b", "c", "d"].firstIndex(of: id)!] += 1 }
+        }
+        for seat in 0..<4 {
+            for who in 0..<4 { XCTAssertEqual(Double(counts[seat][who]), 6_000, accuracy: 300, "seat \(seat), joiner \(who): \(counts)") }
+        }
+        XCTAssertEqual(PlazaGame.drawn(ids, seed: 99), PlazaGame.drawn(ids.reversed(), seed: 99), "the order the joiners arrive in does not matter")
+        XCTAssertEqual(PlazaGame.drawn(["a"], seed: 5), ["a"])
+        XCTAssertEqual(PlazaGame.drawn([], seed: 5), [])
     }
 }

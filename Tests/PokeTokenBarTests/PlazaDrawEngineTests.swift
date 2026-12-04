@@ -731,7 +731,9 @@ final class PlazaDrawEngineTests: XCTestCase {
         let players = room["z"].state?.players ?? []
         XCTAssertEqual(players.count, PlazaDraw.maxPlayers)
         XCTAssertTrue(players.contains("z"), "the host is in its own game")
-        XCTAssertEqual(players, ["a", "b", "c", "d", "e", "f", "g", "z"], "the first others in id order fill the rest")
+        let seed = room["z"].state?.seed ?? 0
+        let others = PlazaGame.drawn(["a", "b", "c", "d", "e", "f", "g", "h", "z"], seed: seed).filter { $0 != "z" }.prefix(PlazaDraw.maxPlayers - 1)
+        XCTAssertEqual(players, (["z"] + others).sorted(), "the other places are drawn from the seed; the list stays sorted")
     }
 
     // MARK: - Follow-up (Ruling 18)
