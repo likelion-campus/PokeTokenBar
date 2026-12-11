@@ -1,0 +1,351 @@
+import XCTest
+@testable import PokeTokenBar
+
+final class PlazaRaceRunnerTests: XCTestCase {
+    private typealias R = PlazaRaceRunner
+
+    // grass 8..<21, band 21..<24, dirt 24..<37, ...
+    private func grass() -> PlazaRaceCourse { .bare(floors: [.grass, .dirt, .stone, .brick, .ice]) }
+    // water 8..<19 (island rows 12...14, decks: wood column 2, stone 5...7 on rows 8...11 and 15...18), band 19..<22, grass 22..<35
+    private func water() -> PlazaRaceCourse { .bare(floors: [.water, .grass, .ice, .dirt, .stone]) }
+    // grass 8..<21, band 21..<24, ice 24..<37, band 37..<40
+    private func ice() -> PlazaRaceCourse { .bare(floors: [.grass, .ice, .dirt, .stone, .brick]) }
+
+    /// Runs `r` in `frame` ms frames from `a` to `b`.
+    private func run(_ r: inout R, _ c: PlazaRaceCourse, _ a: Int, _ b: Int, others: Set<TilePoint> = [], frame: Int = 16) {
+        var t = a
+        while t < b {
+            let n = min(t + frame, b)
+            r.advance(from: t, to: n, course: c, others: others)
+            t = n
+        }
+    }
+
+    /// How many ms one key press takes to walk a step from `start`, in 1 ms frames.
+    private func stepMs(_ c: PlazaRaceCourse, from start: TilePoint, _ d: PlazaDirection = .up) -> Int {
+        var r = R(start: start)
+        r.press(d)
+        r.advance(from: 0, to: 1, course: c)
+        r.release(d)
+        var t = 1
+        while r.isMoving && t < 2000 { r.advance(from: t, to: t + 1, course: c); t += 1 }
+        return t
+    }
+
+    // MARK: moving
+
+    func testOneTileUpTakes200ms() {
+        var r = R(start: TilePoint(x: 5, y: 15))
+        XCTAssertEqual(r.facing, .up)
+        r.press(.up)
+        run(&r, grass(), 0, 16)
+        r.release(.up)
+        run(&r, grass(), 16, 192)
+        XCTAssertTrue(r.isMoving)
+        XCTAssertEqual(r.tile, TilePoint(x: 5, y: 14))
+        run(&r, grass(), 192, 208)
+        XCTAssertFalse(r.isMoving)
+        XCTAssertEqual(stepMs(grass(), from: TilePoint(x: 5, y: 15)), 200, accuracy: 1)
+    }
+
+    func testNothingMovesBeforeTheStartAndAKeyHeldSinceBeforeStartsAtZero() {
+        var r = R(start: TilePoint(x: 5, y: 15))
+        r.press(.up)
+        r.advance(from: -100, to: -50, course: grass())
+        XCTAssertFalse(r.isMoving)
+        r.advance(from: -50, to: 16, course: grass())
+        XCTAssertTrue(r.isMoving)
+        XCTAssertEqual(r.foot.y, 15.875 - 16.0 / 200, accuracy: 0.001)   // 16 ms into the step, not 66
+    }
+
+    func testAKeyReleasedBeforeTheStartDoesNothing() {
+        var r = R(start: TilePoint(x: 5, y: 15))
+        r.press(.up)
+        r.release(.up)
+        run(&r, grass(), 0, 400)
+        XCTAssertEqual(r.tile, TilePoint(x: 5, y: 15))
+    }
+
+    func testWhatBlocksOnlyTurnsIt() {
+        var c = grass()
+        c.hedges = [TilePoint(x: 5, y: 14)]
+        c.rocks = [TilePoint(x: 6, y: 15)]
+        c.gates = [.init(row: 17, phase: 0, openings: Array(repeating: [0], count: 8))]   // doors 1 and 2 stay shut
+        let cases: [(String, TilePoint, PlazaDirection, Set<TilePoint>)] = [
+            ("hedge", TilePoint(x: 5, y: 15), .up, []),
+            ("rock", TilePoint(x: 5, y: 15), .right, []),
+            ("lane edge", TilePoint(x: 0, y: 15), .left, []),
+            ("closed door", TilePoint(x: 7, y: 18), .up, []),
+            ("gate wall", TilePoint(x: 4, y: 18), .up, []),
+            ("another runner", TilePoint(x: 9, y: 15), .left, [TilePoint(x: 8, y: 15)]),
+        ]
+        for (name, start, d, others) in cases {
+            var r = R(start: start)
+            r.press(d)
+            run(&r, c, 0, 400, others: others)
+            XCTAssertEqual(r.tile, start, name)
+            XCTAssertFalse(r.isMoving, name)
+            XCTAssertEqual(r.facing, d, name)
+        }
+    }
+
+    // MARK: soft ground
+
+    func testSoftGroundSlowsTheStepsInsideIt() {
+        let c = water()
+        XCTAssertEqual(stepMs(c, from: TilePoint(x: 0, y: 12)), 360, accuracy: 1)    // island into water
+        XCTAssertEqual(stepMs(c, from: TilePoint(x: 0, y: 10)), 330, accuracy: 1)    // water to water
+        XCTAssertEqual(stepMs(c, from: TilePoint(x: 0, y: 15)), 200, accuracy: 1)    // water out to the island
+        XCTAssertEqual(stepMs(c, from: TilePoint(x: 2, y: 16)), 200, accuracy: 1)    // a deck is ground
+    }
+
+    func testAPitBehavesAsWater() {
+        var c = grass()
+        c.pits = [TilePoint(x: 4, y: 14), TilePoint(x: 4, y: 13)]
+        XCTAssertEqual(stepMs(c, from: TilePoint(x: 4, y: 15)), 360, accuracy: 1)
+        XCTAssertEqual(stepMs(c, from: TilePoint(x: 4, y: 14)), 330, accuracy: 1)
+        var r = R(start: TilePoint(x: 4, y: 14))
+        XCTAssertTrue(r.isSwimming(c))
+        r.press(.up)
+        r.advance(from: 0, to: 16, course: c)
+        XCTAssertTrue(r.isSwimming(c))                                                 // both ends soft
+        r = R(start: TilePoint(x: 4, y: 15))
+        r.press(.up)
+        r.advance(from: 0, to: 16, course: c)
+        XCTAssertFalse(r.isSwimming(c))                                                // plunging in
+    }
+
+    // MARK: ice
+
+    func testASlideGoesOnToTheTileBeforeARock() {
+        var c = ice()
+        c.rocks = [TilePoint(x: 5, y: 30)]
+        var r = R(start: TilePoint(x: 5, y: 37))
+        r.press(.up)
+        run(&r, c, 0, 16)
+        r.release(.up)
+        run(&r, c, 16, 4000)
+        XCTAssertEqual(r.tile, TilePoint(x: 5, y: 31))
+        XCTAssertFalse(r.isMoving)
+    }
+
+    func testASlideStopsOnTheFirstTileOffTheIce() {
+        var r = R(start: TilePoint(x: 5, y: 37))
+        r.press(.up)
+        run(&r, ice(), 0, 16)
+        r.release(.up)
+        run(&r, ice(), 16, 4000)
+        XCTAssertEqual(r.tile, TilePoint(x: 5, y: 23))
+        XCTAssertFalse(r.isMoving)
+    }
+
+    func testASlidTileTakes120ms() {
+        var c = ice()
+        c.rocks = [TilePoint(x: 5, y: 28)]
+        XCTAssertEqual(stepMs(c, from: TilePoint(x: 5, y: 30)), 120 * 1, accuracy: 1)   // one tile, then the rock
+    }
+
+    func testAKeyPressedWhileSlidingWaitsUntilItStops() {
+        var r = R(start: TilePoint(x: 5, y: 37))
+        r.press(.up)
+        run(&r, ice(), 0, 16)
+        r.release(.up)
+        run(&r, ice(), 16, 600)
+        r.press(.left)
+        run(&r, ice(), 600, 1500)
+        XCTAssertEqual(r.tile.x, 5)
+        XCTAssertLessThan(r.tile.y, 33)                                                // still sliding up
+        run(&r, ice(), 1500, 3000)
+        XCTAssertEqual(r.tile.y, 23)
+        XCTAssertLessThan(r.tile.x, 5)                                                 // held through it: walks on at the end
+    }
+
+    func testAKeyReleasedWhileSlidingDoesNotWalkAfterwards() {
+        var r = R(start: TilePoint(x: 5, y: 37))
+        r.press(.up)
+        run(&r, ice(), 0, 16)
+        r.release(.up)
+        run(&r, ice(), 16, 600)
+        r.press(.left)
+        run(&r, ice(), 600, 800)
+        r.release(.left)
+        run(&r, ice(), 800, 4000)
+        XCTAssertEqual(r.tile, TilePoint(x: 5, y: 23))
+    }
+
+    func testAnotherRunnerOnTheIceStopsTheSlide() {
+        var r = R(start: TilePoint(x: 5, y: 37))
+        r.press(.up)
+        run(&r, ice(), 0, 16)
+        r.release(.up)
+        run(&r, ice(), 16, 600)
+        run(&r, ice(), 600, 4000, others: [TilePoint(x: 5, y: 28)])
+        XCTAssertEqual(r.tile, TilePoint(x: 5, y: 29))
+    }
+
+    // MARK: being hit
+
+    /// A log wave with its gap at columns 3...7 reaches row 14 at 1715 ms, and leaves it at 2000.
+    private func logCourse(rocks: Set<TilePoint> = [], pits: Set<TilePoint> = [], phases: [Int] = [0]) -> PlazaRaceCourse {
+        var c = grass()
+        c.logHills = phases.map { .init(rows: 8..<21, phase: $0, gaps: Array(repeating: 3, count: 8)) }
+        c.rocks = rocks; c.pits = pits
+        return c
+    }
+
+    func testALogKnocksThreeTilesDownAndStunsFor800ms() {
+        let c = logCourse()
+        var r = R(start: TilePoint(x: 0, y: 14))
+        run(&r, c, 0, 1700)
+        XCTAssertFalse(r.isStunned(at: 1700))
+        XCTAssertEqual(r.tile, TilePoint(x: 0, y: 14))
+        run(&r, c, 1700, 1716)                                                         // the frame (1700, 1716] holds the hit
+        XCTAssertTrue(r.isStunned(at: 1716))
+        XCTAssertTrue(r.isStunned(at: 1716 + 799))
+        XCTAssertFalse(r.isStunned(at: 1716 + 800))
+        XCTAssertTrue(r.isProtected(at: 1716 + 1999))
+        XCTAssertFalse(r.isProtected(at: 1716 + 2000))
+        run(&r, c, 1716, 2400)
+        XCTAssertEqual(r.tile, TilePoint(x: 0, y: 17))
+        XCTAssertFalse(r.isMoving)
+    }
+
+    func testABallKnocksTwoTilesItsWayAndStunsFor600ms() {
+        var c = grass()
+        c.cannons = [.init(tile: TilePoint(x: 13, y: 14), direction: .left, phase: 0)]   // the ball is over column 7 from 688 ms
+        var r = R(start: TilePoint(x: 7, y: 14))
+        run(&r, c, 0, 704)
+        XCTAssertTrue(r.isStunned(at: 704))
+        XCTAssertFalse(r.isStunned(at: 704 + 600))
+        run(&r, c, 704, 1500)
+        XCTAssertEqual(r.tile, TilePoint(x: 5, y: 14))
+        XCTAssertEqual(r.facing, .up)                                                  // a knock does not turn it
+    }
+
+    func testTheKnockStopsBeforeARock() {
+        var r = R(start: TilePoint(x: 0, y: 14))
+        run(&r, logCourse(rocks: [TilePoint(x: 0, y: 16)]), 0, 2400)
+        XCTAssertEqual(r.tile, TilePoint(x: 0, y: 15))
+        XCTAssertTrue(r.isStunned(at: 1716))
+    }
+
+    func testTheKnockEndsInTheFirstSoftTileAndProtectionKeepsNoOneOutOfIt() {
+        var r = R(start: TilePoint(x: 0, y: 14))
+        let c = logCourse(pits: [TilePoint(x: 0, y: 16)])
+        run(&r, c, 0, 2400)
+        XCTAssertEqual(r.tile, TilePoint(x: 0, y: 16))                                 // not 17
+        XCTAssertTrue(r.isProtected(at: 2400))
+        XCTAssertTrue(r.isSwimming(c))
+    }
+
+    func testASecondLogWithin2000msDoesNothingAndOneAfterwardsHits() {
+        // A second hill's wave (phase 500) passes row 17 at 3071...3357 ms, inside the protection.
+        var r = R(start: TilePoint(x: 0, y: 14))
+        let c = logCourse(phases: [0, 500])
+        run(&r, c, 0, 4500)
+        XCTAssertEqual(r.tile, TilePoint(x: 0, y: 17))
+        XCTAssertFalse(r.isStunned(at: 3400))
+        // The first hill's next wave reaches row 17 at 5571 ms.
+        run(&r, logCourse(), 4500, 6400)
+        XCTAssertEqual(r.tile, TilePoint(x: 0, y: 20))
+    }
+
+    // MARK: doors
+
+    func testADoorThatClosesOnItPutsItOneTileDownWithoutAStun() {
+        var c = grass()
+        c.gates = [.init(row: 15, phase: 0, openings: [[1], [0], [1], [0], [1], [0], [1], [0]])]   // door 1 is open until 2500 ms
+        var r = R(start: TilePoint(x: 7, y: 15))
+        run(&r, c, 0, 2400)
+        XCTAssertEqual(r.tile, TilePoint(x: 7, y: 15))
+        run(&r, c, 2400, 3200)
+        XCTAssertEqual(r.tile, TilePoint(x: 7, y: 16))
+        XCTAssertFalse(r.isStunned(at: 2600))
+        XCTAssertFalse(r.isProtected(at: 2600))
+    }
+
+    func testADoorThatClosesOnItStaysIfTheTileBelowIsBlocked() {
+        var c = grass()
+        c.gates = [.init(row: 15, phase: 0, openings: [[1], [0], [1], [0], [1], [0], [1], [0]])]
+        c.hedges = [TilePoint(x: 7, y: 16)]
+        var r = R(start: TilePoint(x: 7, y: 15))
+        run(&r, c, 0, 3200)
+        XCTAssertEqual(r.tile, TilePoint(x: 7, y: 15))
+    }
+
+    // MARK: finishing
+
+    func testReachingRow7FinishesOnce() {
+        var r = R(start: TilePoint(x: 5, y: 10))
+        r.press(.up)
+        run(&r, grass(), 0, 480)
+        XCTAssertNil(r.finishedAt)
+        run(&r, grass(), 480, 512)                                                     // row 7 is more than half reached at 500 ms
+        XCTAssertEqual(r.finishedAt, 512)
+        r.press(.left)
+        run(&r, grass(), 512, 1500)
+        XCTAssertEqual(r.finishedAt, 512)
+        XCTAssertEqual(r.tile, TilePoint(x: 5, y: 7))                                  // the step under way ended; no more
+        XCTAssertFalse(r.isMoving)
+    }
+
+    // MARK: keys and stuns
+
+    /// A ball from the left knocks a runner on (7,14) two tiles right; a hedge above it holds `up` back until then.
+    private func ballCourse() -> PlazaRaceCourse {
+        var c = grass()
+        c.cannons = [.init(tile: TilePoint(x: 0, y: 14), direction: .right, phase: 0)]   // over column 7 from 813 ms
+        c.hedges = [TilePoint(x: 7, y: 13)]
+        return c
+    }
+
+    func testAKeyReleasedWhileStunnedDoesNotWalkAfterwards() {
+        let c = ballCourse()
+        var r = R(start: TilePoint(x: 7, y: 14))
+        r.press(.up)
+        run(&r, c, 0, 900)
+        XCTAssertTrue(r.isStunned(at: 900))
+        r.release(.up)
+        run(&r, c, 900, 3000)
+        XCTAssertEqual(r.tile, TilePoint(x: 9, y: 14))
+    }
+
+    func testAKeyStillHeldWhenTheStunEndsWalksOn() {
+        let c = ballCourse()
+        var r = R(start: TilePoint(x: 7, y: 14))
+        r.press(.up)
+        run(&r, c, 0, 900)
+        run(&r, c, 900, 3000)
+        XCTAssertEqual(r.tile.x, 9)
+        XCTAssertLessThan(r.tile.y, 14)                                                // up again, once the stun is over
+    }
+
+    func testAKeyPressedAndReleasedDuringAStunDoesNothing() {
+        let c = ballCourse()
+        var r = R(start: TilePoint(x: 7, y: 14))
+        run(&r, c, 0, 900)
+        r.press(.right)
+        run(&r, c, 900, 1000)
+        r.release(.right)
+        run(&r, c, 1000, 3000)
+        XCTAssertEqual(r.tile, TilePoint(x: 9, y: 14))
+    }
+
+    // MARK: time
+
+    func testALongGapJudgesOnlyTheMomentItEnds() {
+        var c = grass()
+        c.logHills = [.init(rows: 8..<21, phase: 0, gaps: Array(repeating: 3, count: 8))]
+        // A wave leaves row 14 at 65 000 ms (age 2000) and was on it from 64 715.
+        var normal = R(start: TilePoint(x: 0, y: 14))
+        normal.advance(from: -1, to: 0, course: c)
+        normal.advance(from: 64_000, to: 65_000, course: c)
+        XCTAssertTrue(normal.isStunned(at: 65_000))
+        var long = R(start: TilePoint(x: 0, y: 14))
+        long.press(.up)
+        long.advance(from: 5000, to: 65_000, course: c)
+        XCTAssertFalse(long.isStunned(at: 65_000))
+        XCTAssertGreaterThanOrEqual(long.tile.y, 13)                                   // at most one tile
+        XCTAssertLessThanOrEqual(long.foot.y, 14.875)
+    }
+}
