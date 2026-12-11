@@ -89,6 +89,29 @@ final class PlazaRaceRunnerTests: XCTestCase {
         }
     }
 
+    func testAnotherRunnerInTheWaterBlocksItFromHardGroundAndFromInsideTheWater() {
+        let c = water()
+        var r = R(start: TilePoint(x: 0, y: 12))                                       // the island, water above
+        r.press(.up)
+        run(&r, c, 0, 400, others: [TilePoint(x: 0, y: 11)])
+        XCTAssertEqual(r.tile, TilePoint(x: 0, y: 12))
+        XCTAssertFalse(r.isMoving)
+        r = R(start: TilePoint(x: 0, y: 10))                                           // in the water
+        r.press(.up)
+        run(&r, c, 0, 400, others: [TilePoint(x: 0, y: 9)])
+        XCTAssertEqual(r.tile, TilePoint(x: 0, y: 10))
+        XCTAssertFalse(r.isMoving)
+    }
+
+    func testAQuickTapOnOrdinaryGroundStillWalksOneTile() {
+        var r = R(start: TilePoint(x: 5, y: 15))
+        r.advance(from: -1, to: 0, course: grass())
+        r.press(.up)
+        r.release(.up)                                                                 // within one frame
+        run(&r, grass(), 0, 400)
+        XCTAssertEqual(r.tile, TilePoint(x: 5, y: 14))
+    }
+
     // MARK: soft ground
 
     func testSoftGroundSlowsTheStepsInsideIt() {
@@ -183,6 +206,62 @@ final class PlazaRaceRunnerTests: XCTestCase {
         XCTAssertEqual(r.tile, TilePoint(x: 5, y: 29))
     }
 
+    /// Press `d` at 96 ms, inside the 200 ms step that enters the ice, and let it go at `releaseAt` (nil: held on).
+    private func slideWithAKeyDuringTheEnteringStep(_ d: PlazaDirection, releaseAt: Int?) -> R {
+        var r = R(start: TilePoint(x: 5, y: 37))
+        r.press(.up)
+        run(&r, ice(), 0, 16)
+        r.release(.up)
+        run(&r, ice(), 16, 96)
+        r.press(d)
+        if let releaseAt {
+            run(&r, ice(), 96, releaseAt)
+            r.release(d)
+        }
+        run(&r, ice(), releaseAt ?? 96, 4000)
+        return r
+    }
+
+    func testAKeyPressedAndReleasedInTheStepOntoIceDoesNotWalkAfterTheSlide() {
+        let r = slideWithAKeyDuringTheEnteringStep(.left, releaseAt: 144)
+        XCTAssertEqual(r.tile, TilePoint(x: 5, y: 23))
+    }
+
+    func testAKeyPressedInTheStepOntoIceAndStillHeldWalksOnAfterTheSlide() {
+        let r = slideWithAKeyDuringTheEnteringStep(.left, releaseAt: nil)
+        XCTAssertEqual(r.tile.y, 23)
+        XCTAssertLessThan(r.tile.x, 5)
+    }
+
+    /// A ball from column 0 hits a runner on (3,30) at about 320 ms and knocks it to (5,30); it slides on to the lane's
+    /// edge, 1100 ms for a 600 ms stun. The key is pressed in the stun (500 ms) and let go (or not) at 1000 ms, mid-slide.
+    private func knockOnIce(releaseAt: Int?) -> R {
+        var c = ice()
+        c.cannons = [.init(tile: TilePoint(x: 0, y: 30), direction: .right, phase: 0)]
+        var r = R(start: TilePoint(x: 3, y: 30))
+        run(&r, c, 0, 500)
+        XCTAssertTrue(r.isStunned(at: 500))
+        r.press(.up)
+        run(&r, c, 500, 1000)
+        XCTAssertFalse(r.isStunned(at: 1000))
+        XCTAssertTrue(r.isMoving, "still sliding when the stun is over")
+        XCTAssertLessThan(r.tile.x, 13)
+        if releaseAt != nil { r.release(.up) }
+        run(&r, c, 1000, 4000)
+        return r
+    }
+
+    func testAStunThatEndsMidSlideAndAKeyReleasedThereDoesNotWalkAfterwards() {
+        let r = knockOnIce(releaseAt: 1000)
+        XCTAssertEqual(r.tile, TilePoint(x: 13, y: 30))
+    }
+
+    func testAStunThatEndsMidSlideAndAKeyStillHeldWalksOn() {
+        let r = knockOnIce(releaseAt: nil)
+        XCTAssertEqual(r.tile.x, 13)
+        XCTAssertLessThan(r.tile.y, 30)
+    }
+
     // MARK: being hit
 
     /// A log wave with its gap at columns 3...7 reaches row 14 at 1715 ms, and leaves it at 2000.
@@ -220,6 +299,14 @@ final class PlazaRaceRunnerTests: XCTestCase {
         run(&r, c, 704, 1500)
         XCTAssertEqual(r.tile, TilePoint(x: 5, y: 14))
         XCTAssertEqual(r.facing, .up)                                                  // a knock does not turn it
+    }
+
+    func testTheKnockStopsBeforeAnotherRunner() {
+        var r = R(start: TilePoint(x: 0, y: 14))
+        let c = logCourse(pits: [TilePoint(x: 0, y: 16)])
+        run(&r, c, 0, 1700)
+        run(&r, c, 1700, 2400, others: [TilePoint(x: 0, y: 16)])                      // swimming in the pit
+        XCTAssertEqual(r.tile, TilePoint(x: 0, y: 15))
     }
 
     func testTheKnockStopsBeforeARock() {

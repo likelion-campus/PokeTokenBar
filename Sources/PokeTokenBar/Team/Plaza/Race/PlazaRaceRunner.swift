@@ -21,7 +21,11 @@ struct PlazaRaceRunner: Sendable {
     private var stunnedUntil = PlazaRaceRunner.never, protectedUntil = PlazaRaceRunner.never
     /// Tiles of a knock still to go. The walker's push carries them (and on across ice).
     private var knockLeft = 0
+    /// The step under way ends on ice, so a slide follows it.
+    private var stepsOntoIce = false
     private static let never = Int.min / 2
+    /// A push is cut short by the first tile it may not enter, so its length only has to be large.
+    private static let pushTiles = 1000
 
     init(start: TilePoint) { walker = PlazaWalker(tile: start, facing: .up) }
 
@@ -77,8 +81,9 @@ struct PlazaRaceRunner: Sendable {
 
     private var mayWalk: Bool { started && !inputCleared && finishedAt == nil }
 
-    /// A slide or a knock is under way (or about to be): keys wait, or a tap would walk on after the key is let go.
-    private var inSlide: Bool { knockLeft > 0 || (walker.isWalking && walker.isSliding) }
+    /// A push is pending or running, a slide about to start (the step onto ice) included: no key reaches the walker,
+    /// or the tap it leaves behind would walk a step after the key is let go.
+    private var inSlide: Bool { knockLeft > 0 || (walker.isWalking && (walker.isSliding || stepsOntoIce)) }
 
     // MARK: time
 
@@ -98,6 +103,7 @@ struct PlazaRaceRunner: Sendable {
         guard finishedAt == nil else { return }
         if bodyTile.y <= PlazaRace.finishLine {
             finishedAt = to
+            knockLeft = 0
             walker.clearInput()
             return
         }
@@ -109,7 +115,7 @@ struct PlazaRaceRunner: Sendable {
             }
         } else if PlazaRaceHazards.isClosedDoor(course, bodyTile, at: to), knockLeft == 0, !walker.isSliding {
             knockLeft = 1
-            walker.push(.down, tiles: 1000)   // no stun, no protection
+            walker.push(.down, tiles: Self.pushTiles)   // no stun, no protection
         }
     }
 
@@ -120,24 +126,23 @@ struct PlazaRaceRunner: Sendable {
         sent.removeAll()
         walker.clearInput()
         knockLeft = tiles
-        walker.push(d, tiles: 1000)
+        walker.push(d, tiles: Self.pushTiles)
     }
 
-    /// After a stun, or at the start: the held keys go to the walker again, in order.
+    /// After a stun, or at the start: the walker may be told of the held keys again (`move` does it once no push is under way).
     private mutating func resume(at ms: Int) {
         guard inputCleared, started, finishedAt == nil, !isStunned(at: ms) else { return }
         inputCleared = false
-        for d in keys { sent.insert(d); walker.press(d) }
     }
 
     private mutating func move(_ a: Int, _ b: Int, _ course: PlazaRaceCourse, _ others: Set<TilePoint>, _ speedUp: Double) {
         guard finishedAt == nil || walker.isWalking else { return }
-        // Keys pressed during a slide wait here until it is over.
+        // The keys held through a stun or a slide, in order, once nothing pushes the walker any more.
         if mayWalk, !inSlide { for d in keys where !sent.contains(d) { sent.insert(d); walker.press(d) } }
         let done = finishedAt != nil
         var left = knockLeft, knocking = false
         func may(_ t: TilePoint) -> Bool {
-            !course.blocks(t) && (course.isSoft(t) || (!PlazaRaceHazards.isClosedDoor(course, t, at: b) && !others.contains(t)))
+            !course.blocks(t) && !others.contains(t) && !PlazaRaceHazards.isClosedDoor(course, t, at: b)
         }
         walker.advance(by: Double(b - a) / 1000, canEnterFrom: { _, to in
             knocking = false
@@ -159,9 +164,12 @@ struct PlazaRaceRunner: Sendable {
             return base / speedUp
         })
         knockLeft = left
+        stepsOntoIce = false
         // A step onto ice goes on sliding the way it went; the push is asked again at each tile.
-        if !done, left == 0, let s = walker.currentStep, !walker.isSliding, course.floor(at: s.to) == .ice, !course.isSoft(s.to) {
-            walker.push(s.to.x > s.from.x ? .right : s.to.x < s.from.x ? .left : s.to.y > s.from.y ? .down : .up, tiles: 1000)
+        if !done, let s = walker.currentStep, !walker.isSliding, course.floor(at: s.to) == .ice, !course.isSoft(s.to) {
+            stepsOntoIce = true
+            guard left == 0 else { return }
+            walker.push(s.to.x > s.from.x ? .right : s.to.x < s.from.x ? .left : s.to.y > s.from.y ? .down : .up, tiles: Self.pushTiles)
         }
     }
 }
