@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 #
-# plaza-dev.sh [2] — 실제 세이브를 건드리지 않고 개발 빌드로 팀 광장을 써 본다.
+# plaza-dev.sh [2|race] — 실제 세이브를 건드리지 않고 개발 빌드로 팀 광장을 써 본다.
 # 실제 세이브는 읽기만 하고(복사), 개발 앱은 별도 상태 폴더에서 돈다.
+# 인자 race를 주면 첫 번째 인스턴스에 --race-solo를 더해, 팀 없이도 혼자 장애물 달리기를 바로 시작한다(숨겨진 기능).
 # 인자 2를 주면 두 번째 인스턴스(상태 폴더 ptb-plaza-dev-2)를 띄운다. 터미널 두 개로 각각 실행하면 둘이 동시에 돈다.
 # 두 번째 인스턴스의 팀 설정(켜짐, 팀 코드)은 첫 번째에서 복사한다. 첫 번째에 팀이 없으면 먼저 설정하라고 안내하고 멈춘다.
 # 스프라이트 이미지 캐시는 상태 폴더와 무관하게 설치된 앱과 공유한다(캐시일 뿐이라 해가 없다).
@@ -11,8 +12,10 @@ set -euo pipefail
 INSTANCE="${1:-1}"
 case "$INSTANCE" in
   1|2) ;;
-  *) echo "사용법: bash scripts/plaza-dev.sh [2]" >&2; exit 1 ;;
+  race) INSTANCE=1; RACE=1 ;;
+  *) echo "사용법: bash scripts/plaza-dev.sh [2|race]" >&2; exit 1 ;;
 esac
+RACE="${RACE:-0}"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REAL_DIR="$HOME/Library/Application Support/PokeTokenBar"
@@ -69,10 +72,23 @@ cat <<'MSG'
 - 광장 창이 바로 열립니다. 닫은 뒤 다시 열려면 이 스크립트를 다시 실행하세요.
 - 이름이 비어 있으면 메뉴바 아이콘 → 설정 → 팀에서 켜기, 팀 만들기, 닉네임을 입력하세요.
 - 두 번째 인스턴스는 'bash scripts/plaza-dev.sh 2' (다른 터미널에서).
+- 장애물 달리기를 혼자 해 보려면 'bash scripts/plaza-dev.sh race'.
 - 종료는 Ctrl+C.
 
 MSG
 
+if [[ "$RACE" == "1" ]]; then
+  cat <<'MSG'
+[장애물 달리기 — 혼자]
+- 광장 창이 열리면 카운트다운 뒤 바로 출발합니다.
+- 방향키 달리기, 스페이스 다시, N 새 코스, Esc 나가기.
+- 나가면 광장으로 돌아옵니다. 팀원에게는 아무것도 보내지 않습니다.
+
+MSG
+fi
+
 cd "$REPO_ROOT"
 swift build
-PTB_STATE_DIR="$DEV_DIR" exec "$REPO_ROOT/.build/debug/PokeTokenBar" --open-plaza
+ARGS=(--open-plaza)
+if [[ "$RACE" == "1" ]]; then ARGS+=(--race-solo); fi
+PTB_STATE_DIR="$DEV_DIR" exec "$REPO_ROOT/.build/debug/PokeTokenBar" "${ARGS[@]}"

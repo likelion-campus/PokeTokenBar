@@ -200,6 +200,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         applyState()
         // plaza-dev.sh 전용: 메뉴바 아이콘이 노치에 가려져도 광장을 바로 연다.
         if CommandLine.arguments.contains("--open-plaza") { openPlaza() }
+        // Hidden: the solo obstacle race, with or without a team.
+        if CommandLine.arguments.contains("--race-solo") {
+            plaza.show()
+            plaza.startSoloRace()
+        }
     }
 
     /// Observe usage settings and the enabled growth text together, including companion-only changes.
