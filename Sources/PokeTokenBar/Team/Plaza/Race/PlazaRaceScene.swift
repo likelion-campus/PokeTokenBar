@@ -187,7 +187,8 @@ extension PlazaRace {
 
     func stageDidChangeSize(from old: CGSize) { layout(ms: raceMilliseconds) }
 
-    func stagePausedChanged(_ paused: Bool) {}
+    /// The platform drops key-ups while the stage is paused; a key still "held" afterwards would run the runner by itself.
+    func stagePausedChanged(_ paused: Bool) { if paused { runner.releaseAll() } }
 
     // MARK: keys
 

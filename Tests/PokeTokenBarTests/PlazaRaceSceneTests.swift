@@ -587,4 +587,85 @@ final class PlazaRaceSceneTests: XCTestCase {
         r.frame(100)
         XCTAssertEqual(r.scene.updateCount, 5)
     }
+
+    // MARK: pause, a late picture, a resize
+
+    func testAPauseLosesKeyUpsSoItReleasesTheKeys() async throws {
+        let r = try rig()
+        r.scene.stageKeyDown(key(PlazaKeyCode.up))
+        r.run(from: 0, to: 500)
+        let tile = r.scene.runner.tile
+        r.scene.stagePausedChanged(true)   // the key-up that comes now is lost
+        r.scene.stagePausedChanged(false)
+        r.run(from: 60500, to: 62000)      // a minute later on the race's clock
+        XCTAssertGreaterThanOrEqual(r.scene.runner.tile.y, tile.y - 1, "no more than the step under way")
+        XCTAssertLessThanOrEqual(r.scene.runner.tile.y, tile.y)
+    }
+
+    func testAPictureThatArrivesLateWhileSwimmingFitsAtTheNextFrame() async throws {
+        let water = Course.bare(floors: [.water, .grass, .grass, .grass, .grass])
+        let r = try rig(water, picture: false)
+        r.scene.stageKeyDown(key(PlazaKeyCode.right))
+        var ms = 0
+        while !r.scene.runner.isSwimming(water), ms < 60000 {
+            r.frame(ms)
+            if ms == 704 { r.scene.stageKeyUp(keyCode: PlazaKeyCode.right); r.scene.stageKeyDown(key(PlazaKeyCode.up)) }
+            ms += 16
+        }
+        XCTAssertTrue(r.scene.runner.isSwimming(water))
+        XCTAssertEqual(r.scene.runnerActor.fullSpriteHeight, 0, "no picture yet")
+        r.scene.setCharacter(frames())
+        r.frame(ms)
+        let a = r.scene.runnerActor
+        XCTAssertEqual(a.fullSpriteHeight, 1.9 * r.scene.side, accuracy: 0.5, "the box")
+        XCTAssertLessThan(a.visibleSpriteHeight, a.fullSpriteHeight, "the swim cut")
+        XCTAssertTrue(a.isSwimRingVisible)
+    }
+
+    func testAPictureThatArrivesLateWhileStunnedPutsTheStarsOnTheHead() async throws {
+        var course = plain()
+        course.cannons = [Course.Cannon(tile: TilePoint(x: 0, y: course.startRow), direction: .right, phase: 0)]
+        let r = try rig(course, picture: false)
+        for ms in stride(from: 0, through: 1000, by: 8) { r.frame(ms) }
+        XCTAssertTrue(r.scene.runner.isStunned(at: 1000))
+        r.scene.setCharacter(frames())
+        r.frame(1008)
+        let a = r.scene.runnerActor
+        XCTAssertEqual(a.characterSize.height, 1.9 * r.scene.side, accuracy: 0.5)
+        let stars = r.scene.stars.root.children
+        let middleY = stars.map { $0.position.y }.reduce(0, +) / CGFloat(stars.count)
+        XCTAssertEqual(middleY - a.characterY, a.visibleSpriteHeight, accuracy: 0.01, "the stars circle over the head")
+    }
+
+    func testAResizeMovesTheCoverTheBarsAndThePieces() async throws {
+        let course = (1...50).lazy.map { Course.make(seed: UInt64($0), round: 1) }.first { !$0.gates.isEmpty && !$0.boxRows.isEmpty }!
+        let r = try rig(course)
+        r.frame(-3000)
+        r.stage.size = small
+        r.frame(-3000)
+        let fresh = try rig(course, size: small)
+        fresh.frame(-3000)
+        let cover = try XCTUnwrap(r.scene.camera.children.first as? PlazaSprite)
+        XCTAssertEqual(cover.size, small)
+        func bars(_ r: Rig) -> [PlazaSprite] {
+            r.scene.camera.children.compactMap { $0 as? PlazaSprite }.filter { $0.zPosition == 20 }
+        }
+        let rect = r.scene.viewRect
+        XCTAssertEqual(rect.width, 18 * 32, accuracy: 0.001)
+        let shown = bars(r).filter { !$0.isHidden }
+        let outside = shown.reduce(0) { $0 + $1.size.width * $1.size.height }
+        XCTAssertEqual(outside + rect.width * rect.height, small.width * small.height, accuracy: 1)
+        for b in shown { XCTAssertFalse(PlazaTestGeometry.overlaps(CGRect(origin: b.position, size: b.size), rect)) }
+        XCTAssertFalse(r.scene.wallSprites.isEmpty)
+        XCTAssertFalse(r.scene.crateSprites.isEmpty)
+        for (a, b) in zip(r.scene.wallSprites + r.scene.crateSprites, fresh.scene.wallSprites + fresh.scene.crateSprites) {
+            XCTAssertEqual(a.size, b.size)
+            XCTAssertEqual(a.position, b.position)
+        }
+        func text(_ r: Rig) throws -> PlazaSprite {
+            try XCTUnwrap(r.scene.camera.children.compactMap { $0 as? PlazaSprite }.first { $0.zPosition == 30 && !$0.isHidden })
+        }
+        XCTAssertEqual(try text(r).size, try text(fresh).size)
+        XCTAssertEqual(try text(r).position, try text(fresh).position)
+    }
 }
