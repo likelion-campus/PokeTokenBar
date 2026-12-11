@@ -1,0 +1,439 @@
+import Foundation
+
+extension PlazaRace {
+    /// What the player sees of the course, in tiles; the countdown before the start, in ms.
+    static let viewColumns = 18, viewRows = 11, countdown = 3000
+}
+
+/// The obstacle race for one player: the course picture, the hazards, the runner, the camera and the few texts, drawn on a
+/// stage that the plaza had. Everything moves by the stage's frames; there is no timer.
+///
+/// World units are points and a tile is `side`; the camera's scale is 1. The course picture is 18 tiles wide (14 of lane and
+/// the forest on both sides), so the lane's column 0 stands at picture column `PlazaRaceArt.margin`.
+@MainActor final class PlazaRaceScene: PlazaStageDelegate {
+    /// The runner's foot row, in tiles from the top of what is shown: the third row from the bottom of 11.
+    private static let footRowFromTop: CGFloat = 8.875
+    private static let runnerBox = (width: CGFloat(2), height: CGFloat(1.9))   // tiles
+    private static let starsWidth: CGFloat = 1.4                                 // tiles
+    private static let goShown = 800                                             // ms
+    /// The race's root sits above every plaza node (their z stays below about 25) yet low enough that the actor's z steps
+    /// of 0.0001 survive 32-bit floats.
+    private static let rootZ: CGFloat = 100
+    private static let barsZ: CGFloat = 20, textZ: CGFloat = 30
+    /// Hazards stand on this many sheet-picture pixels a tile, as on the ground picture.
+    private static let pixelsPerTile = CGFloat(PlazaRaceArt.tile)
+
+    let course: PlazaRaceCourse
+    private let art: PlazaRaceArt
+    private let stage: any PlazaStage
+    private let uptime: () -> TimeInterval
+    private let reduceMotion: Bool
+
+    /// Tests set the screen's scale (a headless stage has none).
+    var backingOverride: CGFloat?
+    /// The modifier keys now. Tests replace it.
+    var currentModifiers: () -> PlazaModifiers
+    var onAgain: ((_ newCourse: Bool) -> Void)?
+    var onExit: (() -> Void)?                  // Esc
+    var onCloseRequest: (() -> Void)?          // Cmd+W
+    private(set) var updateCount = 0
+    private(set) var runner: PlazaRaceRunner
+
+    // The tree: `root` holds the world and the camera; the camera holds the cover, the bars and the texts.
+    let root = PlazaNode()
+    let camera = PlazaCameraNode()
+    let groundSprite: PlazaSprite
+    private let cover: PlazaSprite
+    private let bars: [PlazaSprite]
+    let runnerActor: PlazaActor
+    let stars = PlazaRaceStars()
+    private(set) var logSprites: [[PlazaSprite]] = []
+    private(set) var ballSprites: [PlazaSprite] = []
+    private(set) var wallSprites: [PlazaSprite] = []
+    private(set) var doorSprites: [[PlazaSprite]] = []
+    private(set) var crateSprites: [PlazaSprite] = []
+    private let centerText = CameraText(), topText = CameraText(), hintText = CameraText()
+
+    private let logTexture, ballTexture, crateTexture, wallTexture, gateOpenTexture, gateClosedTexture: PlazaTexture
+    private let groundTexture: PlazaTexture
+
+    // The time.
+    private var startedAt: TimeInterval
+    private var lastMs = -PlazaRace.countdown
+    private var lastFrame: TimeInterval?
+    /// Seconds of frames so far: the runner's animation and the stars turn by it.
+    private var clock: TimeInterval = 0
+
+    // What the last layout put where.
+    /// The tile's side in points.
+    private(set) var side: CGFloat = 0
+    /// The 18 × 11 tiles that show, in camera space (origin at the window's middle).
+    private(set) var viewRect = CGRect.zero
+    /// The first course row that shows, in tiles.
+    private(set) var cameraTopRow: CGFloat = 0
+    private var staticKey: (size: CGSize, backing: CGFloat)?
+    private var worldH: CGFloat = 0, backing: CGFloat = 1
+
+    init(course: PlazaRaceCourse, art: PlazaRaceArt, stage: any PlazaStage, nickname: String, color: PlazaColor,
+         uptime: @escaping () -> TimeInterval, reduceMotion: Bool) {
+        self.course = course
+        self.art = art
+        self.stage = stage
+        self.uptime = uptime
+        self.reduceMotion = reduceMotion
+        startedAt = uptime()
+        currentModifiers = { [stage] in stage.currentModifiers() }
+        runner = PlazaRaceRunner(start: TilePoint(x: PlazaRace.columns / 2, y: course.startRow))
+        runnerActor = PlazaActor(name: nickname, color: color)
+
+        groundTexture = PlazaTexture(art.ground(course))
+        logTexture = PlazaTexture(art.log); ballTexture = PlazaTexture(art.ball); crateTexture = PlazaTexture(art.crate)
+        wallTexture = PlazaTexture(art.wall)
+        gateOpenTexture = PlazaTexture(art.gateOpen); gateClosedTexture = PlazaTexture(art.gateClosed)
+
+        cover = PlazaSprite(color: PlazaScene.forestColor, size: .zero)
+        bars = (0..<4).map { _ in
+            let bar = PlazaSprite(color: PlazaScene.forestColor, size: .zero)
+            bar.anchorPoint = .zero
+            bar.zPosition = Self.barsZ
+            return bar
+        }
+        groundSprite = PlazaSprite(texture: groundTexture, size: .zero)
+
+        root.zPosition = Self.rootZ
+        groundSprite.anchorPoint = .zero
+        groundSprite.zPosition = 0
+        root.addChild(groundSprite)
+        // One sprite for every piece that can be on the course at once, made now and moved from frame to frame.
+        let perWave = (0...3).map { PlazaRaceCourse.logColumns(gap: 3 * $0).count }.max() ?? 0
+        let waves = Int((Double(PlazaRace.sectionRows) / PlazaRace.logSpeed * 1000 / Double(PlazaRace.logEvery)).rounded(.up)) + 1
+        logSprites = course.logHills.map { _ in (0..<perWave * waves).map { _ in makePiece(logTexture) } }
+        ballSprites = course.cannons.map { _ in makePiece(ballTexture) }
+        wallSprites = course.gates.map { _ in makePiece(wallTexture) }
+        doorSprites = course.gates.map { _ in (0..<3).map { _ in makePiece(gateClosedTexture) } }
+        crateSprites = (0..<course.boxRows.count * PlazaRace.boxColumns.count).map { _ in makePiece(crateTexture) }
+        root.addChild(stars.root)
+        root.addChild(camera)
+        cover.zPosition = -1
+        camera.addChild(cover)   // first: everything else of the race lies over it
+        runnerActor.attach(world: root, camera: camera)
+        for bar in bars { camera.addChild(bar) }
+        for text in [centerText, topText, hintText] {
+            text.sprite.zPosition = Self.textZ
+            camera.addChild(text.sprite)
+        }
+        layout(ms: raceMilliseconds)
+    }
+
+    private func makePiece(_ texture: PlazaTexture) -> PlazaSprite {
+        let sprite = PlazaSprite(texture: texture, size: .zero)
+        sprite.anchorPoint = CGPoint(x: 0.5, y: 0)
+        root.addChild(sprite)
+        return sprite
+    }
+
+    // MARK: the size
+
+    /// The largest side that shows 18 × 11 tiles in `viewport` with a whole number of device pixels per sheet pixel (16 to a tile), at least 1.
+    static func tileSide(viewport: CGSize, backing: CGFloat) -> CGFloat {
+        let b = max(backing, 1)
+        let fit = min(viewport.width * b / CGFloat(PlazaRace.viewColumns), viewport.height * b / CGFloat(PlazaRace.viewRows))
+        let pixelsPerSheetPixel = max((fit / 16 + 1e-9).rounded(.down), 1)
+        return pixelsPerSheetPixel * 16 / b
+    }
+
+    // MARK: the stage
+
+    /// The race's nodes go over the plaza's tree; its camera and delegate become the stage's.
+    func takeStage() {
+        startedAt = uptime()
+        lastMs = -PlazaRace.countdown
+        lastFrame = nil
+        if root.parent == nil { stage.root.addChild(root) }
+        stage.camera = camera   // SpriteKit needs the camera in the tree first
+        stage.delegate = self
+        layout(ms: raceMilliseconds)
+    }
+
+    /// Takes the race's nodes away. The caller gives the stage back (`PlazaScene.takeStage`).
+    func leaveStage() { root.removeFromParent() }
+
+    func setCharacter(_ frames: PlazaCharacterFrames) {
+        runnerActor.setFrames(frames)
+        layout(ms: raceMilliseconds)
+    }
+
+    func releaseAllKeys() { runner.releaseAll() }
+
+    /// ms since the start, negative during the countdown.
+    var raceMilliseconds: Int { Int(((uptime() - startedAt) * 1000).rounded()) - PlazaRace.countdown }
+
+    // MARK: frames
+
+    func stageUpdate(_ currentTime: TimeInterval) {
+        updateCount &+= 1
+        let raw = currentTime - (lastFrame ?? currentTime)
+        lastFrame = currentTime
+        let dt = raw.isFinite && raw > 0 ? raw : 0
+        clock += dt
+        if currentModifiers().contains(.command) { runner.releaseAll() }
+        let ms = raceMilliseconds
+        runner.advance(from: lastMs, to: ms, course: course)
+        lastMs = ms
+        let pose = PlazaPose.choice(facing: runner.facing, isWalking: runner.isMoving, clock: clock)
+        runnerActor.animate(by: dt, useBack: pose.useBack)
+        layout(ms: ms)
+    }
+
+    func stageDidChangeSize(from old: CGSize) { layout(ms: raceMilliseconds) }
+
+    func stagePausedChanged(_ paused: Bool) {}
+
+    // MARK: keys
+
+    func stageKeyDown(_ e: PlazaKeyEvent) {
+        guard !e.isRepeat else { return }
+        let command = e.modifiers.contains(.command)
+        if let d = Self.direction(e.keyCode) {
+            if !command { runner.press(d) }
+            return
+        }
+        switch e.keyCode {
+        case PlazaKeyCode.w where command: onCloseRequest?()
+        case PlazaKeyCode.space where !command: onAgain?(false)
+        case PlazaKeyCode.n where !command: onAgain?(true)
+        case PlazaKeyCode.escape where !command: onExit?()
+        default: break
+        }
+    }
+
+    func stageKeyUp(keyCode: UInt16) {
+        if let d = Self.direction(keyCode) { runner.release(d) }
+    }
+
+    private static func direction(_ keyCode: UInt16) -> PlazaDirection? {
+        switch keyCode {
+        case PlazaKeyCode.left: .left
+        case PlazaKeyCode.right: .right
+        case PlazaKeyCode.down: .down
+        case PlazaKeyCode.up: .up
+        default: nil
+        }
+    }
+
+    // MARK: texts
+
+    /// What the texts say at `ms`: a number or "go" in the middle (three times as large), the running time at the top, and at the finish
+    /// the time in the middle with the keys under it.
+    static func texts(ms: Int, finishedAt: Int?) -> (center: (text: String, scale: CGFloat)?, top: String?, hint: String?) {
+        let l = L(.ko)
+        if let done = finishedAt {
+            return ((l.plazaRaceFinished(time: clockText(done, tenths: true)), 2), nil, l.plazaRaceHint)
+        }
+        let top = clockText(max(ms, 0), tenths: false)
+        if ms < 0 { return ((String((-ms + 999) / 1000), 3), top, nil) }
+        if ms < goShown { return ((l.plazaRaceGo, 3), top, nil) }
+        return (nil, top, nil)
+    }
+
+    /// "0:23", or "0:31.2" with tenths; the time is cut, not rounded.
+    private static func clockText(_ ms: Int, tenths: Bool) -> String {
+        let seconds = ms / 1000
+        let s = seconds % 60
+        return "\(seconds / 60):\(s < 10 ? "0" : "")\(s)" + (tenths ? ".\(ms / 100 % 10)" : "")
+    }
+
+    /// What the three text sprites show now (test hook).
+    var shownTexts: (center: String?, top: String?, hint: String?) { (centerText.shown, topText.shown, hintText.shown) }
+    /// How many text pictures were drawn so far.
+    var textBuilds: Int { centerText.builds + topText.builds + hintText.builds }
+
+    /// A text on the camera: its picture is drawn again only when the text or the scale changes.
+    @MainActor private final class CameraText {
+        let sprite = PlazaSprite()
+        private(set) var shown: String?
+        private(set) var builds = 0
+        private var key: (text: String, scale: CGFloat)?
+
+        init() { sprite.isHidden = true }
+
+        /// `scale` is the picture's device pixels a point; the sprite is its pixels / `backing` points.
+        func show(_ text: String?, color: PlazaColor, scale: CGFloat, backing: CGFloat) {
+            guard let text else {
+                shown = nil
+                sprite.isHidden = true
+                return
+            }
+            if key?.text != text || key?.scale != scale {
+                key = (text, scale)
+                builds += 1
+                if let image = PlazaNamePlate.image(text: text, color: color, scale: scale) {
+                    sprite.texture = PlazaTexture(image)
+                    sprite.size = CGSize(width: CGFloat(image.width) / backing, height: CGFloat(image.height) / backing)
+                } else {
+                    sprite.texture = nil
+                    sprite.size = .zero
+                }
+            }
+            shown = text
+            sprite.isHidden = sprite.texture == nil
+        }
+    }
+
+    // MARK: layout
+
+    private func layout(ms: Int) {
+        let size = stage.size
+        let backing = max(backingOverride ?? stage.backingScale ?? 2, 1)
+        let s = Self.tileSide(viewport: size, backing: backing)
+        side = s
+        let rows = CGFloat(course.rows), worldH = rows * s
+        self.worldH = worldH
+        self.backing = backing
+        let margin = CGFloat(PlazaRaceArt.margin)
+        func snap(_ v: CGFloat) -> CGFloat { (v * backing).rounded() / backing }
+        func laneX(_ column: CGFloat) -> CGFloat { (margin + column) * s }
+
+        // The camera: all 18 columns; the runner's foot row stays on the third row from the bottom, clamped to the course.
+        let viewW = CGFloat(PlazaRace.viewColumns) * s, viewH = CGFloat(PlazaRace.viewRows) * s
+        let left = snap((size.width - viewW) / 2), bottom = snap((size.height - viewH) / 2)   // from the window's bottom left
+        let foot = runner.foot
+        cameraTopRow = min(max(CGFloat(foot.y) - Self.footRowFromTop, 0), rows - CGFloat(PlazaRace.viewRows))
+        let worldBottom = snap(worldH - (cameraTopRow + CGFloat(PlazaRace.viewRows)) * s)   // scene y of the shown rectangle's bottom
+        camera.position = CGPoint(x: size.width / 2 - left, y: worldBottom - (bottom - size.height / 2))
+        viewRect = CGRect(x: left - size.width / 2, y: bottom - size.height / 2, width: viewW, height: viewH)
+
+        if staticKey?.size != size || staticKey?.backing != backing {
+            staticKey = (size, backing)
+            placeStatic(size: size, worldH: worldH, s: s, laneX: laneX)
+        }
+
+        // The moving pieces, as they are at `pieceMs` (before the start: at 0).
+        let pieceMs = max(ms, 0)
+        for (h, hill) in course.logHills.enumerated() {
+            var used = 0
+            for row in PlazaRaceHazards.logs(hill, at: pieceMs) {
+                for first in PlazaRaceCourse.logColumns(gap: row.gap) where used < logSprites[h].count {
+                    let height = CGFloat(art.log.height) * s / Self.pixelsPerTile
+                    stand(logSprites[h][used], centerX: laneX(CGFloat(first) + 1.5), baseY: CGFloat(row.y) * s + height / 2, image: art.log)
+                    used += 1
+                }
+            }
+            for sprite in logSprites[h][used...] { sprite.isHidden = true }
+        }
+        for (i, cannon) in course.cannons.enumerated() {
+            guard let x = PlazaRaceHazards.ball(cannon, at: pieceMs) else { ballSprites[i].isHidden = true; continue }
+            let height = CGFloat(art.ball.height) * s / Self.pixelsPerTile
+            stand(ballSprites[i], centerX: laneX(CGFloat(x)), baseY: (CGFloat(cannon.tile.y) + 0.5) * s + height / 2, image: art.ball)
+        }
+        for (i, gate) in course.gates.enumerated() {
+            let open = PlazaRaceHazards.openDoors(gate, at: pieceMs)
+            let wobble = !reduceMotion && PlazaRaceHazards.doorsAboutToChange(gate, at: pieceMs)
+            let shake: CGFloat = wobble ? (pieceMs / 40 % 2 == 0 ? 1 : -1) / backing : 0   // one device pixel, left and right
+            let depth = (CGFloat(gate.row) + 0.5) * s   // the middle of the row: a runner in the doorway is in front
+            for door in 0..<3 {
+                let sprite = doorSprites[i][door]
+                let image = open.contains(door) ? art.gateOpen : art.gateClosed
+                sprite.texture = open.contains(door) ? gateOpenTexture : gateClosedTexture
+                let centre = laneX(CGFloat(PlazaRaceCourse.doorColumns(door).lowerBound) + 1.5)
+                stand(sprite, centerX: centre + shake, baseY: (CGFloat(gate.row) + 1) * s + 6 * s / Self.pixelsPerTile, depthY: depth, extraZ: 0.0001, image: image)
+            }
+        }
+
+        // The runner.
+        runnerActor.fitted = CGSize(width: Self.runnerBox.width * s, height: Self.runnerBox.height * s)
+        let pose = PlazaPose.choice(facing: runner.facing, isWalking: runner.isMoving, clock: clock)
+        let swimming = runner.isSwimming(course)
+        let water = swimming ? waterRect(around: runner.bodyTile, s: s, worldH: worldH, margin: margin) : nil
+        runnerActor.showsSwimRing = water != nil
+        let sink = swimming && runnerActor.fullSpriteHeight > 0 ? PlazaPond.swimSink(spriteHeight: runnerActor.fullSpriteHeight) : 0
+        // Protected: drawn at 40 % for half of every 400 ms (all the time when motion is reduced).
+        let dim = runner.isProtected(at: ms) && (reduceMotion || ms % 400 < 200)
+        let context = PlazaActorContext(worldHeight: worldH, cameraPosition: camera.position, zoom: 1, backing: backing, viewport: size)
+        runnerActor.place(foot: CGPoint(x: laneX(CGFloat(foot.x)), y: CGFloat(foot.y) * s), pose: pose, in: context,
+                          concealment: dim ? 1 : 0, isMe: true, swimSink: sink, waterRect: water)
+        if runner.isStunned(at: ms) {
+            let top = runnerActor.visibleSpriteHeight > 0 ? runnerActor.visibleSpriteHeight : Self.runnerBox.height * s
+            stars.place(head: CGPoint(x: runnerActor.characterX, y: runnerActor.characterY + top), width: Self.starsWidth * s,
+                        z: runnerActor.characterZ, clock: clock, spins: !reduceMotion)
+        } else {
+            stars.hide()
+        }
+
+        placeTexts(ms: ms, s: s, backing: backing, size: size)
+    }
+
+    /// A picture standing on its bottom middle at `baseY` (world, down), a picture pixel being 1/32 of a tile and its left edge on the
+    /// device pixel grid. Nearer (lower) things cover farther ones: z follows `depthY`, the base unless said otherwise.
+    private func stand(_ sprite: PlazaSprite, centerX: CGFloat, baseY: CGFloat, depthY: CGFloat? = nil, extraZ: CGFloat = 0, image: PlazaImage) {
+        let pictureSize = CGSize(width: CGFloat(image.width) * side / Self.pixelsPerTile, height: CGFloat(image.height) * side / Self.pixelsPerTile)
+        sprite.size = pictureSize
+        sprite.position = CGPoint(x: PlazaPixelSnap.centerX(footX: centerX, width: pictureSize.width, backing: backing, zoom: 1),
+                                  y: ((worldH - baseY) * backing).rounded() / backing)
+        sprite.zPosition = 1 + (depthY ?? baseY) / worldH + extraZ
+        sprite.isHidden = false
+    }
+
+    /// What depends on the window and the tile, not on the time: the ground, the cover, the bars, the walls and the crates.
+    private func placeStatic(size: CGSize, worldH: CGFloat, s: CGFloat, laneX: (CGFloat) -> CGFloat) {
+        groundSprite.size = CGSize(width: CGFloat(PlazaRace.viewColumns) * s, height: worldH)
+        groundSprite.position = .zero
+        cover.size = size
+        cover.position = .zero
+        let r = viewRect, half = CGPoint(x: size.width / 2, y: size.height / 2)
+        // Left and right of the rectangle, full height; below and above it, between those two.
+        let boxes = [CGRect(x: -half.x, y: -half.y, width: r.minX + half.x, height: size.height),
+                     CGRect(x: r.maxX, y: -half.y, width: half.x - r.maxX, height: size.height),
+                     CGRect(x: r.minX, y: -half.y, width: r.width, height: r.minY + half.y),
+                     CGRect(x: r.minX, y: r.maxY, width: r.width, height: half.y - r.maxY)]
+        for (bar, box) in zip(bars, boxes) {
+            bar.isHidden = box.width <= 0 || box.height <= 0
+            bar.size = CGSize(width: max(box.width, 0), height: max(box.height, 0))
+            bar.position = box.origin
+        }
+        for (i, gate) in course.gates.enumerated() {
+            stand(wallSprites[i], centerX: laneX(CGFloat(PlazaRace.columns) / 2), baseY: (CGFloat(gate.row) + 1) * s,
+                  depthY: (CGFloat(gate.row) + 0.5) * s, image: art.wall)
+        }
+        var crate = 0
+        for row in course.boxRows {
+            for column in PlazaRace.boxColumns {
+                stand(crateSprites[crate], centerX: laneX(CGFloat(column) + 0.5), baseY: CGFloat(row + 1) * s - 2 * s / Self.pixelsPerTile, image: art.crate)
+                crate += 1
+            }
+        }
+    }
+
+    /// The four-row, full-lane water the tile is in (scene coordinates, y up); nil on anything but water (a pit).
+    private func waterRect(around t: TilePoint, s: CGFloat, worldH: CGFloat, margin: CGFloat) -> CGRect? {
+        guard course.floor(at: t) == .water else { return nil }
+        var first = t.y, last = t.y
+        while course.floor(at: TilePoint(x: t.x, y: first - 1)) == .water { first -= 1 }
+        while course.floor(at: TilePoint(x: t.x, y: last + 1)) == .water { last += 1 }
+        return CGRect(x: margin * s, y: worldH - CGFloat(last + 1) * s, width: CGFloat(PlazaRace.columns) * s, height: CGFloat(last - first + 1) * s)
+    }
+
+    private func placeTexts(ms: Int, s: CGFloat, backing: CGFloat, size: CGSize) {
+        let texts = Self.texts(ms: ms, finishedAt: runner.finishedAt)
+        let unit = s / 32   // the text grows with the tile (15 pt at the smallest window)
+        let white = PlazaColor(hex: 0xFFFFFF), gold = PlazaColor(hex: 0xFFE14D)
+        let centerScale = texts.center?.scale ?? 1
+        centerText.show(texts.center?.text, color: runner.finishedAt == nil ? gold : white, scale: backing * unit * centerScale, backing: backing)
+        topText.show(texts.top, color: white, scale: backing * unit, backing: backing)
+        hintText.show(texts.hint, color: white, scale: backing * unit, backing: backing)
+        let r = viewRect
+        let finished = runner.finishedAt != nil
+        // At the finish the runner's name stands about at the middle, so the time and the keys go above it.
+        put(centerText.sprite, at: CGPoint(x: r.midX, y: finished ? r.midY + 1.4 * s : r.midY), backing: backing, size: size)
+        put(topText.sprite, at: CGPoint(x: r.midX, y: r.maxY - 0.7 * s), backing: backing, size: size)
+        put(hintText.sprite, at: CGPoint(x: r.midX, y: r.midY + 0.45 * s), backing: backing, size: size)
+    }
+
+    /// The sprite's middle at `p` (camera space), its left and bottom edges on the device pixel grid.
+    private func put(_ sprite: PlazaSprite, at p: CGPoint, backing: CGFloat, size: CGSize) {
+        func snapView(_ v: CGFloat) -> CGFloat { (v * backing).rounded() / backing }
+        let w = sprite.size.width, h = sprite.size.height
+        sprite.position = CGPoint(x: snapView(p.x - w / 2 + size.width / 2) - size.width / 2 + w / 2,
+                                  y: snapView(p.y - h / 2 + size.height / 2) - size.height / 2 + h / 2)
+    }
+}

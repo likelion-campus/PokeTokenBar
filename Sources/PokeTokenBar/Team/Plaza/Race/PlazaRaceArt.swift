@@ -79,16 +79,33 @@ struct PlazaRaceArt {
         let wet: (TilePoint) -> Bool = { floor($0.x, $0.y) == .water }
         let frozen: (TilePoint) -> Bool = { floor($0.x, $0.y) == .ice }
         let ice: [UInt32: UInt32] = [0x1E7CB8: PlazaIceArt.fill, 0x165C88: PlazaIceArt.band, 0x5AAEE4: PlazaIceArt.hilite]
+        // Each distinct cut (and the iced water cell) is made once: the same few cells repeat across the whole picture.
+        struct CutKey: Hashable { let x, y, w, h: Int }
+        var cuts: [CutKey: Pix] = [:], icedCuts: [CutKey: Pix] = [:]
+        func piece(_ x: Int, _ y: Int, _ w: Int, _ h: Int) -> Pix {
+            let key = CutKey(x: x, y: y, w: w, h: h)
+            if let hit = cuts[key] { return hit }
+            let made = sheet.cut(x, y, w, h)
+            cuts[key] = made
+            return made
+        }
+        func icedPiece(_ x: Int, _ y: Int, _ w: Int, _ h: Int) -> Pix {
+            let key = CutKey(x: x, y: y, w: w, h: h)
+            if let hit = icedCuts[key] { return hit }
+            let made = piece(x, y, w, h).recoloured(ice)
+            icedCuts[key] = made
+            return made
+        }
 
         for y in 0..<rows {
             for x in 0..<cols {
                 let at = (x * c, y * c), here = floor(x, y)
-                func put(_ col: Int, _ row: Int) { canvas.over(sheet.cut(col * c, row * c, c, c), x: at.0, y: at.1) }
+                func put(_ col: Int, _ row: Int) { canvas.over(piece(col * c, row * c, c, c), x: at.0, y: at.1) }
                 switch here {
                 case .water?:
                     put(3, 7)
                 case .ice?:
-                    canvas.over(sheet.cut(3 * c, 7 * c, c, c).recoloured(ice), x: at.0, y: at.1)
+                    canvas.over(icedPiece(3 * c, 7 * c, c, c), x: at.0, y: at.1)
                     if let gloss, Self.roll(x, y, 1, 100) < 18 { canvas.over(gloss, x: at.0, y: at.1) }
                 case .dirt?, .stone?, .brick?:
                     let g = PlazaTileArt.grassCells[Self.roll(x, y, 2, PlazaTileArt.grassCells.count)]
@@ -109,7 +126,7 @@ struct PlazaRaceArt {
                     if case .cell(let col, let row) = PlazaPond.shore(at: p, isWater: wet) {
                         put(col, row)
                     } else if case .cell(let col, let row) = PlazaPond.shore(at: p, isWater: frozen) {
-                        canvas.over(sheet.cut(col * c, row * c, c, c).recoloured(ice), x: at.0, y: at.1)
+                        canvas.over(icedPiece(col * c, row * c, c, c), x: at.0, y: at.1)
                     } else if Self.roll(x, y, 3, 100) < 5 {
                         let f = PlazaTileArt.flowerCells[Self.roll(x, y, 4, PlazaTileArt.flowerCells.count)]
                         put(f.col, f.row)
@@ -120,7 +137,7 @@ struct PlazaRaceArt {
 
         // Upright things, drawn from the back so a lower one covers the one above it.
         var things: [(pix: Pix, x: Int, base: Int)] = []
-        func cell(_ col: Int, _ row: Int, w: Int = 1, h: Int = 1) -> Pix { sheet.cut(col * c, row * c, w * c, h * c) }
+        func cell(_ col: Int, _ row: Int, w: Int = 1, h: Int = 1) -> Pix { piece(col * c, row * c, w * c, h * c) }
         func tileX(_ x: Int) -> Int { (m + x) * c }
 
         for y in 0..<rows {
@@ -236,13 +253,18 @@ private struct Pix {
     /// Every pixel as 2×2, no interpolation.
     func doubled() -> Pix {
         var out = Pix(width: width * 2, height: height * 2)
-        for y in 0..<height {
-            for x in 0..<width {
-                let s = (y * width + x) * 4
-                for dy in 0...1 {
-                    for dx in 0...1 {
-                        let d = ((2 * y + dy) * out.width + 2 * x + dx) * 4
-                        for k in 0..<4 { out.bytes[d + k] = bytes[s + k] }
+        let w = width, h = height
+        // One 32-bit word a pixel: each is copied, not taken apart by channel.
+        bytes.withUnsafeBytes { src in
+            out.bytes.withUnsafeMutableBytes { dst in
+                for y in 0..<h {
+                    let top = 2 * y * 2 * w, bottom = top + 2 * w
+                    for x in 0..<w {
+                        let p = src.loadUnaligned(fromByteOffset: (y * w + x) * 4, as: UInt32.self)
+                        dst.storeBytes(of: p, toByteOffset: (top + 2 * x) * 4, as: UInt32.self)
+                        dst.storeBytes(of: p, toByteOffset: (top + 2 * x + 1) * 4, as: UInt32.self)
+                        dst.storeBytes(of: p, toByteOffset: (bottom + 2 * x) * 4, as: UInt32.self)
+                        dst.storeBytes(of: p, toByteOffset: (bottom + 2 * x + 1) * 4, as: UInt32.self)
                     }
                 }
             }
@@ -270,16 +292,26 @@ private struct Pix {
 
     /// `src` over this image at (x, y), clipped; premultiplied source-over.
     mutating func over(_ src: Pix, x: Int, y: Int) {
-        for sy in 0..<src.height {
-            let dy = y + sy
-            guard dy >= 0, dy < height else { continue }
-            for sx in 0..<src.width {
-                let dx = x + sx
-                guard dx >= 0, dx < width else { continue }
-                let s = (sy * src.width + sx) * 4, d = (dy * width + dx) * 4
-                let a = Int(src.bytes[s + 3])
-                if a == 0 { continue }
-                for k in 0..<4 { bytes[d + k] = UInt8(min(255, Int(src.bytes[s + k]) + Int(bytes[d + k]) * (255 - a) / 255)) }
+        let w = width, h = height
+        let x0 = max(0, -x), x1 = min(src.width, w - x)   // the columns of `src` that land inside
+        guard x0 < x1 else { return }
+        src.bytes.withUnsafeBytes { sraw in
+            bytes.withUnsafeMutableBytes { draw in
+                for sy in 0..<src.height {
+                    let dy = y + sy
+                    guard dy >= 0, dy < h else { continue }
+                    for sx in x0..<x1 {
+                        let si = sy * src.width + sx, di = dy * w + x + sx
+                        let a = Int(sraw[si * 4 + 3])
+                        if a == 0 { continue }
+                        if a == 255 {
+                            draw.storeBytes(of: sraw.loadUnaligned(fromByteOffset: si * 4, as: UInt32.self), toByteOffset: di * 4, as: UInt32.self)   // nothing of what is under it shows
+                        } else {
+                            let s = si * 4, d = di * 4
+                            for k in 0..<4 { draw[d + k] = UInt8(min(255, Int(sraw[s + k]) + Int(draw[d + k]) * (255 - a) / 255)) }
+                        }
+                    }
+                }
             }
         }
     }

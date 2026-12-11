@@ -602,7 +602,7 @@ struct PlazaSceneMember: Equatable, Sendable {
     }
 
     /// 지도 밖은 타일셋 나무 그림자 톤의 짙은 초록(숲이 이어진 느낌).
-    private static let forestColor = PlazaColor(srgbRed: 0x1E / 255, green: 0x3A / 255, blue: 0x26 / 255, alpha: 1)
+    static let forestColor = PlazaColor(srgbRed: 0x1E / 255, green: 0x3A / 255, blue: 0x26 / 255, alpha: 1)
 
     /// 지도와 바탕을 숨긴다. 걸을 수 있는 칸은 그대로라 보이지 않는 나무와 덤불에 막힌다.
     func setBackgroundHidden(_ hidden: Bool) {
@@ -966,6 +966,15 @@ struct PlazaSceneMember: Equatable, Sendable {
     }
 
     func releaseAllKeys() { walker.releaseAll(); panKeys.removeAll() }
+
+    /// The plaza draws again after something else (the obstacle race) had the stage: it is the stage's delegate and camera, no key is held
+    /// (the race took them), and the window may have been resized meanwhile.
+    func takeStage() {
+        stage.delegate = self
+        stage.camera = cameraNode
+        releaseAllKeys()
+        layout()
+    }
 
     /// 입력창이 키를 가져가면 키 뗌이 장면에 오지 않으므로 눌린 키와 탭을 지운다. 걷던 칸은 마저 간다.
     func clearInput() {
