@@ -21,6 +21,17 @@ struct PlazaActorContext {
     /// 캐릭터 그림을 월드 단위로 키우는 배율. 발 위치(아래 가운데)는 그대로이고 이름·그림자는 키운 크기에 맞춘다.
     static let characterScale: CGFloat = 1.5
 
+    /// Race: the box the front picture is scaled to fit (the back by the same factor). nil, the plaza: the fixed `characterScale`.
+    var fitted: CGSize? {
+        didSet {
+            guard fitted != oldValue else { return }
+            refreshShadow()
+            applyFrame()
+        }
+    }
+    /// Race: false drops the ripple only (a pit); the body is still cut and the shadow still hidden.
+    var showsSwimRing = true
+
     private let characterNode = PlazaSprite()
     private let plateNode = PlazaSprite()
     private let shadowNode = PlazaSprite()
@@ -528,7 +539,7 @@ struct PlazaActorContext {
         characterNode.position = CGPoint(x: PlazaPixelSnap.centerX(footX: foot.x, width: characterNode.size.width, backing: backing, zoom: zoom),
                                          y: footScene.y)
 
-        swimRingNode.isHidden = swimSink <= 0 || characterNode.isHidden
+        swimRingNode.isHidden = swimSink <= 0 || characterNode.isHidden || !showsSwimRing
         // 고리는 수면에 붙어 있다: 통통 튐은 따르되 점프 높이는 따르지 않는다.
         // 잠긴 알은 수면이 알의 꼭대기다. 점프로 뜨지 않고, 연못 맨 윗줄에서는 꼭대기가 연못 위 가장자리를 넘지 않게 내려앉는다.
         var eggTop = footScene.y - jumpLift + characterNode.size.height
@@ -650,7 +661,7 @@ struct PlazaActorContext {
     // MARK: - 값 읽기
 
     /// 배율을 적용한 앞모습 높이의 절반. 카메라가 큰 포켓몬의 머리를 자르지 않게 올려 보는 양이다(앞모습 기준).
-    var cameraLift: CGFloat { frames?.front.first.map { Self.scaledSize(of: $0.image).height / 2 } ?? 0 }
+    var cameraLift: CGFloat { frames?.front.first.map { scaledSize(of: $0.image).height / 2 } ?? 0 }
     var groundShadowSize: (width: Int, height: Int) { shadowTextureSize ?? (0, 0) }
     var isOnNest: Bool { shadowIsNest }
     /// 둥지 앞 테두리가 보이고 내 그림보다 앞에 있는지(테스트용).
@@ -678,7 +689,7 @@ struct PlazaActorContext {
     var isSwimRingVisible: Bool { !swimRingNode.isHidden }
     var swimRingY: CGFloat { swimRingNode.position.y }
     /// 자르기 전 지금 그림의 높이(월드 픽셀). 그림이 없으면 0.
-    var fullSpriteHeight: CGFloat { currentFrames?.first.map { Self.scaledSize(of: $0.image).height } ?? 0 }
+    var fullSpriteHeight: CGFloat { currentFrames?.first.map { scaledSize(of: $0.image).height } ?? 0 }
     var characterSize: CGSize { characterNode.size }
     var namePlatePosition: CGPoint { plateNode.position }
     var namePlateWidth: CGFloat { plateNode.size.width }
@@ -776,8 +787,14 @@ struct PlazaActorContext {
     }
 
     /// 배율을 적용한 그림 크기. 정확한 배율을 쓰고(반올림하면 홀수 크기에서 도트가 일그러진다) 위치만 기기 픽셀에 맞춘다.
-    private static func scaledSize(of image: PlazaImage) -> CGSize {
-        CGSize(width: CGFloat(image.width) * characterScale, height: CGFloat(image.height) * characterScale)
+    private func scaledSize(of image: PlazaImage) -> CGSize {
+        CGSize(width: CGFloat(image.width) * pictureScale, height: CGFloat(image.height) * pictureScale)
+    }
+
+    /// World units per picture pixel: the plaza's constant, or the race's fit of the front's first frame to `fitted`.
+    private var pictureScale: CGFloat {
+        guard let box = fitted, let first = frames?.front.first, first.image.width > 0, first.image.height > 0 else { return Self.characterScale }
+        return min(box.width / CGFloat(first.image.width), box.height / CGFloat(first.image.height))
     }
 
     private func applyFrame() {
@@ -791,18 +808,19 @@ struct PlazaActorContext {
             textureCache[ObjectIdentifier(image)] = texture
         }
         let bodyTexture = flushStep > 0 ? flushImage(for: image, step: flushStep).texture : texture   // 몸은 붉게, 잠긴 부분은 원래 그림
-        let full = Self.scaledSize(of: image)
+        let scale = pictureScale
+        let full = scaledSize(of: image)
         // `size`는 현재 배율을 곱한 값이라, 춤의 눌림이 남은 채 대입하면 눌림이 지워지거나 두 번 곱해진다. `place`가 눌림을 다시 건다.
         characterNode.yScale = 1
-        let cut = swimSink > 0 && !shadowIsNest ? min((swimSink / Self.characterScale).rounded(), CGFloat(image.height) - 1) : 0   // 그림 줄 단위로 자른다
+        let cut = swimSink > 0 && !shadowIsNest ? min((swimSink / scale).rounded(), CGFloat(image.height) - 1) : 0   // 그림 줄 단위로 자른다
         if cut > 0 {
             let f = cut / CGFloat(image.height)
             let top = PlazaTexture(rect: CGRect(x: 0, y: f, width: 1, height: 1 - f), in: bodyTexture)
             characterNode.texture = top
-            characterNode.size = CGSize(width: full.width, height: full.height - cut * Self.characterScale)
+            characterNode.size = CGSize(width: full.width, height: full.height - cut * scale)
             let low = PlazaTexture(rect: CGRect(x: 0, y: 0, width: 1, height: f), in: texture)   // 잘려 나간 아래 줄
             ghostNode.texture = low
-            ghostNode.size = CGSize(width: full.width, height: cut * Self.characterScale)
+            ghostNode.size = CGSize(width: full.width, height: cut * scale)
         } else {
             characterNode.texture = bodyTexture
             characterNode.size = full
@@ -819,7 +837,7 @@ struct PlazaActorContext {
     private func refreshShadow() {
         guard let frames, let first = frames.front.first else { return }
         let size = frames.isEgg ? PlazaNestArt.size
-            : PlazaGroundShadow.size(forSpriteWidth: Int(Self.scaledSize(of: first.image).width.rounded()))
+            : PlazaGroundShadow.size(forSpriteWidth: Int(scaledSize(of: first.image).width.rounded()))
         if let old = shadowTextureSize, old == size, shadowIsNest == frames.isEgg { return }
         shadowTextureSize = size
         shadowIsNest = frames.isEgg
