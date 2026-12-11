@@ -301,6 +301,18 @@ final class PlazaRaceRunnerTests: XCTestCase {
         XCTAssertEqual(r.facing, .up)                                                  // a knock does not turn it
     }
 
+    func testAKnockThatLandsInTheStepOntoIceIsNotReplacedByTheSlide() {
+        // The ball is over column 3 of row 37 from 313 ms; the runner left that tile at 304 ms for the ice and is hit mid-step.
+        var c = ice()
+        c.cannons = [.init(tile: TilePoint(x: 0, y: 37), direction: .right, phase: 0)]
+        var r = R(start: TilePoint(x: 3, y: 37))
+        run(&r, c, 0, 304)
+        r.press(.up)
+        r.release(.up)
+        run(&r, c, 304, 4000)
+        XCTAssertEqual(r.tile, TilePoint(x: 13, y: 36))                                // knocked right, then slid right
+    }
+
     func testTheKnockStopsBeforeAnotherRunner() {
         var r = R(start: TilePoint(x: 0, y: 14))
         let c = logCourse(pits: [TilePoint(x: 0, y: 16)])
@@ -349,6 +361,28 @@ final class PlazaRaceRunnerTests: XCTestCase {
         XCTAssertEqual(r.tile, TilePoint(x: 7, y: 16))
         XCTAssertFalse(r.isStunned(at: 2600))
         XCTAssertFalse(r.isProtected(at: 2600))
+    }
+
+    /// The door closes in the frame ending at 2512 ms: the push down is pending and the runner's input is still live.
+    private func doorShutsThenKey(held: Bool) -> R {
+        var c = grass()
+        c.gates = [.init(row: 15, phase: 0, openings: [[1], [0], [1], [0], [1], [0], [1], [0]])]
+        var r = R(start: TilePoint(x: 7, y: 15))
+        run(&r, c, 0, 2512)
+        r.press(.left)
+        if !held { r.release(.left) }
+        run(&r, c, 2512, 4000)
+        return r
+    }
+
+    func testATapBetweenTheDoorShuttingAndTheKnockDoesNotWalkAfterwards() {
+        XCTAssertEqual(doorShutsThenKey(held: false).tile, TilePoint(x: 7, y: 16))
+    }
+
+    func testAKeyHeldBetweenTheDoorShuttingAndTheKnockWalksOnAfterwards() {
+        let r = doorShutsThenKey(held: true)
+        XCTAssertEqual(r.tile.y, 16)
+        XCTAssertLessThan(r.tile.x, 7)
     }
 
     func testADoorThatClosesOnItStaysIfTheTileBelowIsBlocked() {
