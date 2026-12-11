@@ -158,7 +158,7 @@ struct PlazaRaceCourse: Equatable, Sendable {
 
     /// The first column of each log in a wave whose five-column gap starts at `gap` (0, 3, 6 or 9): three-wide logs back to back on both sides.
     static func logColumns(gap: Int) -> [Int] {
-        Array(stride(from: 0, to: gap, by: 3)) + Array(stride(from: gap + 5, to: PlazaRace.columns, by: 3))
+        Array(stride(from: 0, to: gap, by: PlazaRace.logWidth)) + Array(stride(from: gap + PlazaRace.logGap, to: PlazaRace.columns, by: PlazaRace.logWidth))
     }
 
     static func doorColumns(_ door: Int) -> ClosedRange<Int> { [1...3, 6...8, 10...12][door] }

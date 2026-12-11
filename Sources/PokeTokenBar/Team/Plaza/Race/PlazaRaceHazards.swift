@@ -1,7 +1,7 @@
 import Foundation
 
 extension PlazaRace {
-    static let logEvery = 3000, logSpeed = 3.5, logGap = 5          // ms, tiles a second, columns
+    static let logEvery = 3000, logSpeed = 3.5, logGap = 5, logWidth = 3   // ms, tiles a second, columns, columns
     static let ballEvery = 2000, ballSpeed = 8.0
     static let doorEvery = 2500, doorWarning = 500
 }
@@ -74,9 +74,11 @@ enum PlazaRaceHazards {
             } else {
                 ages = Int(floor(near * 1000 / PlazaRace.ballSpeed)) + 1...Int(floor(far * 1000 / PlazaRace.ballSpeed))
             }
-            let clamped = max(ages.lowerBound, 0)...ages.upperBound
-            if ages.upperBound >= 0, waveRange(every: PlazaRace.ballEvery, phase: cannon.phase, ages: clamped, lo: lo, hi: to).contains(where: { _ in true }) {
-                return .ball(cannon.direction)
+            if ages.upperBound >= 0 {
+                let clamped = max(ages.lowerBound, 0)...ages.upperBound
+                if !waveRange(every: PlazaRace.ballEvery, phase: cannon.phase, ages: clamped, lo: lo, hi: to).isEmpty {
+                    return .ball(cannon.direction)
+                }
             }
         }
         return nil
@@ -92,8 +94,9 @@ enum PlazaRaceHazards {
     }
 
     /// The waves (any integer) that are inside `ages` at some whole ms of `lo...hi`.
-    private static func waveRange(every: Int, phase: Int, ages: ClosedRange<Int>, lo: Int, hi: Int) -> StrideThrough<Int> {
-        stride(from: ceilDiv(lo - phase - ages.upperBound, every), through: floorDiv(hi - phase - ages.lowerBound, every), by: 1)
+    private static func waveRange(every: Int, phase: Int, ages: ClosedRange<Int>, lo: Int, hi: Int) -> Range<Int> {
+        let first = ceilDiv(lo - phase - ages.upperBound, every)
+        return first..<max(first, floorDiv(hi - phase - ages.lowerBound, every) + 1)   // empty when no wave fits
     }
 
     private static func floorDiv(_ a: Int, _ b: Int) -> Int { a >= 0 ? a / b : -((-a + b - 1) / b) }

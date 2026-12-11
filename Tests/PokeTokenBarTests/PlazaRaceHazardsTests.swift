@@ -43,6 +43,24 @@ final class PlazaRaceHazardsTests: XCTestCase {
         }
     }
 
+    func testAWaveHitsExactlyTheColumnsItsLogsCover() {
+        for gap in [0, 3, 6, 9] {
+            let c = course(hills: [hill(gaps: Array(repeating: gap, count: 8))])
+            let covered = Set(PlazaRaceCourse.logColumns(gap: gap).flatMap { $0..<$0 + PlazaRace.logWidth })
+            for x in 0..<PlazaRace.columns {
+                let hit = H.hit(c, tile: TilePoint(x: x, y: 10), from: -1, to: 0) == .log
+                XCTAssertEqual(hit, covered.contains(x), "gap \(gap), column \(x)")
+            }
+        }
+    }
+
+    func testALogAtTheExactEdgeOfARowHitsOnlyFromThatMillisecond() {
+        let c = course(hills: [hill()])
+        let tile = TilePoint(x: 0, y: 17)                               // the wave reaches row 17 at 7 / 3.5 s = 2000 ms
+        XCTAssertEqual(H.hit(c, tile: tile, from: 1999, to: 2000), .log)
+        XCTAssertNil(H.hit(c, tile: tile, from: 1998, to: 1999))
+    }
+
     func testASlowFrameLetsNoLogThrough() {
         let c = course(hills: [hill()])
         XCTAssertEqual(H.hit(c, tile: TilePoint(x: 0, y: 14), from: 0, to: 2000), .log)
