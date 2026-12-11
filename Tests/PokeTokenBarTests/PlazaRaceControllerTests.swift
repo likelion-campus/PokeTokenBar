@@ -17,6 +17,7 @@ final class PlazaRaceControllerTests: XCTestCase {
     private var code: TeamCode!
     private var now = Date(timeIntervalSince1970: 1_800_000_000)
     private var up: Double = 100
+    private var written: [Data] = []
     private static let park: @MainActor (Duration) async -> Void = { _ in try? await Task.sleep(for: .seconds(3600)) }
     private static let pikachu = TeamMonSummary(speciesID: 25, isShiny: false, form: nil, speciesName: "Pikachu", gender: nil)
 
@@ -26,6 +27,7 @@ final class PlazaRaceControllerTests: XCTestCase {
         code = TeamCode.generate(using: &rng)
         now = Date(timeIntervalSince1970: 1_800_000_000)
         up = 100
+        written = []
     }
 
     override func tearDown() async throws {
@@ -82,7 +84,7 @@ final class PlazaRaceControllerTests: XCTestCase {
     }
 
     private func controller(session: TeamSession? = nil, id: String = "m-me", egg: Bool = false, input: any PlazaChatInputHost = PlazaStubChatInput(),
-                            shell: PlazaHeadlessShell = PlazaHeadlessShell()) -> PlazaWindowController {
+                            shell: PlazaHeadlessShell = PlazaHeadlessShell(), gate: SecondGate? = nil) -> PlazaWindowController {
         let prefs = PlazaPreferences(defaults: TestDefaults.make(suite: "plaza.race.prefs.\(UUID())"))
         prefs.saveLastTile(TilePoint(x: 10, y: 6))
         return PlazaWindowController(preferences: prefs, loader: PlazaCharacterLoader(fetcher: PictureFetcher()),
@@ -90,9 +92,11 @@ final class PlazaRaceControllerTests: XCTestCase {
                                      subject: { .init(speciesID: egg ? nil : 25, isShiny: false) },
                                      myRosterEntry: { nil }, session: session,
                                      clock: { [unowned self] in now }, uptime: { [unowned self] in up },
+                                     photoWriter: { [unowned self] in written.append($0); return true },
+                                     groupPhotoSleep: { _ in if let gate { await gate.sleep() } else { try? await Task.sleep(for: .seconds(3600)) } },
                                      renderCheckSleep: Self.park, focusTickSleep: Self.park,
                                      dittoLoopSleep: ParkedDitto.loopSleep, dittoSeed: { ParkedDitto.seed },
-                                     shell: shell, chatInput: input)
+                                     isFrontmost: { true }, shell: shell, chatInput: input)
     }
 
     private func settle() async { for _ in 0..<30 { await Task.yield() } }
@@ -391,5 +395,64 @@ final class PlazaRaceControllerTests: XCTestCase {
         XCTAssertFalse(w.c.isBerryTableOpen, "the table does not reopen for the game it was closed for")
         XCTAssertTrue(w.c.hud.suppressed.isEmpty)
         XCTAssertNotNil(w.c.gameState, "the game goes on")
+    }
+
+    // MARK: group photo
+
+    private func tick(_ gate: SecondGate) async {
+        for _ in 0..<50 where gate.count == 0 { await Task.yield() }
+        gate.tick()
+        for _ in 0..<30 { await Task.yield() }
+    }
+
+    func testATeammatesGroupPhotoDuringARaceIsIgnored() async throws {
+        let gate = SecondGate()
+        let c = controller(gate: gate)
+        c.prepareScene()
+        let scene = try XCTUnwrap(c.scene)
+        c.startSoloRace(seed: 1)
+        c.showGroupPhoto(from: "someone")
+        XCTAssertNil(c.countdown)
+        for _ in 0..<5 { await tick(gate) }
+        XCTAssertFalse(scene.isShutterFlashing, "no flash on the frozen plaza")
+        XCTAssertTrue(written.isEmpty)
+        try XCTUnwrap(c.raceScene).stageKeyDown(key(PlazaKeyCode.escape))
+        XCTAssertFalse(c.isPhotoMode)
+        XCTAssertNil(c.countdown)
+        XCTAssertFalse(scene.isShutterFlashing)
+        XCTAssertTrue(written.isEmpty)
+    }
+
+    func testACountdownUnderWayWhenTheRaceStartsIsDropped() async throws {
+        let gate = SecondGate()
+        let c = controller(gate: gate)
+        c.prepareScene()
+        let scene = try XCTUnwrap(c.scene)
+        scene.enterPhotoMode()
+        c.showGroupPhoto(from: "someone")
+        XCTAssertNotNil(c.countdown, "test precondition")
+        await tick(gate)
+        c.startSoloRace(seed: 1)
+        XCTAssertNil(c.countdown, "no countdown pill left behind")
+        for _ in 0..<5 { await tick(gate) }
+        XCTAssertTrue(written.isEmpty, "no photo")
+        XCTAssertFalse(scene.isShutterFlashing)
+        try XCTUnwrap(c.raceScene).stageKeyDown(key(PlazaKeyCode.escape))
+        XCTAssertFalse(c.isPhotoMode)
+        XCTAssertNil(c.countdown)
+        XCTAssertTrue(written.isEmpty)
+        XCTAssertFalse(scene.isShutterFlashing)
+    }
+
+    func testResigningKeyReleasesTheRacesKeys() async throws {
+        let c = opened()
+        c.startSoloRace(seed: 1)
+        let race = try XCTUnwrap(c.raceScene)
+        let start = up
+        let home = race.runner.tile
+        race.stageKeyDown(key(PlazaKeyCode.up))
+        c.handleResignKey()
+        for ms in stride(from: -3000, through: 600, by: 20) { frame(race, startedAt: start, ms: ms) }
+        XCTAssertEqual(race.runner.tile, home)
     }
 }

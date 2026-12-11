@@ -1128,6 +1128,7 @@ import Observation
 
     /// G. 사진 모드가 아니면 먼저 들어간다. 진행 중인 단체 사진이 있으면 들어간 것이 곧 함께 찍는 것이라 더 하지 않고(팀원에게 다시 보내지 않는다), 아니면 시작해 팀원들에게 알린다.
     private func handleGroupPhotoKey() {
+        guard raceScene == nil else { return }   // the plaza under a race is frozen and unseen
         if !isPhotoMode { scene?.enterPhotoMode() }
         if groupPhoto != nil { return }
         if let ended = groupPhotoEndedAt, clock().timeIntervalSince(ended) < Self.groupPhotoCooldown { return }
@@ -1137,7 +1138,7 @@ import Observation
 
     /// 런타임이 부른다. 팀원이 단체 사진을 시작했다. 이미 진행 중이면 그대로 둔다. 창이 닫혀 있으면 아무것도 안 한다.
     func showGroupPhoto(from memberID: String) {
-        guard scene != nil, groupPhoto == nil else { return }
+        guard scene != nil, groupPhoto == nil, raceScene == nil else { return }
         // 막 연결된 팀원은 이름이 담긴 presence가 오기 전이라 이름이 빌 수 있다.
         let name = session?.members[memberID]?.nickname ?? ""
         startGroupPhoto(starter: name.isEmpty ? L(.ko).plazaGroupPhotoSomeone : name)
@@ -2957,6 +2958,10 @@ import Observation
         }
         raceArt = art
         endSoloRace()
+        // A countdown under way ends here: no photo, no countdown pill, no flash on the frozen plaza.
+        groupPhoto?.task.cancel()
+        groupPhoto = nil
+        overlayModel.countdown = nil
         if isPhotoMode { scene.exitPhotoMode() }
         chatInput.close()
         closeTable()
