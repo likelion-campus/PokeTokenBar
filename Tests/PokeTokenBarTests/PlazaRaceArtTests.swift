@@ -57,4 +57,69 @@ final class PlazaRaceArtTests: XCTestCase {
         let small = PlazaImage(bitmap: PlazaBitmap(width: 16, height: 16, fill: PlazaRGBA(r: 1, g: 2, b: 3, a: 255)))
         XCTAssertNil(PlazaRaceArt(sheet: small, iceGloss: nil))
     }
+
+    // MARK: the drawing follows the course
+
+    private func tileBytes(_ image: PlazaImage, _ p: TilePoint) -> [UInt8] {
+        let t = PlazaRaceArt.tile
+        return image.cropping(to: PlazaPixelRect(x: (PlazaRaceArt.margin + p.x) * t, y: p.y * t, width: t, height: t))!.pixels.bytes
+    }
+
+    /// Courses that between them hold a hedge, a rock, a pit, a cannon and a bridge.
+    private func coveringCourses() -> [PlazaRaceCourse] {
+        func kinds(_ c: PlazaRaceCourse) -> Set<String> {
+            var k = Set<String>()
+            if !c.hedges.isEmpty { k.insert("hedge") }
+            if !c.rocks.isEmpty { k.insert("rock") }
+            if !c.pits.isEmpty { k.insert("pit") }
+            if !c.cannons.isEmpty { k.insert("cannon") }
+            if !c.bridges.isEmpty { k.insert("bridge") }
+            return k
+        }
+        var covered = Set<String>(), picked: [PlazaRaceCourse] = []
+        for seed in 1...400 as ClosedRange<UInt64> where covered.count < 5 {
+            let c = PlazaRaceCourse.make(seed: seed, round: 1)
+            if !kinds(c).isSubset(of: covered) { picked.append(c); covered.formUnion(kinds(c)) }
+        }
+        return picked
+    }
+
+    func testTheDrawingShowsEveryObstacleOfTheCourseOnItsTile() throws {
+        let art = try art()
+        let courses = coveringCourses()
+        XCTAssertFalse(courses.isEmpty)
+        var shown = Set<String>()
+        for course in courses {
+            var bare = course
+            bare.hedges = []; bare.rocks = []; bare.pits = []; bare.cannons = []; bare.bridges = []
+            let with = art.ground(course), without = art.ground(bare)
+            func differs(_ p: TilePoint) -> Bool { tileBytes(with, p) != tileBytes(without, p) }
+            for p in course.hedges { XCTAssertTrue(differs(p), "hedge \(p)"); shown.insert("hedge") }
+            for p in course.rocks { XCTAssertTrue(differs(p), "rock \(p)"); shown.insert("rock") }
+            for p in course.pits { XCTAssertTrue(differs(p), "pit \(p)"); shown.insert("pit") }
+            for k in course.cannons { XCTAssertTrue(differs(k.tile), "cannon \(k.tile)"); shown.insert("cannon") }
+            for y in 0..<course.rows {
+                for x in 0..<PlazaRace.columns where course.isDeck(TilePoint(x: x, y: y)) {
+                    let p = TilePoint(x: x, y: y)
+                    XCTAssertTrue(differs(p), "deck \(p)"); shown.insert("bridge")
+                    let t = PlazaRaceArt.tile, centre = with.pixels[(PlazaRaceArt.margin + x) * t + t / 2, y * t + t / 2]
+                    XCTAssertNotEqual([centre.r, centre.g, centre.b], [0x1E, 0x7C, 0xB8], "deck \(p) is water")
+                }
+            }
+
+            // Pits change nothing outside their own tiles.
+            var noPits = course
+            noPits.pits = []
+            let pitless = art.ground(noPits), t = PlazaRaceArt.tile
+            let own = Set(course.pits.map { [$0.x, $0.y] })
+            let a = with.pixels, b = pitless.pixels
+            for y in 0..<with.height {
+                for x in 0..<with.width where own.contains([x / t - PlazaRaceArt.margin, y / t]) == false {
+                    XCTAssertEqual(a[x, y], b[x, y], "pixel (\(x), \(y)) outside every pit changed")
+                    if a[x, y] != b[x, y] { return }
+                }
+            }
+        }
+        XCTAssertEqual(shown, ["hedge", "rock", "pit", "cannon", "bridge"])
+    }
 }

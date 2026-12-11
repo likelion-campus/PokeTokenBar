@@ -21,7 +21,7 @@ struct PlazaRaceCourse: Equatable, Sendable {
 
     /// What each floor may carry, in the order a section draws two of them. Ice always has both; water always its bridges.
     private static let allowed: [Floor: [Obstacle]] = [
-        .grass: [.hedge, .rock, .log, .gate, .cannon], .dirt: [.log, .rock, .pit, .cannon, .hedge],
+        .grass: [.hedge, .rock, .log, .gate, .cannon], .dirt: [.log, .pit, .cannon, .hedge],
         .stone: [.cannon, .pit, .log, .gate, .rock], .brick: [.pit, .cannon, .gate, .log],
         .ice: [.rock, .cannon], .water: [.bridge],
     ]
@@ -85,13 +85,13 @@ struct PlazaRaceCourse: Equatable, Sendable {
         let pair = sections[i].floor == .ice ? [0, 1] : Self.distinct(2, of: list.count, &g)
         let kinds = pair.map { list[$0] }
         sections[i].obstacles = kinds
-        // Which obstacle each slot holds (nil: empty). Both are used; a gate at most once; a log hill takes no slots.
+        // Which obstacle each slot holds (nil: empty). Both are used; a gate at most once and never in the last slot (its wall would hide the flags); a log hill takes no slots.
         var slots = [Obstacle?](repeating: nil, count: 4)
         if let other = kinds.first(where: { $0 != .log }), kinds.contains(.log) {
-            for s in Self.distinct(other == .gate ? 1 : 2 + Self.draw(2, &g), of: 4, &g) { slots[s] = other }
+            for s in Self.distinct(other == .gate ? 1 : 2 + Self.draw(2, &g), of: other == .gate ? 3 : 4, &g) { slots[s] = other }
             logHills.append(LogHill(rows: r, phase: Self.draw(3000, &g), gaps: (0..<8).map { _ in 3 * Self.draw(4, &g) }))
         } else if kinds.contains(.gate) {
-            let gate = Self.draw(4, &g), rest = kinds.first { $0 != .gate }!
+            let gate = Self.draw(3, &g), rest = kinds.first { $0 != .gate }!
             slots = (0..<4).map { $0 == gate ? .gate : rest }
         } else {
             let two = Self.distinct(2, of: 4, &g)
@@ -154,6 +154,11 @@ struct PlazaRaceCourse: Equatable, Sendable {
         if p.x < 0 || p.x >= PlazaRace.columns || p.y < 0 || p.y >= rows { return true }
         if hedges.contains(p) || rocks.contains(p) || cannons.contains(where: { $0.tile == p }) { return true }
         return gates.contains { $0.row == p.y } && !(0...2).contains { Self.doorColumns($0).contains(p.x) }
+    }
+
+    /// The first column of each log in a wave whose five-column gap starts at `gap` (0, 3, 6 or 9): three-wide logs back to back on both sides.
+    static func logColumns(gap: Int) -> [Int] {
+        Array(stride(from: 0, to: gap, by: 3)) + Array(stride(from: gap + 5, to: PlazaRace.columns, by: 3))
     }
 
     static func doorColumns(_ door: Int) -> ClosedRange<Int> { [1...3, 6...8, 10...12][door] }

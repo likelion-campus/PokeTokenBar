@@ -33,7 +33,9 @@ struct PlazaRaceArt {
         crate = cut(30 * Self.cell, 0, 16, 32).doubled().image
         cannonRight = cut(224, 440, 26, 24)
         cannonLeft = cut(262, 440, 28, 24)
-        pit = cut(184, 402, 32, 34)
+        // The pit is 33 px tall; its top row goes so it lies exactly on its two tiles.
+        let pitCut = cut(184, 402, 32, 34)
+        pit = pitCut.height > 2 * Self.cell ? pitCut.cut(0, pitCut.height - 2 * Self.cell, pitCut.width, 2 * Self.cell) : pitCut
         stoneBridge = cut(312, 456, 64, 72)
         banner = s.cut(80, 430, 16, 36)
         // The flag's cloth and its pole are two cuts joined.
@@ -91,7 +93,7 @@ struct PlazaRaceArt {
                 case .dirt?, .stone?, .brick?:
                     let g = PlazaTileArt.grassCells[Self.roll(x, y, 2, PlazaTileArt.grassCells.count)]
                     put(g.col, g.row)
-                    let f = here!
+                    guard let f = here else { break }
                     let up = isFloor(f, 0, -1, from: x, y), down = isFloor(f, 0, 1, from: x, y)
                     let left = isFloor(f, -1, 0, from: x, y), right = isFloor(f, 1, 0, from: x, y)
                     switch f {
@@ -136,7 +138,7 @@ struct PlazaRaceArt {
         }
         for r in course.rocks { things.append((cell(7 + Self.roll(r.x, r.y, 5, 3), 5), tileX(r.x), (r.y + 1) * c)) }
         for p in course.pits where p.x % 2 == 0 && !course.pits.contains(TilePoint(x: p.x, y: p.y - 1)) {
-            things.append((pit, tileX(p.x) + (2 * c - pit.width) / 2, (p.y + 2) * c - 1))
+            things.append((pit, tileX(p.x) + (2 * c - pit.width) / 2, (p.y + 2) * c))
         }
         for k in course.cannons {
             let pix = k.direction == .right ? cannonRight : cannonLeft

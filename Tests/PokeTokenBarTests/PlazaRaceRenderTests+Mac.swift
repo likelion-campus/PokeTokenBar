@@ -53,8 +53,8 @@ final class PlazaRaceRenderTests: XCTestCase {
             }
         }
         for hill in course.logHills {
-            let gap = hill.gaps[0], row = hill.rows.lowerBound + 4
-            for first in [0, 3, 6, 9, 12] where first < gap || first >= gap + 5 && first + 3 <= PlazaRace.columns {
+            let gap = hill.gaps[0], row = hill.rows.lowerBound + 11  // below the last slot, so never on a wall
+            for first in Course.logColumns(gap: gap) {
                 over(art.log, &b, x: lane + first * t + (3 * t - art.log.width) / 2, bottom: (row + 1) * t)
             }
         }
@@ -66,6 +66,13 @@ final class PlazaRaceRenderTests: XCTestCase {
             for x in PlazaRace.boxColumns { over(art.crate, &b, x: lane + x * t + (t - art.crate.width) / 2, bottom: (row + 1) * t - 2) }
         }
         return b
+    }
+
+    func testTheSeedsShowAllSixFloorsAndSevenObstacles() {
+        let courses = seeds().map { Course.make(seed: $0, round: 1) }
+        XCTAssertEqual(Set(courses.flatMap { $0.sections.map(\.floor) }), Set(Course.Floor.allCases))
+        let all: Set<Course.Obstacle> = [.hedge, .rock, .log, .cannon, .pit, .gate, .bridge]
+        XCTAssertEqual(Set(courses.flatMap { $0.sections.flatMap(\.obstacles) }), all)
     }
 
     func testWriteTheCourses() throws {

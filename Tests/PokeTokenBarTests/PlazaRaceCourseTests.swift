@@ -22,7 +22,7 @@ final class PlazaRaceCourseTests: XCTestCase {
 
     func testEveryFloorCarriesOnlyItsOwnObstacles() {
         let allowed: [PlazaRaceCourse.Floor: Set<PlazaRaceCourse.Obstacle>] = [
-            .grass: [.hedge, .rock, .log, .gate, .cannon], .dirt: [.log, .rock, .pit, .cannon, .hedge],
+            .grass: [.hedge, .rock, .log, .gate, .cannon], .dirt: [.log, .pit, .cannon, .hedge],
             .stone: [.cannon, .pit, .log, .gate, .rock], .brick: [.pit, .cannon, .gate, .log], .ice: [.rock, .cannon], .water: [.bridge]]
         for s in seeds.prefix(300) {
             for x in PlazaRaceCourse.make(seed: s, round: 1).sections {
@@ -60,11 +60,58 @@ final class PlazaRaceCourseTests: XCTestCase {
         XCTAssertTrue(c.isSoft(c.pits.first!)); XCTAssertFalse(c.blocks(c.pits.first!))
     }
 
+    func testBareCoursesAreRunnable() {
+        XCTAssertTrue(PlazaRaceCourse.bare(floors: [.grass, .dirt, .stone, .brick, .ice]).isRunnable)
+        XCTAssertTrue(PlazaRaceCourse.bare(floors: [.water, .grass, .dirt, .stone, .ice]).isRunnable)
+    }
+
+    func testASectionHoldsOneGateAtMostAndNeverInItsLastSlot() {
+        for s in seeds {
+            let c = PlazaRaceCourse.make(seed: s, round: 1)
+            for x in c.sections {
+                let gates = c.gates.filter { x.rows.contains($0.row) }
+                XCTAssertLessThanOrEqual(gates.count, 1, "seed \(s)")
+                for g in gates { XCTAssertLessThan(g.row, x.rows.lowerBound + 10, "seed \(s): a gate in the last slot") }
+            }
+        }
+    }
+
+    func testEverySectionPlacesBothOfItsObstacles() {
+        for s in seeds {
+            let c = PlazaRaceCourse.make(seed: s, round: 1)
+            for x in c.sections {
+                for o in x.obstacles {
+                    let placed: Bool
+                    switch o {
+                    case .hedge: placed = c.hedges.contains { x.rows.contains($0.y) }
+                    case .rock: placed = c.rocks.contains { x.rows.contains($0.y) }
+                    case .pit: placed = c.pits.contains { x.rows.contains($0.y) }
+                    case .cannon: placed = c.cannons.contains { x.rows.contains($0.tile.y) }
+                    case .gate: placed = c.gates.contains { x.rows.contains($0.row) }
+                    case .log: placed = c.logHills.contains { $0.rows == x.rows }
+                    case .bridge: placed = c.bridges.contains { x.rows.contains($0.rows.lowerBound) }
+                    }
+                    XCTAssertTrue(placed, "seed \(s): \(o) in \(x.floor)")
+                }
+            }
+        }
+    }
+
+    func testALogWaveCoversExactlyTheColumnsOutsideItsGap() {
+        for gap in [0, 3, 6, 9] {
+            let logs = PlazaRaceCourse.logColumns(gap: gap)
+            XCTAssertEqual(logs.count, 3, "gap \(gap)")
+            let covered = logs.flatMap { $0..<$0 + 3 }
+            XCTAssertEqual(covered.sorted(), Array(0..<14).filter { !(gap..<gap + 5).contains($0) }, "gap \(gap)")
+        }
+        XCTAssertEqual(PlazaRaceCourse.logColumns(gap: 3), [0, 8, 11])
+    }
+
     /// Pinned so the Mac and Windows make the same course. IF THIS FAILS, players on different versions would run different courses:
     /// once the game has shipped, a change here needs a new `PlazaGameKind` raw value (spec §10).
     func testPinnedCourses() {
         let pinned: [(UInt64, Int, String)] = [
-            (1, 1, "d07fa234a1f104577dd8e378707968c567bd3e878e952cdf4cba34398a3dda2e"), (1, 2, "eacceb8558215795cd1f7aef0afba5197b5c247410a364266603b8379883f0bf"), (0xDEAD_BEEF, 3, "43429a12a09bea4c89738d4dfbbf87708e28ef911f7be73caafe3153c16db9be"),
+            (1, 1, "52c2cc3333660c40686e2c1cc9611f3551bde468d2d2ab01d936ea747fb14e14"), (1, 2, "3f98ab2f06b19b7097b4128f3354b7add6c9cc96d78043c774c624a8d9dbabd7"), (0xDEAD_BEEF, 3, "fd941896e3acfc6a4c7a35d7101c39615d0c55c78b3cc92cd9da218b5d58198b"),
         ]
         for (seed, round, hash) in pinned {
             let text = Self.text(.make(seed: seed, round: round))
