@@ -65,7 +65,7 @@ struct PlazaActorContext {
     /// 미니게임 폭탄. 들고 있는 캐릭터의 이름표 위(말풍선이 떠 있으면 그 위)에 뜬다. 말풍선과 별개의 노드다.
     private let bombNode = PlazaSprite()
     static let bombSize = CGSize(width: 48, height: 48)   // 16px 시트 × 3
-    private static let bombTextures: [PlazaTexture] = {
+    static let bombTextures: [PlazaTexture] = {
         guard let sheet = PlatformPlaza.graphics.assetURL(PlazaResources.bombSheetName, ext: "png").flatMap({ PlatformPlaza.graphics.decodeImage(at: $0) }) else { return [] }
         return PlazaResources.bombFrames.compactMap { sheet.cropping(to: $0) }.map { PlazaTexture($0) }
     }()

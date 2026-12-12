@@ -28,6 +28,8 @@ struct PlazaRaceEffectArt {
     var names: [PlazaRaceItem: (texture: PlazaTexture, size: CGSize)] = [:]
     var bump: PlazaTexture?
     var bumpSize = CGSize.zero
+    var boom: PlazaTexture?
+    var boomSize = CGSize.zero
     var ball: PlazaTexture?
     var ballSize = CGSize.zero
 }

@@ -1941,4 +1941,254 @@ final class PlazaRaceSceneTests: XCTestCase {
             XCTAssertEqual(nodeCount(r.scene.root), before, "Z with \(item)")
         }
     }
+
+    // MARK: rolled logs and bombs
+
+    private func drop(_ action: PlazaRaceSignal.Action, at tile: TilePoint, round: Int = 1, game: String = "g") -> PlazaRaceSignal {
+        PlazaRaceSignal(game: game, round: round, action: action, target: nil, direction: nil, tiles: nil, tile: tile)
+    }
+
+    private func shown(_ sprites: [PlazaSprite]) -> [PlazaSprite] { sprites.filter { !$0.isHidden } }
+
+    func testMyRollRollsDownBehindMeAndNeverHitsMe() async throws {
+        let r = try teamRig()
+        let box = signals(r)
+        let me = r.scene.runner.tile
+        r.scene.giveItemForTesting(.roll)
+        r.frame(0)
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
+        XCTAssertEqual(box.list.map(\.action), [.roll])
+        r.frame(100)
+        let first = try XCTUnwrap(shown(r.scene.drops.logSprites).first)
+        let y100 = first.position.y
+        r.frame(300)
+        XCTAssertEqual(shown(r.scene.drops.logSprites).count, 1)
+        XCTAssertLessThan(first.position.y, y100, "it rolls down the course")
+        XCTAssertTrue(r.scene.drops.dodged.rolls.isEmpty, "my own roll is never passed to my runner")
+        // I walk down into the roll: it is mine, so it never knocks me.
+        r.scene.stageKeyDown(key(PlazaKeyCode.down))
+        r.run(from: 316, to: 1500)
+        XCTAssertGreaterThan(r.scene.runner.tile.y, me.y)
+        XCTAssertFalse(r.scene.runner.isStunned(at: 1500))
+        XCTAssertFalse(r.scene.runner.isProtected(at: 1500))
+    }
+
+    func testAReceivedRollKnocksMeWhenItReachesMeOnMyClock() async throws {
+        let r = try teamRig()
+        let me = r.scene.runner.tile
+        r.frame(1000)
+        r.scene.receive(drop(.roll, at: TilePoint(x: me.x, y: me.y - 4)), from: "r1")
+        XCTAssertEqual(r.scene.drops.dodged.rolls.first?.start, 1000, "it starts on my clock at receipt")
+        r.run(from: 1016, to: 1400)
+        XCTAssertFalse(r.scene.runner.isStunned(at: 1400))
+        XCTAssertEqual(r.scene.runner.tile, me)
+        r.run(from: 1416, to: 1900)
+        XCTAssertTrue(r.scene.runner.isStunned(at: 1900))
+        XCTAssertEqual(r.scene.runner.tile.y, me.y + 3, "knocked three down")
+        XCTAssertFalse(r.scene.stars.root.isHidden)
+    }
+
+    func testAReceivedRollBesideMeMissesMe() async throws {
+        let r = try teamRig()
+        let me = r.scene.runner.tile
+        r.frame(1000)
+        r.scene.receive(drop(.roll, at: TilePoint(x: me.x + 5, y: me.y - 4)), from: "r1")
+        r.run(from: 1016, to: 2500)
+        XCTAssertFalse(r.scene.runner.isStunned(at: 2000))
+        XCTAssertEqual(r.scene.runner.tile, me)
+        XCTAssertEqual(shown(r.scene.drops.logSprites).count, 1, "it is drawn all the same")
+    }
+
+    func testMyBombLiesOnTheLeadersTileAndNeverStopsMe() async throws {
+        let r = try teamRig()
+        let box = signals(r)
+        let me = r.scene.runner.tile
+        let leader = TilePoint(x: me.x, y: me.y - 3)
+        r.scene.setRivals([rival("a", seat: 1, at: leader)])
+        r.scene.giveItemForTesting(.bomb)
+        r.frame(0)
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
+        XCTAssertEqual(box.list.first?.tile, leader)
+        XCTAssertEqual(r.scene.drops.dodged.bombs, [])
+        r.frame(16)
+        XCTAssertEqual(shown(r.scene.drops.bombSprites).count, 1)
+        // I walk up beside it and stay there through the explosion.
+        r.scene.stageKeyDown(key(PlazaKeyCode.up))
+        r.run(from: 32, to: 2600)
+        XCTAssertLessThanOrEqual(abs(r.scene.runner.tile.y - leader.y), 2, "inside the reach")
+        XCTAssertFalse(r.scene.runner.isStunned(at: 2100))
+        XCTAssertFalse(r.scene.runner.isProtected(at: 2100))
+    }
+
+    func testAReceivedBombStopsMeOnlyWithinTwoTilesWhenItExplodes() async throws {
+        let r = try teamRig()
+        let me = r.scene.runner.tile
+        r.frame(1000)
+        r.scene.receive(drop(.bomb, at: me), from: "r1")
+        XCTAssertEqual(r.scene.drops.dodged.bombs, [PlazaRaceHazards.Bomb(start: 1000, tile: me)])
+        r.run(from: 1016, to: 2992)
+        XCTAssertFalse(r.scene.runner.isStunned(at: 2992), "nothing before the explosion")
+        r.frame(3008)
+        XCTAssertTrue(r.scene.runner.isStunned(at: 3008))
+        XCTAssertTrue(r.scene.runner.isStunned(at: 4400))
+        XCTAssertFalse(r.scene.runner.isStunned(at: 4600), "stunned for 1.5 s")
+        XCTAssertEqual(r.scene.runner.tile, me, "the bomb does not knock")
+
+        let far = try teamRig()
+        far.frame(1000)
+        far.scene.receive(drop(.bomb, at: me), from: "r1")
+        far.scene.stageKeyDown(key(PlazaKeyCode.up))
+        far.run(from: 1016, to: 3200)
+        XCTAssertGreaterThanOrEqual(me.y - far.scene.runner.tile.y, 3)
+        XCTAssertFalse(far.scene.runner.isStunned(at: 3100), "walked three tiles away")
+    }
+
+    func testAShieldedOrProtectedRunnerIsSparedByRollsAndBombs() async throws {
+        let shielded = try teamRig()
+        let me = shielded.scene.runner.tile
+        shielded.scene.giveItemForTesting(.shield)
+        shielded.frame(0)
+        shielded.scene.stageKeyDown(key(PlazaKeyCode.z))
+        XCTAssertTrue(shielded.scene.runner.isShielded(at: 0))
+        shielded.frame(1000)
+        shielded.scene.receive(drop(.roll, at: TilePoint(x: me.x, y: me.y - 4)), from: "r1")
+        shielded.scene.receive(drop(.bomb, at: me), from: "r2")
+        shielded.run(from: 1016, to: 3400)
+        XCTAssertFalse(shielded.scene.runner.isStunned(at: 1600))
+        XCTAssertFalse(shielded.scene.runner.isStunned(at: 3100))
+        XCTAssertEqual(shielded.scene.runner.tile, me)
+
+        // Protected after a knock: the bomb that explodes inside the protection finds me immune.
+        let hit = try teamRig()
+        hit.frame(1000)
+        hit.scene.receive(drop(.roll, at: TilePoint(x: me.x, y: me.y - 4)), from: "r1")
+        hit.scene.receive(drop(.bomb, at: TilePoint(x: me.x, y: me.y + 3)), from: "r2")
+        hit.run(from: 1016, to: 1900)
+        XCTAssertTrue(hit.scene.runner.isStunned(at: 1900), "the roll knocked me")
+        hit.run(from: 1916, to: 3400)
+        XCTAssertTrue(hit.scene.runner.isProtected(at: 3000))
+        XCTAssertFalse(hit.scene.runner.isStunned(at: 3100), "the bomb at 3000 ms found me protected")
+    }
+
+    func testTheBombFlickersThenSaysBoomAndReducedMotionKeepsItStill() async throws {
+        let frames = PlazaActor.bombTextures
+        try XCTSkipIf(frames.isEmpty, "bundled plaza-bomb.png missing")
+        func bombRig(reduce: Bool) throws -> Rig {
+            let r = try teamRig(reduceMotion: reduce)
+            let me = r.scene.runner.tile
+            r.frame(1000)
+            r.scene.receive(drop(.bomb, at: TilePoint(x: me.x + 6, y: me.y - 4)), from: "r1")
+            return r
+        }
+        let r = try bombRig(reduce: false)
+        let sprite = r.scene.drops.bombSprites[0]
+        var textures: [ObjectIdentifier] = [], blends: [CGFloat] = []
+        for ms in stride(from: 1016, to: 2900, by: 40) {
+            r.frame(ms)
+            XCTAssertFalse(sprite.isHidden)
+            textures.append(ObjectIdentifier(try XCTUnwrap(sprite.texture)))
+            blends.append(sprite.colorBlendFactor)
+        }
+        XCTAssertGreaterThan(Set(textures).count, 1, "the fuse spark flickers")
+        XCTAssertGreaterThan(blends.max() ?? 0, 0, "it pulses red at the end")
+        r.frame(3016)
+        XCTAssertFalse(sprite.isHidden)
+        XCTAssertFalse(frames.contains { $0 === sprite.texture }, "\"펑!\" at the explosion")
+        r.frame(3396)
+        XCTAssertFalse(sprite.isHidden)
+        r.frame(3416)
+        XCTAssertTrue(sprite.isHidden, "hidden 0.4 s later")
+
+        let still = try bombRig(reduce: true)
+        let s2 = still.scene.drops.bombSprites[0]
+        var seen = Set<ObjectIdentifier>()
+        for ms in stride(from: 1016, to: 2900, by: 40) {
+            still.frame(ms)
+            seen.insert(ObjectIdentifier(try XCTUnwrap(s2.texture)))
+            XCTAssertEqual(s2.colorBlendFactor, 0, "no pulse with reduced motion")
+        }
+        XCTAssertEqual(seen.count, 1)
+        XCTAssertTrue(frames.first === s2.texture)
+    }
+
+    func testDropsMakeNoNodesAndKeepTheNewestSixteen() async throws {
+        let r = try teamRig()
+        let me = r.scene.runner.tile
+        r.frame(1000)
+        let before = nodeCount(r.scene.root)
+        for i in 0..<300 {
+            r.frame(1000 + i)
+            r.scene.receive(drop(i % 2 == 0 ? .roll : .bomb, at: TilePoint(x: 2 + i % 10, y: me.y - 3)), from: "r1")
+        }
+        r.frame(1400)
+        XCTAssertEqual(nodeCount(r.scene.root), before)
+        let r2 = try teamRig()
+        r2.frame(1000)
+        for i in 0..<17 {
+            r2.frame(1000 + i)
+            r2.scene.receive(drop(.roll, at: TilePoint(x: 5, y: me.y - 8)), from: "r1")
+        }
+        let rolls = r2.scene.drops.dodged.rolls
+        XCTAssertEqual(rolls.count, 16)
+        XCTAssertEqual(rolls.map(\.start), Array(1001...1016), "the oldest went")
+        r2.frame(1017)
+        XCTAssertEqual(shown(r2.scene.drops.logSprites).count, 16)
+        XCTAssertEqual(r2.scene.drops.logSprites.count, 16)
+        XCTAssertEqual(r2.scene.drops.bombSprites.count, 16)
+    }
+
+    func testTheHonestMostDropsAllLand() async throws {
+        let r = try teamRig(players: 8)
+        let me = r.scene.runner.tile
+        r.scene.setRivals([rival("lead", seat: 1, at: TilePoint(x: 12, y: me.y - 6))])   // someone ahead to aim the bomb at
+        r.frame(1000)
+        for i in 1...7 {
+            let tile = i == 1 ? TilePoint(x: me.x, y: me.y - 4) : TilePoint(x: min(i * 2, 13), y: me.y - 4)
+            r.scene.receive(drop(.roll, at: tile), from: "r\(i)")
+            r.scene.receive(drop(.bomb, at: tile), from: "r\(i)")
+        }
+        r.scene.giveItemForTesting(.roll)
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
+        r.scene.giveItemForTesting(.bomb)
+        r.frame(1020)
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
+        r.frame(1040)
+        XCTAssertEqual(shown(r.scene.drops.logSprites).count, 8)
+        XCTAssertEqual(shown(r.scene.drops.bombSprites).count, 8)
+        XCTAssertEqual(r.scene.drops.dodged.rolls.count, 7)
+        XCTAssertEqual(r.scene.drops.dodged.bombs.count, 7)
+        r.run(from: 1056, to: 1900)
+        XCTAssertTrue(r.scene.runner.isStunned(at: 1900), "the roll down my column landed")
+    }
+
+    func testAHiddenSceneIgnoresReceivedRollsAndBombs() async throws {
+        let hidden = try teamRig()
+        let me = hidden.scene.runner.tile
+        hidden.frame(1000)
+        hidden.scene.setShown(false)
+        hidden.scene.receive(drop(.roll, at: TilePoint(x: me.x, y: me.y - 4)), from: "r1")
+        hidden.scene.receive(drop(.bomb, at: me), from: "r1")
+        XCTAssertEqual(hidden.scene.drops.dodged, PlazaRaceHazards.Drops())
+
+        // Those already on the course stay and are judged from the reshow.
+        let r = try teamRig()
+        r.frame(1000)
+        r.scene.receive(drop(.roll, at: TilePoint(x: me.x, y: me.y - 4)), from: "r1")
+        r.frame(1100)
+        r.scene.setShown(false)
+        r.frame(1300)
+        XCTAssertEqual(r.scene.drops.dodged.rolls.count, 1)
+        r.scene.setShown(true)
+        r.run(from: 1316, to: 1900)
+        XCTAssertTrue(r.scene.runner.isStunned(at: 1900))
+    }
+
+    func testDropsOfAnotherGameOrRoundDoNothing() async throws {
+        let r = try teamRig()
+        let me = r.scene.runner.tile
+        r.frame(1000)
+        r.scene.receive(drop(.roll, at: me, game: "other"), from: "r1")
+        r.scene.receive(drop(.bomb, at: me, round: 2), from: "r1")
+        XCTAssertEqual(r.scene.drops.dodged, PlazaRaceHazards.Drops())
+    }
 }
