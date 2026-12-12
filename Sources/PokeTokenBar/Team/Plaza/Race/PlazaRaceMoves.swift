@@ -79,3 +79,71 @@ enum PlazaRaceMoves {
         return signal(game, round, .overtake, me: me, target: id, direction: nil, tiles: nil)
     }
 }
+
+// MARK: the victim's PC judges (spec §4)
+
+extension PlazaRaceMoves {
+    enum Effect: Equatable { case bump(PlazaDirection, tiles: Int), overtaken(to: TilePoint) }
+
+    /// Applies a tackle, pull or overtake aimed at me, or returns nil (ignored, or a hit, which lands later). `sender`: the sender's tiles on my
+    /// screen (drawn, last told) plus `signal.tile`. Ignored when I am finished or protected, or before ms 0.
+    static func receive(_ s: PlazaRaceSignal, by runner: inout PlazaRaceRunner, sender: [TilePoint], course: PlazaRaceCourse,
+                        field: PlazaRaceField, finishable: Set<TilePoint>, ms: Int) -> Effect? {
+        guard ms >= 0, runner.finishedAt == nil, !runner.isProtected(at: ms) else { return nil }
+        let me = runner.bodyTile
+        switch s.action {
+        case .tackle:
+            guard let d = s.direction, let n = s.tiles,
+                  sender.contains(where: { PlazaBomb.reaches(PlazaBody(foot: $0, size: 1), PlazaBody(foot: me, size: 1)) }) else { return nil }
+            runner.bumped(d, tiles: n, stun: PlazaRace.bumpStun, at: ms)
+            return .bump(d, tiles: n)
+        case .pull:
+            // R7: the first soft tile on the line toward the puller, within tiles + slack; never from soft ground.
+            guard let d = s.direction, let n = s.tiles, !course.isSoft(me) else { return nil }
+            var t = me
+            for k in 1...(n + PlazaBomb.passSlack) {
+                t = PlazaWalker.offset(t, d)
+                if course.blocks(t) { return nil }
+                if course.isSoft(t) {
+                    runner.bumped(d, tiles: k, stun: PlazaRace.bumpStun, at: ms)
+                    return .bump(d, tiles: k)
+                }
+            }
+            return nil
+        case .overtake:
+            guard sender.contains(where: { abs($0.x - me.x) + abs($0.y - me.y) <= 1 + PlazaBomb.passSlack }) else { return nil }
+            // R10: behind the overtaker's old tile if it is free and can still reach the finish, otherwise onto the old tile.
+            let behind = PlazaWalker.offset(s.tile, .down)
+            let taken = field.blocking.subtracting(sender)
+            let free = !course.blocks(behind) && !PlazaRaceHazards.isClosedDoor(course, behind, at: ms) && !taken.contains(behind)
+            let to = free && finishable.contains(behind) ? behind : s.tile
+            runner.overtaken(to: to, at: ms)
+            return .overtaken(to: to)
+        case .hit:
+            return nil
+        }
+    }
+
+    /// A hit lands when it arrives (R8), if I am on its line; applies it.
+    static func land(_ s: PlazaRaceSignal, on runner: inout PlazaRaceRunner, course: PlazaRaceCourse, ms: Int) -> Effect? {
+        guard s.action == .hit, ms >= 0, runner.finishedAt == nil, !runner.isProtected(at: ms),
+              let d = s.direction, let n = s.tiles else { return nil }
+        let me = runner.bodyTile
+        // On the line, or one tile sideways of it.
+        let sideways: [(Int, Int)] = d == .up || d == .down ? [(0, 0), (-1, 0), (1, 0)] : [(0, 0), (0, -1), (0, 1)]
+        let blocks: (TilePoint) -> Bool = { course.blocks($0) || PlazaRaceHazards.isClosedDoor(course, $0, at: ms) }
+        let on = sideways.contains { dx, dy in
+            let body = PlazaBody(foot: TilePoint(x: me.x + dx, y: me.y + dy), size: 1)
+            return PlazaSnowball.trace(thrower: s.tile, target: body, direction: d, blocks: blocks).hit != nil
+        }
+        guard on else { return nil }
+        runner.bumped(d, tiles: n, stun: PlazaRace.bumpStun, at: ms)
+        return .bump(d, tiles: n)
+    }
+
+    /// How long a throw is in the air: its distance in tiles (capped at `PlazaSnowball.maxFrames`) × one frame.
+    static func flightMs(_ s: PlazaRaceSignal, to me: TilePoint) -> Int {
+        let tiles = min(max(abs(s.tile.x - me.x) + abs(s.tile.y - me.y), 1), PlazaSnowball.maxFrames)
+        return Int((Double(tiles) * PlazaSnowball.frameDuration * 1000).rounded())
+    }
+}
