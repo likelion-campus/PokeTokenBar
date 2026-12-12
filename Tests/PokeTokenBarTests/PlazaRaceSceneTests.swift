@@ -673,12 +673,12 @@ final class PlazaRaceSceneTests: XCTestCase {
     // MARK: team mode
 
     private func teamRig(_ course: Course? = nil, seat: Int = 0, players: Int = 2, round: Int = 1, reduceMotion: Bool = false,
-                         size: CGSize? = nil) throws -> Rig {
+                         size: CGSize? = nil, me: String = "me") throws -> Rig {
         let stage = PlazaHeadlessStage(size: size ?? big)
         let clock = Clock()
         let scene = PlazaRaceScene(course: course ?? plain(), art: try art(), stage: stage, nickname: "나", color: PlazaColor(hex: 0xFFFFFF),
                                    uptime: { clock.now }, reduceMotion: reduceMotion,
-                                   mode: .team(game: "g", round: round, seat: seat, players: players, stage: 1), me: "me")
+                                   mode: .team(game: "g", round: round, seat: seat, players: players, stage: 1), me: me)
         scene.backingOverride = 2
         scene.currentModifiers = { [] }
         scene.setCharacter(frames())
@@ -1940,6 +1940,341 @@ final class PlazaRaceSceneTests: XCTestCase {
             r.frame(r.scene.raceMilliseconds + 16)
             XCTAssertEqual(nodeCount(r.scene.root), before, "Z with \(item)")
         }
+    }
+
+    // MARK: blackout and swap answers
+
+    private func blackout(naming ids: [String], round: Int = 1, game: String = "g") -> PlazaRaceSignal {
+        PlazaRaceSignal(game: game, round: round, action: .blackout, target: nil, direction: nil, tiles: nil, tile: TilePoint(x: 5, y: 5), targets: ids)
+    }
+
+    private func swapSignal(from tile: TilePoint, target: String, round: Int = 1, game: String = "g") -> PlazaRaceSignal {
+        PlazaRaceSignal(game: game, round: round, action: .swap, target: target, direction: nil, tiles: nil, tile: tile)
+    }
+
+    private func swapReply(from tile: TilePoint, target: String, round: Int = 1, game: String = "g") -> PlazaRaceSignal {
+        PlazaRaceSignal(game: game, round: round, action: .swapReply, target: target, direction: nil, tiles: nil, tile: tile)
+    }
+
+    /// The 7×7-tile square around my tile's middle, camera space.
+    private func clearSquare(_ r: Rig) -> CGRect {
+        let s = r.scene.side, foot = r.scene.runner.foot
+        let x = (CGFloat(PlazaRaceArt.margin) + foot.x) * s - r.scene.camera.position.x
+        let y = CGFloat(r.scene.course.rows) * s - (foot.y - 0.375) * s - r.scene.camera.position.y
+        return CGRect(x: x - 3.5 * s, y: y - 3.5 * s, width: 7 * s, height: 7 * s)
+    }
+
+    private func area(_ r: CGRect) -> CGFloat { r.isNull ? 0 : r.width * r.height }
+
+    func testAReceivedBlackoutCoversAllButThreeTilesAroundMeForThreeSeconds() async throws {
+        let r = try teamRig()
+        r.frame(1000)
+        XCTAssertFalse(r.scene.isDark)
+        XCTAssertTrue(r.scene.darknessFrames.isEmpty)
+        r.scene.receive(blackout(naming: ["me", "x"]), from: "a")
+        r.frame(1016)
+        XCTAssertTrue(r.scene.isDark)
+        let view = r.scene.viewRect, square = clearSquare(r), frames = r.scene.darknessFrames
+        XCTAssertFalse(frames.isEmpty)
+        for f in frames {
+            XCTAssertTrue(PlazaTestGeometry.inside(f, view))
+            XCTAssertEqual(area(f.intersection(square)), 0, accuracy: 0.5, "the clear square stays clear")
+        }
+        for (i, a) in frames.enumerated() { for b in frames[(i + 1)...] { XCTAssertEqual(area(a.intersection(b)), 0, accuracy: 0.5) } }
+        XCTAssertEqual(frames.reduce(0) { $0 + area($1) }, area(view) - area(view.intersection(square)), accuracy: 1)
+        XCTAssertLessThan(area(view.intersection(square)), 49 * r.scene.side * r.scene.side, "the square is cut by the view's bottom")
+        r.frame(3999)
+        XCTAssertTrue(r.scene.isDark)
+        r.frame(4000)
+        XCTAssertFalse(r.scene.isDark)
+        XCTAssertTrue(r.scene.darknessFrames.isEmpty, "no fade: gone at once")
+    }
+
+    func testABlackoutCoversRivalsNamesButNotTheHUD() async throws {
+        let r = try teamRig()
+        let me = r.scene.runner.tile
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 8, y: me.y - 3))])
+        r.frame(1000)
+        r.scene.receive(blackout(naming: ["me"]), from: "a")
+        r.frame(1016)
+        let cover = try XCTUnwrap(r.scene.darkness.first { !$0.isHidden })
+        let plates = try XCTUnwrap(r.scene.rivalActor("a")).cameraNodes.map(\.zPosition) + r.scene.runnerActor.cameraNodes.map(\.zPosition)
+        XCTAssertGreaterThan(cover.zPosition, try XCTUnwrap(plates.max()), "over the names and bubbles")
+        XCTAssertLessThan(cover.zPosition, 20, "under the bars and the HUD (26 and up)")
+        XCTAssertEqual(r.scene.darkness.count, 4)
+        for sprite in r.scene.darkness { XCTAssertEqual(sprite.alpha, 0.9, accuracy: 0.0001) }
+        XCTAssertFalse(r.scene.hudPillFrames.isEmpty)
+    }
+
+    func testABlackoutSkipsAShieldedProtectedHoldingOrUnnamedRunner() async throws {
+        // Unnamed: a list naming others is not a claim on me.
+        let u = try teamRig()
+        u.frame(1000)
+        u.scene.receive(blackout(naming: ["x", "y"]), from: "a")
+        u.frame(1016)
+        XCTAssertFalse(u.scene.isDark, "unnamed")
+        // Shielded.
+        let s = try teamRig()
+        s.scene.giveItemForTesting(.shield)
+        s.frame(500)
+        s.scene.stageKeyDown(key(PlazaKeyCode.z))
+        s.frame(1000)
+        s.scene.receive(blackout(naming: ["me"]), from: "a")
+        s.frame(1016)
+        XCTAssertFalse(s.scene.isDark, "shielded")
+        // Protected (by a swap's answer).
+        let p = try teamRig()
+        p.frame(500)
+        p.scene.receive(swapSignal(from: TilePoint(x: 3, y: p.scene.runner.tile.y - 4), target: "me"), from: "a")
+        p.frame(1000)
+        p.scene.receive(blackout(naming: ["me"]), from: "b")
+        p.frame(1016)
+        XCTAssertFalse(p.scene.isDark, "protected")
+        // Holding.
+        let h = try teamRig()
+        h.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 8, y: h.scene.runner.tile.y - 3))])
+        h.scene.giveItemForTesting(.swap)
+        h.frame(500)
+        h.scene.stageKeyDown(key(PlazaKeyCode.z))
+        h.frame(1000)
+        h.scene.receive(blackout(naming: ["me"]), from: "b")
+        h.frame(1016)
+        XCTAssertFalse(h.scene.isDark, "holding")
+        // Another round's blackout.
+        let o = try teamRig()
+        o.frame(1000)
+        o.scene.receive(blackout(naming: ["me"], round: 2), from: "a")
+        o.scene.receive(blackout(naming: ["me"], game: "x"), from: "a")
+        o.frame(1016)
+        XCTAssertFalse(o.scene.isDark, "another round or game")
+    }
+
+    func testMyFinishEndsTheBlackout() async throws {
+        let r = try teamRig()
+        r.scene.stageKeyDown(key(PlazaKeyCode.up))
+        var ms = 0, sent = false, wasDark = false
+        while ms < 40000 {
+            r.frame(ms)
+            if !sent && r.scene.runner.tile.y <= PlazaRace.finishLine + 2 {
+                sent = true
+                r.scene.receive(blackout(naming: ["me"]), from: "a")
+            }
+            if sent { wasDark = wasDark || r.scene.isDark }
+            if r.scene.runner.finishedAt != nil { break }
+            ms += 16
+        }
+        let finished = try XCTUnwrap(r.scene.runner.finishedAt)
+        XCTAssertTrue(wasDark, "dark before the finish")
+        r.frame(ms + 16)
+        XCTAssertLessThan(ms + 16, finished + 3000)
+        XCTAssertFalse(r.scene.isDark, "my finish ends it with time left")
+        XCTAssertTrue(r.scene.darknessFrames.isEmpty)
+    }
+
+    func testASwapAimedAtMeIsAnsweredAndMovesMe() async throws {
+        let r = try teamRig()
+        let box = signals(r)
+        var runs: [PlazaRaceRun] = []
+        r.scene.onRun = { runs.append($0) }
+        let old = r.scene.runner.tile, there = TilePoint(x: 3, y: old.y - 4)
+        r.frame(100)
+        r.scene.receive(swapSignal(from: there, target: "me"), from: "a")
+        XCTAssertEqual(box.list.map(\.action), [.swapReply])
+        XCTAssertEqual(box.list.first?.target, "a")
+        XCTAssertEqual(box.list.first?.tile, old)
+        XCTAssertEqual(r.scene.runner.tile, there)
+        r.frame(116)
+        XCTAssertEqual(runs.last?.protected, true)
+        XCTAssertEqual(runs.last?.tile, there)
+        // Aimed at someone else: no answer.
+        r.scene.receive(swapSignal(from: old, target: "x"), from: "b")
+        XCTAssertEqual(box.list.count, 1)
+    }
+
+    func testASwapIsNotAnsweredWhileIAmShieldedProtectedHoldingFinishedOrHidden() async throws {
+        func check(_ name: String, _ r: Rig, at ms: Int) {
+            let box = signals(r)
+            let tile = r.scene.runner.tile
+            r.scene.receive(swapSignal(from: TilePoint(x: 3, y: tile.y - 2), target: "me"), from: "a")
+            XCTAssertTrue(box.list.isEmpty, name)
+            XCTAssertEqual(r.scene.runner.tile, tile, name)
+        }
+        let s = try teamRig()
+        s.scene.giveItemForTesting(.shield)
+        s.frame(500)
+        s.scene.stageKeyDown(key(PlazaKeyCode.z))
+        s.frame(600)
+        check("shielded", s, at: 600)
+        let p = try teamRig()
+        p.frame(500)
+        p.scene.receive(swapSignal(from: TilePoint(x: 3, y: p.scene.runner.tile.y - 4), target: "me"), from: "a")
+        p.frame(600)
+        check("protected", p, at: 600)
+        let h = try teamRig()
+        h.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 8, y: h.scene.runner.tile.y - 3))])
+        h.scene.giveItemForTesting(.swap)
+        h.frame(500)
+        h.scene.stageKeyDown(key(PlazaKeyCode.z))
+        h.frame(600)
+        check("holding", h, at: 600)
+        let f = try teamRig()
+        f.scene.stageKeyDown(key(PlazaKeyCode.up))
+        for ms in stride(from: 0, through: 40000, by: 16) {
+            f.frame(ms)
+            if f.scene.runner.finishedAt != nil { break }
+        }
+        XCTAssertNotNil(f.scene.runner.finishedAt)
+        check("finished", f, at: 0)
+        let x = try teamRig()
+        x.frame(500)
+        x.scene.setShown(false)
+        check("hidden", x, at: 500)
+        let b = try teamRig()
+        b.frame(-500)
+        check("before the start", b, at: -500)
+    }
+
+    /// Two scenes, `a` (seat 0) and `b` (seat 1), each the other's rival, `b` two rows ahead, wired to hear each other.
+    private func pair() throws -> (a: Rig, b: Rig, aOut: Box, bOut: Box) {
+        let a = try teamRig(seat: 0, me: "a"), b = try teamRig(seat: 1, me: "b")
+        let aOut = Box(), bOut = Box()
+        a.scene.onSignal = { aOut.list.append($0); b.scene.receive($0, from: "a") }
+        b.scene.onSignal = { bOut.list.append($0); a.scene.receive($0, from: "b") }
+        b.scene.stageKeyDown(key(PlazaKeyCode.up))
+        var ms = 0
+        while b.scene.runner.tile.y > b.scene.course.startRow - 2 {
+            a.frame(ms); b.frame(ms)
+            ms += 16
+        }
+        b.scene.stageKeyUp(keyCode: PlazaKeyCode.up)
+        for _ in 0..<20 { a.frame(ms); b.frame(ms); ms += 16 }
+        a.scene.setRivals([rival("b", seat: 1, at: b.scene.runner.tile)])
+        b.scene.setRivals([rival("a", seat: 0, at: a.scene.runner.tile)])
+        a.frame(ms); b.frame(ms)
+        return (a, b, aOut, bOut)
+    }
+
+    func testTwoScenesTradeTilesThroughTheHandshake() async throws {
+        let (a, b, aOut, bOut) = try pair()
+        let ta = a.scene.runner.tile, tb = b.scene.runner.tile
+        XCTAssertNotEqual(ta, tb)
+        a.scene.giveItemForTesting(.swap)
+        let ms = a.scene.raceMilliseconds + 16
+        a.frame(ms); b.frame(ms)
+        a.scene.stageKeyDown(key(PlazaKeyCode.z))
+        XCTAssertEqual(aOut.list.map(\.action), [.swap])
+        XCTAssertEqual(bOut.list.map(\.action), [.swapReply])
+        XCTAssertEqual(a.scene.runner.tile, tb)
+        XCTAssertEqual(b.scene.runner.tile, ta)
+        XCTAssertNil(a.scene.heldItem, "A's swap is spent")
+        XCTAssertTrue(b.scene.runner.isProtected(at: ms), "B is protected")
+        XCTAssertFalse(a.scene.runner.isProtected(at: ms), "the user gets no protection")
+        XCTAssertFalse(a.scene.runner.isHolding(at: ms), "the answer ends the hold")
+    }
+
+    func testALateAnswerIsTakenEvenWhileMyWindowIsHidden() async throws {
+        let r = try teamRig()
+        let me = r.scene.runner.tile, there = TilePoint(x: 3, y: me.y - 4)
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 8, y: me.y - 3))])
+        r.scene.giveItemForTesting(.swap)
+        r.frame(0)
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
+        r.frame(100)
+        r.scene.setShown(false)
+        r.frame(1200)
+        // Everything else is dropped while hidden (R18), but the answer to my own request is taken.
+        let box = signals(r)
+        r.scene.receive(swapSignal(from: TilePoint(x: 4, y: me.y - 2), target: "me"), from: "b")
+        XCTAssertTrue(box.list.isEmpty)
+        XCTAssertEqual(r.scene.runner.tile, me)
+        r.scene.receive(swapReply(from: there, target: "me"), from: "a")
+        XCTAssertEqual(r.scene.runner.tile, there)
+        XCTAssertNil(r.scene.heldItem)
+        // Once only.
+        r.scene.receive(swapReply(from: TilePoint(x: 6, y: me.y - 6), target: "me"), from: "a")
+        XCTAssertEqual(r.scene.runner.tile, there)
+    }
+
+    func testAnAnswerFromAnotherRoundOrNotAskedOrNotForMeIsIgnored() async throws {
+        let r = try teamRig()
+        let me = r.scene.runner.tile, there = TilePoint(x: 3, y: me.y - 4)
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 8, y: me.y - 3))])
+        r.scene.giveItemForTesting(.swap)
+        r.frame(0)
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
+        r.frame(100)
+        r.scene.receive(swapReply(from: there, target: "me", round: 2), from: "a")
+        r.scene.receive(swapReply(from: there, target: "me", game: "x"), from: "a")
+        r.scene.receive(swapReply(from: there, target: "other"), from: "a")
+        r.scene.receive(swapReply(from: there, target: "me"), from: "stranger")
+        XCTAssertEqual(r.scene.runner.tile, me)
+        XCTAssertEqual(r.scene.heldItem, .swap)
+        r.scene.receive(swapReply(from: there, target: "me"), from: "a")
+        XCTAssertEqual(r.scene.runner.tile, there, "the real one is taken")
+    }
+
+    func testAnAnswerAfterMyFinishIsIgnored() async throws {
+        let r = try teamRig()
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 8, y: r.scene.runner.tile.y - 3))])
+        r.scene.giveItemForTesting(.swap)
+        r.frame(0)
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
+        r.scene.stageKeyDown(key(PlazaKeyCode.up))
+        for ms in stride(from: 16, through: 40000, by: 16) {
+            r.frame(ms)
+            if r.scene.runner.finishedAt != nil { break }
+        }
+        XCTAssertNotNil(r.scene.runner.finishedAt)
+        let end = r.scene.runner.tile
+        r.scene.receive(swapReply(from: TilePoint(x: 3, y: 20), target: "me"), from: "a")
+        XCTAssertEqual(r.scene.runner.tile, end)
+        XCTAssertEqual(r.scene.heldItem, .swap, "not spent")
+    }
+
+    func testTwoScenesSwappingAtOnceBothStayAndKeepTheirItems() async throws {
+        let (a, b, aOut, bOut) = try pair()
+        let ta = a.scene.runner.tile, tb = b.scene.runner.tile
+        // B is ahead of A, so give B a rival ahead too: a stand-in far ahead of both is not B's target; B aims at A only if A is ahead.
+        // Both aim at the other through their told tiles, so tell each the other ahead.
+        a.scene.setRivals([rival("b", seat: 1, at: tb)])
+        b.scene.setRivals([rival("a", seat: 0, at: TilePoint(x: ta.x, y: tb.y - 1))])
+        a.scene.giveItemForTesting(.swap)
+        b.scene.giveItemForTesting(.swap)
+        let ms = a.scene.raceMilliseconds + 16
+        a.frame(ms); b.frame(ms)
+        // Both swaps are in flight at once: each is delivered only after both users pressed Z.
+        var toB: [PlazaRaceSignal] = [], toA: [PlazaRaceSignal] = []
+        a.scene.onSignal = { aOut.list.append($0); toB.append($0) }
+        b.scene.onSignal = { bOut.list.append($0); toA.append($0) }
+        a.scene.stageKeyDown(key(PlazaKeyCode.z))
+        b.scene.stageKeyDown(key(PlazaKeyCode.z))
+        for signal in toB { b.scene.receive(signal, from: "a") }
+        for signal in toA { a.scene.receive(signal, from: "b") }
+        XCTAssertEqual(aOut.list.map(\.action), [.swap])
+        XCTAssertEqual(bOut.list.map(\.action), [.swap], "neither answers: each is holding")
+        XCTAssertEqual(a.scene.runner.tile, ta)
+        XCTAssertEqual(b.scene.runner.tile, tb)
+        let later = ms + 1100
+        a.frame(later); b.frame(later)
+        XCTAssertEqual(a.scene.runner.tile, ta)
+        XCTAssertEqual(b.scene.runner.tile, tb)
+        XCTAssertEqual(a.scene.heldItem, .swap)
+        XCTAssertEqual(b.scene.heldItem, .swap)
+        XCTAssertFalse(a.scene.runner.isHolding(at: later))
+        XCTAssertFalse(b.scene.runner.isHolding(at: later))
+    }
+
+    func testTheCoverAndAnswersMakeNoNodes() async throws {
+        let r = try teamRig()
+        r.frame(500)
+        let before = nodeCount(r.scene.root) + nodeCount(r.scene.camera)
+        r.scene.receive(blackout(naming: ["me"]), from: "a")
+        r.frame(600)
+        XCTAssertTrue(r.scene.isDark)
+        r.scene.receive(swapSignal(from: TilePoint(x: 3, y: r.scene.runner.tile.y - 4), target: "me"), from: "a")
+        r.scene.receive(swapReply(from: TilePoint(x: 3, y: 2), target: "me"), from: "a")
+        r.frame(700)
+        XCTAssertEqual(nodeCount(r.scene.root) + nodeCount(r.scene.camera), before)
     }
 
     // MARK: rolled logs and bombs

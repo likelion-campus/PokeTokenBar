@@ -21,6 +21,8 @@ extension PlazaRace {
     /// orders its parts by steps of 0.0001, which a large z would swallow.
     private static let rootZ: CGFloat = 100
     private static let barsZ: CGFloat = 20, textZ: CGFloat = 30
+    /// The blackout cover: over the name plates and bubbles (10–12), under the bars and the HUD (20 and up).
+    private static let darkZ: CGFloat = 15, darkAlpha: CGFloat = 0.9
     /// Hazards stand on this many sheet-picture pixels a tile, as on the ground picture.
     private static let pixelsPerTile = CGFloat(PlazaRaceArt.tile)
 
@@ -91,6 +93,10 @@ extension PlazaRace {
     let runnerActor: PlazaActor
     let stars = PlazaRaceStars()
     private(set) var drops: PlazaRaceDrops!
+    /// The blackout's four cover sprites, made with the scene in team mode (S11); empty alone.
+    private(set) var darkness: [PlazaSprite] = []
+    /// A blackout's end, in my race ms (it began on receipt, on my own clock).
+    private var darkUntil = Int.min
     private(set) var logSprites: [[PlazaSprite]] = []
     private(set) var ballSprites: [PlazaSprite] = []
     private(set) var wallSprites: [PlazaSprite] = []
@@ -177,6 +183,15 @@ extension PlazaRace {
             camera.addChild(text.sprite)
         }
         if case .team = mode {
+            darkness = (0..<4).map { _ in
+                let sprite = PlazaSprite(color: PlazaColor(hex: 0x000000), size: .zero)
+                sprite.anchorPoint = .zero
+                sprite.zPosition = Self.darkZ
+                sprite.alpha = Self.darkAlpha
+                sprite.isHidden = true
+                camera.addChild(sprite)
+                return sprite
+            }
             hud = PlazaRaceHUD(camera: camera)
             hud?.setMembers([(me, color)], course: course)
         }
@@ -488,8 +503,14 @@ extension PlazaRace {
     /// rival is only drawn; one aimed at anyone else only makes the sender lunge. Moves of another game or round, and anything heard
     /// while my window is hidden, do nothing.
     func receive(_ signal: PlazaRaceSignal, from sender: String) {
-        guard case .team(let game, let round, _, _, _) = mode, shown, signal.game == game, signal.round == round else { return }
+        guard case .team(let game, let round, _, _, _) = mode, signal.game == game, signal.round == round else { return }
         let ms = raceMilliseconds
+        // An answer to my own swap is taken even while my window is hidden (S5); `take` does not check the target.
+        if signal.action == .swapReply {
+            if signal.target == me, PlazaRaceItems.take(signal, from: sender, by: &runner, bag: &bag, ms: ms) { report(ms: ms) }
+            return
+        }
+        guard shown else { return }
         // The rolls and bombs of others start on my own clock now (S1, S17); they have no target.
         switch signal.action {
         case .roll:
@@ -498,8 +519,18 @@ extension PlazaRace {
         case .bomb:
             drops.add(PlazaRaceHazards.Bomb(start: ms, tile: signal.tile), mine: false)
             return
-        case .blackout, .swap, .swapReply:
-            return   // Task 9
+        case .blackout:
+            if PlazaRaceItems.darkens(signal, me: me, runner: runner, ms: ms) { darkUntil = ms + PlazaRace.blackoutTime }
+            return
+        case .swap:
+            // `answer` does not check the target: only a swap aimed at me, from someone else, is answered (directly: C and V's interval stays).
+            if signal.target == me, sender != me, let reply = PlazaRaceItems.answer(signal, from: sender, by: &runner, ms: ms) {
+                onSignal?(reply)
+                report(ms: ms)
+            }
+            return
+        case .swapReply:
+            return   // taken above
         case .tackle, .pull, .hit, .overtake:
             break
         }
@@ -701,7 +732,37 @@ extension PlazaRace {
                      box: CGSize(width: Self.runnerBox.width, height: Self.runnerBox.height), starsWidth: Self.starsWidth, effectArt: effectArt,
                      waterRect: { [self] in waterRect(around: $0, s: s, worldH: worldH, margin: margin) })
 
+        placeDarkness(ms: ms, s: s, margin: margin)
         placeTexts(ms: ms, s: s, backing: backing, size: size)
+    }
+
+    /// Whether the blackout covers my screen now: it began, I have not finished.
+    var isDark: Bool { raceMilliseconds < darkUntil && runner.finishedAt == nil }
+    /// The visible cover sprites' rectangles, camera space (test hook).
+    var darknessFrames: [CGRect] { darkness.filter { !$0.isHidden }.map { CGRect(origin: $0.position, size: $0.size) } }
+
+    /// The cover is the view without a 7×7-tile square centred on the middle of my tile (the foot is 0.375 tile below it): four
+    /// rectangles, the full-width strips above and below and the two sides between them.
+    private func placeDarkness(ms: Int, s: CGFloat, margin: CGFloat) {
+        guard !darkness.isEmpty else { return }
+        guard ms < darkUntil && runner.finishedAt == nil else {
+            for sprite in darkness { sprite.isHidden = true }
+            return
+        }
+        let foot = runner.foot, r = viewRect, reach = (CGFloat(PlazaRace.blackoutReach) + 0.5) * s
+        let cx = (margin + CGFloat(foot.x)) * s - camera.position.x
+        let cy = worldH - (CGFloat(foot.y) - 0.375) * s - camera.position.y
+        let clear = CGRect(x: cx - reach, y: cy - reach, width: 2 * reach, height: 2 * reach).intersection(r)
+        let hole = clear.isNull ? CGRect(x: r.midX, y: r.midY, width: 0, height: 0) : clear
+        let boxes = [CGRect(x: r.minX, y: r.minY, width: r.width, height: hole.minY - r.minY),
+                     CGRect(x: r.minX, y: hole.maxY, width: r.width, height: r.maxY - hole.maxY),
+                     CGRect(x: r.minX, y: hole.minY, width: hole.minX - r.minX, height: hole.height),
+                     CGRect(x: hole.maxX, y: hole.minY, width: r.maxX - hole.maxX, height: hole.height)]
+        for (sprite, box) in zip(darkness, boxes) {
+            sprite.isHidden = box.width <= 0 || box.height <= 0
+            sprite.size = CGSize(width: max(box.width, 0), height: max(box.height, 0))
+            sprite.position = box.origin
+        }
     }
 
     /// The "퍽!" picture and the ball's size follow the tile; the text is drawn again only when the scale changes.
