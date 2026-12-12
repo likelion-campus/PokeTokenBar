@@ -909,6 +909,25 @@ extension L {
     /// 팀 달리기에서 맞은 러너 머리 위에 잠깐 뜨는 소리.
     var plazaRaceBump: String { "퍽!" }
     var plazaRaceHint: String { "스페이스 다시 · N 새 코스 · Esc 나가기" }
+    func plazaRaceRoundClock(round: Int, of rounds: Int, time: String) -> String { "\(round)라운드 / \(rounds) · \(time)" }
+    func plazaRaceRoundLeft(round: Int, of rounds: Int, seconds: Int) -> String { "\(round)라운드 / \(rounds) · \(seconds)초 남음" }
+    func plazaRaceRankNow(_ rank: Int) -> String { "지금 \(rank)등" }
+    func plazaRaceFinishRank(_ rank: Int) -> String { "\(rank)등!" }
+    var plazaRaceTeamHint: String { "C 밀치기 · V 던지기 · 스페이스 앞지르기" }
+    var plazaRaceBarFinish: String { "도착" }
+    var plazaRaceBarStart: String { "출발" }
+    func plazaRaceRoundHead(_ round: Int) -> String { "\(round)라운드 결과" }
+    /// A round's rank row; `time` nil: the seat did not finish.
+    func plazaRaceResultLine(rank: Int, name: String, time: String?, points: Int, total: Int) -> String {
+        "\(rank)등 \(name) \(time ?? "도착 못 함") · +\(points) · 합 \(total)"
+    }
+    func plazaRaceResultLeft(name: String) -> String { "\(name) 나감" }
+    var plazaRaceNextDouble: String { "다음은 점수 두 배" }
+    var plazaRaceFinalHead: String { "최종 결과" }
+    func plazaRaceFinalLine(rank: Int, name: String, total: Int) -> String { "\(rank)등 \(name) \(total)점" }
+    func plazaRaceWinner(nickname: String?) -> String { nickname.map { "\($0)님이 이겼어요!" } ?? "내가 이겼어요!" }
+    func plazaRaceTie(names: [String]) -> String { "공동 1등 \(names.joined(separator: " · "))" }
+    var plazaRaceCloseHint: String { "스페이스나 Esc로 닫기" }
     var plazaEmoteLol: String { "ㅋㅋ" }
     var plazaEmoteDance: String { "♪" }
     var plazaCardLoading: String { "불러오는 중…" }

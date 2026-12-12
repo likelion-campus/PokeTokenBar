@@ -41,11 +41,20 @@ extension PlazaRace {
     var onRun: ((PlazaRaceRun) -> Void)?
     /// Team: Enter or keypad Enter.
     var onChat: (() -> Void)?
+    /// Team: Space or Esc while the final board shows.
+    var onCloseResult: (() -> Void)?
     /// Team: my C, V or Space, once each, for the teammate it hits.
     var onSignal: ((PlazaRaceSignal) -> Void)?
     private let mode: PlazaRaceMode
     /// My member id: a signal is aimed at me only when it names it (team; solo has none).
     private let me: String
+    private let myColor: PlazaColor
+    /// Team: the words and pictures of the HUD, the board over the course (if any) and what the texts said at the last frame.
+    private var hud: PlazaRaceHUD?
+    private var board: PlazaRaceBoard?
+    private(set) var hudTexts = PlazaRaceHUDTexts()
+    /// My own first sight of any finish, mine or a rival's, in my run's ms (R13: "N초 남음" counts from it on every PC).
+    private var firstFinishMs: Int?
     private var rivals: PlazaRaceRivals!
     /// The tiles from which the finish can be reached, computed once (R10); empty alone.
     private let finishable: Set<TilePoint>
@@ -105,6 +114,7 @@ extension PlazaRace {
          uptime: @escaping () -> TimeInterval, reduceMotion: Bool, mode: PlazaRaceMode = .solo, me: String = "") {
         self.mode = mode
         self.me = me
+        myColor = color
         if case .team = mode { finishable = course.finishable() } else { finishable = [] }
         self.course = course
         self.art = art
@@ -157,6 +167,10 @@ extension PlazaRace {
             text.sprite.zPosition = Self.textZ
             camera.addChild(text.sprite)
         }
+        if case .team = mode {
+            hud = PlazaRaceHUD(camera: camera)
+            hud?.setMembers([(me, color)], course: course)
+        }
         layout(ms: raceMilliseconds)
     }
 
@@ -197,6 +211,7 @@ extension PlazaRace {
 
     func setCharacter(_ frames: PlazaCharacterFrames) {
         runnerActor.setFrames(frames)
+        hud?.setFront(me, frames.front.first?.image)
         layout(ms: raceMilliseconds)
     }
 
@@ -205,15 +220,30 @@ extension PlazaRace {
     /// Team: the other runners. A rival is made when it first appears and removed when it is gone.
     func setRivals(_ list: [PlazaRaceRival]) {
         rivals.set(list, mode: mode, startRow: course.startRow)
+        hud?.setMembers([(me, myColor)] + list.map { ($0.id, $0.color) }, course: course)
         layout(ms: raceMilliseconds)
     }
 
     func setRivalFrames(_ id: String, _ frames: PlazaCharacterFrames) {
         rivals.setFrames(id, frames)
+        hud?.setFront(id, frames.front.first?.image)
         layout(ms: raceMilliseconds)
     }
 
     func rivalActor(_ id: String) -> PlazaActor? { rivals.actor(id) }
+
+    /// Team: a runner's line as a bubble over it; `memberID` nil is me. A runner that is not on the course gets none.
+    func showChat(memberID: String?, text: String) {
+        if let id = memberID { rivals.actor(id)?.showChat(text) } else { runnerActor.showChat(text) }
+    }
+
+    /// Team: the result board to draw (nil: none). A round's shows while the countdown has not begun, the final one at any time.
+    func setBoard(_ newBoard: PlazaRaceBoard?) {
+        board = newBoard
+        layout(ms: raceMilliseconds)
+    }
+
+    private var finalBoardShown: Bool { board?.foot == L(.ko).plazaRaceCloseHint }
     func rivalStars(_ id: String) -> PlazaRaceStars? { rivals.stars(id) }
 
     /// False while my window is hidden: the keys are let go and my run says `away` (R18). True: it does not, and judging goes on
@@ -288,6 +318,7 @@ extension PlazaRace {
             return
         }
         if case .team = mode {
+            if !command, finalBoardShown, e.keyCode == PlazaKeyCode.space || e.keyCode == PlazaKeyCode.escape { onCloseResult?(); return }
             if command { if e.keyCode == PlazaKeyCode.w { onCloseRequest?() } }
             else if e.keyCode == PlazaKeyCode.returnKey || e.keyCode == PlazaKeyCode.keypadEnter { onChat?() }
             else if e.keyCode == PlazaKeyCode.c { pressC() }
@@ -457,8 +488,29 @@ extension PlazaRace {
         return (nil, top, nil)
     }
 
+    /// Team: what the HUD says. `rank` is "지금 N등" (mine now); `finishRank` is mine among the finishers; `firstFinishMs` is this scene's own first
+    /// sight of a finish in my run's ms. A board shows with the dark cover before the countdown (and a final one at any time), and then
+    /// nothing else does.
+    static func teamTexts(ms: Int, round: Int, finishedAt: Int?, finishRank: Int?, rank: Int, firstFinishMs: Int?, board: PlazaRaceBoard?) -> PlazaRaceHUDTexts {
+        let l = L(.ko)
+        if let board, ms < -PlazaRace.countdown || board.foot == l.plazaRaceCloseHint { return PlazaRaceHUDTexts(board: board) }
+        let time: String
+        if let first = firstFinishMs {
+            let end = min(first + Int(PlazaRace.afterFirstFinish * 1000), Int(PlazaRace.roundSeconds * 1000))
+            time = l.plazaRaceRoundLeft(round: round, of: PlazaRace.rounds, seconds: max((end - ms + 999) / 1000, 0))
+        } else {
+            time = l.plazaRaceRoundClock(round: round, of: PlazaRace.rounds, time: clockText(max(ms, 0), tenths: false))
+        }
+        if let done = finishedAt {
+            return PlazaRaceHUDTexts(top: time, center: l.plazaRaceFinishRank(finishRank ?? rank), sub: clockText(done, tenths: true))
+        }
+        var texts = PlazaRaceHUDTexts(top: time, rank: l.plazaRaceRankNow(rank), hint: l.plazaRaceTeamHint)
+        if ms < 0 { texts.center = String((-ms + 999) / 1000) } else if ms < goShown { texts.center = l.plazaRaceGo }
+        return texts
+    }
+
     /// "0:23", or "0:31.2" with tenths; the time is cut, not rounded.
-    private static func clockText(_ ms: Int, tenths: Bool) -> String {
+    nonisolated static func clockText(_ ms: Int, tenths: Bool) -> String {
         let seconds = ms / 1000
         let s = seconds % 60
         return "\(seconds / 60):\(s < 10 ? "0" : "")\(s)" + (tenths ? ".\(ms / 100 % 10)" : "")
@@ -466,40 +518,13 @@ extension PlazaRace {
 
     /// What the three text sprites show now (test hook).
     var shownTexts: (center: String?, top: String?, hint: String?) { (centerText.shown, topText.shown, hintText.shown) }
+    /// Test hooks: where the team HUD put its texts, pills, bar and progress markers (camera space).
+    var hudTextFrames: [CGRect] { hud?.textFrames ?? [] }
+    var hudPillFrames: [CGRect] { hud?.pillFrames ?? [] }
+    var hudBarFrame: CGRect { hud?.barPillFrame ?? .zero }
+    var progressMarkers: [String: CGRect] { hud?.markerFrames ?? [:] }
     /// How many text pictures were drawn so far.
     var textBuilds: Int { centerText.builds + topText.builds + hintText.builds }
-
-    /// A text on the camera: its picture is drawn again only when the text or the scale changes.
-    @MainActor private final class CameraText {
-        let sprite = PlazaSprite()
-        private(set) var shown: String?
-        private(set) var builds = 0
-        private var key: (text: String, scale: CGFloat)?
-
-        init() { sprite.isHidden = true }
-
-        /// `scale` is the picture's device pixels a point; the sprite is its pixels / `backing` points.
-        func show(_ text: String?, color: PlazaColor, scale: CGFloat, backing: CGFloat) {
-            guard let text else {
-                shown = nil
-                sprite.isHidden = true
-                return
-            }
-            if key?.text != text || key?.scale != scale {
-                key = (text, scale)
-                builds += 1
-                if let image = PlazaNamePlate.image(text: text, color: color, scale: scale) {
-                    sprite.texture = PlazaTexture(image)
-                    sprite.size = CGSize(width: CGFloat(image.width) / backing, height: CGFloat(image.height) / backing)
-                } else {
-                    sprite.texture = nil
-                    sprite.size = .zero
-                }
-            }
-            shown = text
-            sprite.isHidden = sprite.texture == nil
-        }
-    }
 
     // MARK: layout
 
@@ -519,7 +544,10 @@ extension PlazaRace {
         let viewW = CGFloat(PlazaRace.viewColumns) * s, viewH = CGFloat(PlazaRace.viewRows) * s
         let left = snap((size.width - viewW) / 2), bottom = snap((size.height - viewH) / 2)   // from the window's bottom left
         let foot = runner.foot
-        cameraTopRow = min(max(CGFloat(foot.y) - Self.footRowFromTop, 0), rows - CGFloat(PlazaRace.viewRows))
+        trackFirstFinish(ms: ms)
+        // After my finish the camera goes on with the rival nearest the finish that still runs (nobody: with me).
+        let lens = runner.finishedAt != nil ? rivals.leadingFootRow() ?? CGFloat(foot.y) : CGFloat(foot.y)
+        cameraTopRow = min(max(lens - Self.footRowFromTop, 0), rows - CGFloat(PlazaRace.viewRows))
         let worldBottom = snap(worldH - (cameraTopRow + CGFloat(PlazaRace.viewRows)) * s)   // scene y of the shown rectangle's bottom
         camera.position = CGPoint(x: size.width / 2 - left, y: worldBottom - (bottom - size.height / 2))
         viewRect = CGRect(x: left - size.width / 2, y: bottom - size.height / 2, width: viewW, height: viewH)
@@ -660,7 +688,30 @@ extension PlazaRace {
         return CGRect(x: margin * s, y: worldH - CGFloat(last + 1) * s, width: CGFloat(PlazaRace.columns) * s, height: CGFloat(last - first + 1) * s)
     }
 
+    /// The first finish this scene sees, mine or a rival's, in my run's ms.
+    private func trackFirstFinish(ms: Int) {
+        guard case .team = mode, firstFinishMs == nil else { return }
+        if let mine = runner.finishedAt {
+            firstFinishMs = mine
+        } else if rivals.field.rivals.contains(where: { $0.finishMs != nil }) {
+            firstFinishMs = max(ms, 0)
+        }
+    }
+
+    private func placeTeamHUD(ms: Int, s: CGFloat, backing: CGFloat, size: CGSize) {
+        guard let hud else { return }
+        let finish = runner.finishedAt
+        let field = self.field
+        guard case .team(_, let round, _, _, _) = mode else { return }
+        hudTexts = Self.teamTexts(ms: ms, round: round, finishedAt: finish, finishRank: finish.map { field.finishRank(ms: $0) },
+                                  rank: field.rank(row: runner.tile.y), firstFinishMs: firstFinishMs, board: board)
+        var rows = Dictionary(uniqueKeysWithValues: field.rivals.map { ($0.id, $0.finishMs == nil ? $0.tile.y : 0) })
+        rows[me] = finish == nil ? runner.tile.y : 0
+        hud.layout(hudTexts, view: viewRect, side: s, backing: backing, size: size, course: course, rows: rows, mine: me)
+    }
+
     private func placeTexts(ms: Int, s: CGFloat, backing: CGFloat, size: CGSize) {
+        if case .team = mode { placeTeamHUD(ms: ms, s: s, backing: backing, size: size); return }
         let texts = Self.texts(ms: ms, finishedAt: runner.finishedAt)
         let unit = s / 32   // the text grows with the tile (15 pt at the smallest window)
         let white = PlazaColor(hex: 0xFFFFFF), gold = PlazaColor(hex: 0xFFE14D)
@@ -676,11 +727,7 @@ extension PlazaRace {
         put(hintText.sprite, at: CGPoint(x: r.midX, y: r.midY + 0.45 * s), backing: backing, size: size)
     }
 
-    /// The sprite's middle at `p` (camera space), its left and bottom edges on the device pixel grid.
     private func put(_ sprite: PlazaSprite, at p: CGPoint, backing: CGFloat, size: CGSize) {
-        func snapView(_ v: CGFloat) -> CGFloat { (v * backing).rounded() / backing }
-        let w = sprite.size.width, h = sprite.size.height
-        sprite.position = CGPoint(x: snapView(p.x - w / 2 + size.width / 2) - size.width / 2 + w / 2,
-                                  y: snapView(p.y - h / 2 + size.height / 2) - size.height / 2 + h / 2)
+        PlazaRaceHUD.put(sprite, at: p, backing: backing, size: size)
     }
 }

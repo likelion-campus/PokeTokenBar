@@ -165,6 +165,11 @@ struct PlazaRaceEffectArt {
         })
     }
 
+    /// The foot row, in tiles, of the rival nearest the finish among those still running (nil: none runs).
+    func leadingFootRow() -> CGFloat? {
+        entries.filter { $0.run?.finishMs == nil }.map { Self.foot($0.motion).y }.min().map { CGFloat($0) }
+    }
+
     /// The tile most of the body is on: a step's start until it is half done, then its target.
     private static func bodyTile(_ motion: PlazaRemoteMotion) -> TilePoint {
         guard let s = motion.currentStep else { return motion.tile }
