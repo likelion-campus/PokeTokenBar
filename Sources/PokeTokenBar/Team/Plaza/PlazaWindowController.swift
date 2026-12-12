@@ -646,6 +646,7 @@ import Observation
 
     private func openChat() {
         guard let scene else { return }
+        raceScene?.releaseAllKeys()   // the field takes the keyboard: no key-up of a held arrow will come
         scene.clearInput()
         chatInput.open()
         refreshHint()
@@ -804,6 +805,7 @@ import Observation
         }
         lastChatAt = now
         if loud { lastLoudAt = now }
+        raceScene?.showChat(memberID: nil, text: text)   // a runner's line shows over its runner on the course
         scene.showChat(memberID: nil, text: text)   // 춤은 멈추지 않는다. 말풍선이 떠 있는 동안 ♪만 가려진다
         chatLog.append(time: now, name: nickname(), text: text, color: scene.nameColor, isLoud: loud)
         tableChatSpoke(text, by: memberID())
@@ -1890,7 +1892,8 @@ import Observation
     }
 
     /// 집중 중이거나 모닥불 메뉴를 연 나는 밀리지 않는다.
-    private var canBePushed: Bool { !isFocusing && !isCampfireMenuOpen }
+    /// A participant of a race is neither pushed nor pulled in the plaza while it runs (spec §4): such moves are dropped, never queued.
+    private var canBePushed: Bool { !isFocusing && !isCampfireMenuOpen && !isRacing }
 
     /// 물속(헤엄치거나 잠수)의 내가 지금 C로 끌어들일 수 있는 팀원과 그 모양. 물 밖이면 nil.
     private func pullTarget(_ scene: PlazaScene) -> (id: String, pull: PlazaPullUnder.Pull)? {
@@ -1920,7 +1923,7 @@ import Observation
     /// 런타임이 부른다. 물귀신이 나를 끌어들였다. 내가 땅에 서 있고 그 팀원이 같은 줄 4칸 안 물속에 있으며 그 사이가 모두 땅일 때만
     /// 첫 물 칸까지(3칸 안) 미끄러져 빠진다. 사진 모드에서는 끌려가지 않는다. 창이 닫혀 있으면 아무것도 안 한다.
     func showPull(from sender: String, on target: String?) {
-        guard let scene, target == memberID(), !isPhotoMode, let from = scene.memberTiles[sender],
+        guard !isRacing, let scene, target == memberID(), !isPhotoMode, let from = scene.memberTiles[sender],
               let drag = PlazaPullUnder.drag(victim: scene.walker.tile, puller: from, isWater: { scene.isWaterNow($0) },
                                              isWalkable: { scene.isWalkableNow($0) }) else { return }
         // 끄는 팀원은 물러나는 중이라 그 칸이 비었는지 따지지 않는다
@@ -2159,13 +2162,19 @@ import Observation
         if overDecoy, shownDitto?.isDecoy == true { scene?.showEmote(memberID: PlazaDitto.sceneKey, kind: kind) }
     }
 
-    /// A teammate's race move. The race itself judges it; filled in with the race's window.
-    func showRace(from sender: String, _ signal: PlazaRaceSignal) {}
+    /// A teammate's race move. The scene on the stage judges it, and only when it comes from a player of this game who says so in their own
+    /// presence, for the round the scene shows.
+    func showRace(from sender: String, _ signal: PlazaRaceSignal) {
+        guard let race = raceScene, let team = teamRace, let s = game.state, s.id == team.game, signal.game == s.id, signal.round == team.round,
+              s.players.contains(sender), members[sender]?.gameJoin == s.id else { return }
+        race.receive(signal, from: sender)
+    }
 
     /// 런타임이 부른다. 창이 닫혀 있으면(장면이 없으면) 아무것도 안 한다.
     func showChat(memberID: String, text: String, isLoud: Bool = false) {
         guard let scene, let member = members[memberID] else { return }
         scene.showChat(memberID: memberID, text: text)
+        raceScene?.showChat(memberID: memberID, text: text)   // a rival's bubble; a watcher is no rival and gets none (R15)
         // The log keeps the real name and colour, even while the member is drawn as someone else.
         chatLog.append(time: clock(), name: member.nickname, text: text,
                        color: PlazaNameColor.color(forMemberID: memberID, chosen: member.nameColor), isLoud: isLoud)
@@ -2967,6 +2976,7 @@ import Observation
 
     /// The race that has the stage; the plaza's scene waits under it, unseen. A solo race sends nothing to teammates.
     private(set) var raceScene: PlazaRaceScene?
+    var isRacing: Bool { raceScene != nil }
     /// Made once and kept for the app's life, like the map image.
     private var raceArt: PlazaRaceArt?
     /// The picture last loaded, for a race that starts after it.
@@ -3021,6 +3031,7 @@ import Observation
             hud.suppressed = Set(PlazaPanelID.stackOrder)   // after the table, which clears it
         }
         race.onCloseRequest = { [weak self] in self?.shell.requestClose() }
+        scene.lendStage()
         if let lastCharacter { race.setCharacter(lastCharacter) }
         raceScene = race
         race.takeStage(runningAt: zero)
@@ -3954,6 +3965,8 @@ extension PlazaWindowController {
                 self?.publishGame()
             }
             race.onCloseResult = { [weak self] in self?.endRace() }
+            race.onSignal = { [weak self] signal in self?.session?.sendRace(signal) }
+            race.onChat = { [weak self] in self?.openChat() }
             race.setThrowBall(scene.currentBall)
             teamRace = (s.id, round)
             shownRivals = nil

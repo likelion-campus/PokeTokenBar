@@ -413,4 +413,236 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         XCTAssertNil(w.me.session.makePresence().gameRun, "no run is left on my presence")
         XCTAssertEqual(w.me.session.makePresence().tile, Self.plazaTile)
     }
+
+    // MARK: signals, chat, the frozen plaza and leaving
+
+    /// Every node under the stage root except the race's own tree.
+    private func plazaNodeCount(_ w: World) throws -> Int {
+        let stage = try XCTUnwrap(w.c.scene).stage
+        let race = w.c.raceScene
+        func count(_ n: PlazaNode) -> Int { 1 + n.children.reduce(0) { $0 + count($1) } }
+        return stage.root.children.filter { $0 !== race?.root }.reduce(0) { $0 + count($1) }
+    }
+
+    /// Teammate `b` stands on the tile in front of my runner, as `b`'s own presence says.
+    private func putBInFrontOfMe(_ w: World, _ race: PlazaRaceScene) async -> TilePoint {
+        race.stageUpdate(up)
+        let mine = race.runner.tile
+        let from = TilePoint(x: mine.x, y: mine.y - 1)
+        w.b.runAt(from)
+        await run(w, seconds: 0.3)
+        race.stageUpdate(up)
+        return from
+    }
+
+    func testMyMovesGoToTeammatesAsRaceSignals() async throws {
+        let w = await world()
+        await play(w)
+        var got: [PlazaRaceSignal] = []
+        w.b.session.onRace = { _, s in got.append(s) }
+        let race = try XCTUnwrap(w.c.raceScene)
+        _ = await putBInFrontOfMe(w, race)
+        race.stageKeyDown(key(PlazaKeyCode.c))
+        await settle()
+        XCTAssertEqual(got.count, 1)
+        XCTAssertEqual(got.first?.action, .tackle)
+        XCTAssertEqual(got.first?.target, w.b.id)
+        XCTAssertEqual(got.first?.game, w.id)
+        XCTAssertEqual(got.first?.round, 1)
+        XCTAssertEqual(got.first?.tile, race.runner.bodyTile)
+    }
+
+    func testATeammatesSignalReachesMyRunner() async throws {
+        let w = await world()
+        await play(w)
+        w.me.session.onRace = { [c = w.c] id, s in c.showRace(from: id, s) }
+        let race = try XCTUnwrap(w.c.raceScene)
+        let from = await putBInFrontOfMe(w, race)
+        w.b.session.sendRace(PlazaRaceSignal(game: w.id, round: 1, action: .tackle, target: "m-me", direction: .down, tiles: 1, tile: from))
+        await settle()
+        up += 0.05
+        race.stageUpdate(up)
+        XCTAssertFalse(try XCTUnwrap(race.effects(nil)).bump.isHidden, "the signal went session -> controller -> scene")
+    }
+
+    func testASignalFromAnotherRoundOrGameOrANonPlayerIsDropped() async throws {
+        let w = await world()
+        await play(w)
+        let race = try XCTUnwrap(w.c.raceScene)
+        let from = await putBInFrontOfMe(w, race)
+        func tackle(game: String? = nil, round: Int = 1) -> PlazaRaceSignal {
+            PlazaRaceSignal(game: game ?? w.id, round: round, action: .tackle, target: "m-me", direction: .down, tiles: 1, tile: from)
+        }
+        w.c.showRace(from: w.b.id, tackle(round: 2))
+        w.c.showRace(from: w.b.id, tackle(game: "other-game"))
+        w.c.showRace(from: "q-stranger", tackle())
+        w.d.session.updateGame(w.d.engine.state, join: nil, run: nil)   // d sits in the seats but its own presence does not say it plays
+        await settle()
+        w.c.showRace(from: w.d.id, tackle())
+        up += 0.05
+        race.stageUpdate(up)
+        XCTAssertTrue(try XCTUnwrap(race.effects(nil)).bump.isHidden, "none of the four lands")
+        w.c.showRace(from: w.b.id, tackle())
+        up += 0.05
+        race.stageUpdate(up)
+        XCTAssertFalse(try XCTUnwrap(race.effects(nil)).bump.isHidden, "the same signal from a player does")
+    }
+
+    func testEnterOpensTheChatAndMyRunnerStops() async throws {
+        let w = await world()
+        await play(w)
+        let race = try XCTUnwrap(w.c.raceScene)
+        XCTAssertFalse(w.c.chatInputForTesting.isOpen)
+        race.stageKeyDown(key(PlazaKeyCode.up))
+        for _ in 0..<8 { up += 0.05; race.stageUpdate(up) }
+        let moved = race.runner.tile
+        XCTAssertNotEqual(moved, TilePoint(x: moved.x, y: race.course.startRow), "test precondition: the runner runs")
+        race.stageKeyDown(key(PlazaKeyCode.returnKey))
+        XCTAssertTrue(w.c.chatInputForTesting.isOpen)
+        for _ in 0..<40 { up += 0.05; race.stageUpdate(up) }
+        XCTAssertLessThanOrEqual(race.runner.tile.y, moved.y, "it stops where its step ends")
+        let stopped = race.runner.tile
+        for _ in 0..<40 { up += 0.05; race.stageUpdate(up) }
+        XCTAssertEqual(race.runner.tile, stopped, "no key is held any more")
+    }
+
+    func testTypingNeverMovesTheRunner() async throws {
+        let w = await world()
+        await play(w)
+        let race = try XCTUnwrap(w.c.raceScene)
+        race.stageKeyDown(key(PlazaKeyCode.left))
+        race.stageKeyDown(key(PlazaKeyCode.up))
+        race.stageKeyDown(key(PlazaKeyCode.returnKey))   // the field takes the keyboard: the key-ups never arrive
+        for _ in 0..<40 { up += 0.05; race.stageUpdate(up) }
+        let at = race.runner.tile
+        for _ in 0..<200 { up += 0.05; race.stageUpdate(up) }
+        XCTAssertEqual(race.runner.tile, at)
+    }
+
+    func testARunnersLineIsABubbleOverItsRunnerAndInTheLog() async throws {
+        let w = await world()
+        await play(w)
+        let race = try XCTUnwrap(w.c.raceScene)
+        w.b.runAt(TilePoint(x: 4, y: 40))
+        await run(w, seconds: 0.3)
+        w.c.showChat(memberID: w.b.id, text: "달려!")
+        XCTAssertTrue(try XCTUnwrap(race.rivalActor(w.b.id)).isBubbleShown, "a rival's bubble")
+        XCTAssertEqual(w.c.chatLogLines.last?.text, "달려!")
+        race.stageKeyDown(key(PlazaKeyCode.returnKey))
+        let submit = try XCTUnwrap(w.c.chatInputForTesting.onSubmit)
+        XCTAssertTrue(submit("갑니다"))
+        XCTAssertTrue(try XCTUnwrap(race.runnerActor).isBubbleShown, "my own bubble over my runner")
+        XCTAssertEqual(w.c.chatLogLines.last?.text, "갑니다")
+    }
+
+    func testAWatchersLineGoesOnlyToTheLog() async throws {
+        let w = await world()
+        await play(w)
+        let race = try XCTUnwrap(w.c.raceScene)
+        w.d.session.updateGame(w.d.engine.state, join: nil, run: nil)   // d says it is not in this game
+        await settle()
+        w.c.advanceGame()
+        XCTAssertNil(race.rivalActor(w.d.id), "test precondition: d is no runner on my course")
+        w.c.showChat(memberID: w.d.id, text: "구경 중")
+        XCTAssertNil(race.rivalActor(w.d.id), "no bubble target was made for a watcher")
+        XCTAssertEqual(w.c.chatLogLines.last?.text, "구경 중", "the line is in the log")
+        XCTAssertFalse(try XCTUnwrap(w.c.scene).memberActor(w.d.id)?.isBubbleShown == nil, "d is a plaza member")
+    }
+
+    func testAPlazaTackleOrSnowballDuringTheRaceNeverMovesMyPlazaCharacterLater() async throws {
+        let w = await world()
+        let scene = try XCTUnwrap(w.c.scene)
+        w.b.session.updatePlazaPosition(inPlaza: true, tile: TilePoint(x: Self.plazaTile.x + 1, y: Self.plazaTile.y), facing: .left, isWalking: false, isFlushed: false)
+        await settle()
+        await play(w)
+        XCTAssertNotNil(w.c.raceScene)
+        let before = scene.walker.tile
+        w.c.showTackle(from: w.b.id, on: "m-me", tiles: 2)
+        w.c.showSnowball(from: w.b.id, on: "m-me", tiles: 2, direction: .left)
+        try XCTUnwrap(w.c.raceScene).stageKeyDown(key(PlazaKeyCode.escape))
+        w.c.endRace()
+        for k in 0..<120 { scene.update(1000 + Double(k) / 60) }
+        XCTAssertEqual(scene.walker.tile, before, "the push was dropped, not queued")
+    }
+
+    func testAPullUnderDuringTheRaceIsIgnored() async throws {
+        let w = await world()
+        await play(w)
+        let scene = try XCTUnwrap(w.c.scene)
+        let before = scene.walker.tile
+        w.c.showPull(from: w.b.id, on: "m-me")
+        w.c.showDrag(from: w.b.id, on: "m-me", tiles: 2)
+        w.c.endRace()
+        for k in 0..<120 { scene.update(1000 + Double(k) / 60) }
+        XCTAssertEqual(scene.walker.tile, before)
+    }
+
+    func testTeammatesEffectsDuringARaceMakeNoPlazaNodes() async throws {
+        let w = await world()
+        await play(w)
+        let scene = try XCTUnwrap(w.c.scene)
+        let before = try plazaNodeCount(w)
+        w.c.showJump(memberID: w.b.id)
+        w.c.showTackle(from: w.b.id, on: w.d.id, tiles: 1)
+        scene.playSparkle(memberID: w.b.id)
+        w.c.showFirework(memberID: w.b.id, style: nil)
+        w.c.showSnowball(from: w.b.id, on: w.d.id, tiles: 2, direction: .right)
+        XCTAssertEqual(try plazaNodeCount(w), before, "nothing piles up under the race")
+        XCTAssertEqual(scene.dustCount, 0)
+        XCTAssertEqual(scene.impactCount, 0)
+        w.c.endRace()
+        scene.playJump(memberID: w.b.id)
+        XCTAssertGreaterThan(scene.dustCount, 0, "the effects work again after the race")
+    }
+
+    func testClosingThePlazaLeavesTheRaceAndReopeningOnlyWatches() async throws {
+        let w = await world()
+        await play(w)
+        let seat = try XCTUnwrap(w.c.gameState?.players.firstIndex(of: "m-me"))
+        w.c.handleClose()
+        await settle()
+        XCTAssertNil(w.c.raceScene)
+        XCTAssertNil(w.me.session.makePresence().gameRun)
+        XCTAssertNil(w.me.session.makePresence().gameJoin, "I left the game")
+        w.c.prepareScene()
+        await run(w, seconds: 1)
+        XCTAssertNil(w.c.raceScene, "reopening only watches")
+        w.b.runAt(TilePoint(x: 5, y: 0), finishMs: 30_000)
+        w.d.runAt(TilePoint(x: 7, y: 0), finishMs: 31_000)
+        await until(w) { w.scored > 0 }
+        XCTAssertEqual(w.scored, 1, "the others race on")
+        let marks = try XCTUnwrap(w.c.gameState?.race?.marks.first)
+        XCTAssertNil(marks[seat], "my mark is nil: a leaver")
+        XCTAssertNil(w.c.raceScene)
+    }
+
+    func testLosingTheConnectionEndsMyRaceWithTheBanner() async throws {
+        let w = await world()
+        await play(w)
+        for link in w.links { hub.disconnect(link) }
+        await settle()
+        now += PlazaGame.isolationLimit + 1
+        up += PlazaGame.isolationLimit + 1
+        w.c.advanceGame()
+        await settle()
+        XCTAssertEqual(w.c.banner, L(.ko).plazaGameLostConnectionBanner)
+        XCTAssertNil(w.c.raceScene)
+        XCTAssertTrue(w.c.hud.suppressed.isEmpty)
+    }
+
+    func testARoundThatEndsWhileICoverTheWindowShowsTheNextPhaseWithNoKeyHeld() async throws {
+        let w = await world()
+        await play(w)
+        let first = try XCTUnwrap(w.c.raceScene)
+        first.stageKeyDown(key(PlazaKeyCode.up))
+        w.c.setRendering(visible: false)
+        try await finishRound(w)
+        let second = try XCTUnwrap(w.c.raceScene)
+        XCTAssertFalse(first === second)
+        w.c.setRendering(visible: true)
+        await run(w, seconds: PlazaRace.resultSeconds + PlazaGame.countdownSeconds + 0.3)
+        let start = second.runner.tile
+        for _ in 0..<60 { up += 0.05; second.stageUpdate(up) }
+        XCTAssertEqual(second.runner.tile, start, "the arrow held in the old round is not held in the new one")
+    }
 }
