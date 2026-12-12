@@ -221,7 +221,6 @@ extension PlazaRace {
     func setRivals(_ list: [PlazaRaceRival]) {
         rivals.set(list, mode: mode, startRow: course.startRow)
         hud?.setMembers([(me, myColor)] + list.map { ($0.id, $0.color) }, course: course)
-        layout(ms: raceMilliseconds)
     }
 
     func setRivalFrames(_ id: String, _ frames: PlazaCharacterFrames) {
@@ -364,7 +363,7 @@ extension PlazaRace {
 
     /// Whether a move may start now: team, shown, started, not stunned, not finished.
     private func mayAct(_ ms: Int) -> Bool {
-        guard case .team = mode, shown, ms >= 0, runner.finishedAt == nil, !runner.isStunned(at: ms) else { return false }
+        guard case .team = mode, shown, board == nil, ms >= 0, runner.finishedAt == nil, !runner.isStunned(at: ms) else { return false }
         return true
     }
 

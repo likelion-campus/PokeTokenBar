@@ -1493,6 +1493,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         r.frame(10_000)
         XCTAssertEqual(r.scene.hudTexts.top, "1라운드 / 3 · 0:10")
         r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 10, y: 3), finishMs: 5_000)])
+        r.frame(10_000)   // setRivals lays nothing out: the next frame is the scene's first sight
         r.frame(12_000)
         XCTAssertEqual(r.scene.hudTexts.top, "1라운드 / 3 · 18초 남음", "20 s from the moment this scene saw the finish, in my own ms")
         r.frame(15_000)
@@ -1512,6 +1513,37 @@ final class PlazaRaceSceneTests: XCTestCase {
         r.run(from: 250, to: 7000, step: 250)
         XCTAssertNil(r.scene.rivalActor("a")?.chatText, "after \(PlazaActor.chatDuration) s")
         XCTAssertNil(r.scene.runnerActor.chatText)
+    }
+
+    func testSettingRivalsDoesNotLayOutTheCourseUntilTheNextFrame() async throws {
+        let r = try teamRig()
+        let me = r.scene.runner.tile
+        r.frame(100)
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: me.x + 2, y: me.y - 1))])
+        func at() throws -> CGPoint { let a = try XCTUnwrap(r.scene.rivalActor("a")); return CGPoint(x: a.characterX, y: a.characterY) }
+        let before = try at()
+        r.frame(200)
+        XCTAssertNotEqual(try at(), before, "the next frame places it")
+        let placed = try at()
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: me.x + 2, y: me.y - 2))])
+        XCTAssertEqual(try at(), placed, "setRivals itself lays nothing out")
+    }
+
+    func testNoMoveActsUnderABoard() async throws {
+        let r = try teamRig()
+        let me = r.scene.runner.tile
+        let box = signals(r)
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: me.x, y: me.y - 1))])
+        r.frame(100)
+        r.scene.setBoard(PlazaRaceBoard(head: "h", lines: ["l"], foot: nil))
+        r.frame(200)
+        for k in [PlazaKeyCode.c, PlazaKeyCode.v, PlazaKeyCode.space, PlazaKeyCode.up] { r.scene.stageKeyDown(key(k)) }
+        r.frame(400)
+        XCTAssertTrue(box.list.isEmpty, "no signal under a board")
+        XCTAssertEqual(r.scene.runner.tile, me, "no step under a board")
+        r.scene.setBoard(nil)
+        r.scene.stageKeyDown(key(PlazaKeyCode.c))
+        XCTAssertEqual(box.list.count, 1, "the same key works without a board")
     }
 
     func testSpaceOrEscCloseOnlyTheFinalBoard() async throws {

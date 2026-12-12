@@ -349,6 +349,19 @@ final class PlazaRaceEngineTests: XCTestCase {
         XCTAssertEqual(room.race("b"), room.race("c"))
     }
 
+    func testAHandOffAfterTheFirstFinishDoesNotRestartTheTwentySeconds() throws {
+        var room = Room(["a", "b", "c"])
+        room.start()
+        room.drive(limit: 60, stop: { $0.phase("b") == .running(round: 1) })
+        let start = try XCTUnwrap(room.runStart(of: "b"))
+        room.drive(limit: 22, finishAfter: ["b": 10])   // b finishes 10 s in; everyone sees it
+        room.gone = ["a"]   // the dealer vanishes 12 s after the finish
+        room.drive(limit: 60, finishAfter: ["b": 10], silent: ["a"], stop: { $0.scored("b") == 1 })
+        XCTAssertEqual(room.scored("b"), 1)
+        // b's own sight of the finish began about 10 s in: the round ends at about 30 s, not 20 s after the hand-off.
+        XCTAssertLessThan(room.now("b").timeIntervalSince1970 - start, 33)
+    }
+
     func testTheDealerVanishingBetweenRoundsHandsOver() throws {
         var room = Room(["a", "b", "c"])
         room.start()

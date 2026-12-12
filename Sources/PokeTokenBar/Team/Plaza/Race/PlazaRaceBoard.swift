@@ -27,9 +27,9 @@ struct PlazaRaceBoard: Equatable {
         return PlazaRaceBoard(head: l.plazaRaceRoundHead(round), lines: lines, foot: round == PlazaRace.rounds - 1 ? l.plazaRaceNextDouble : nil)
     }
 
-    /// The board when the race is over: the winner (or the tie), then every seat by rank, leavers last. nil without a scored round.
+    /// The board when the race is over: the winner (or the tie), then every seat by rank, leavers last. Also when the race ended before any round was scored.
     static func final(_ s: PlazaGameState, me: String, name: (String) -> String) -> PlazaRaceBoard? {
-        guard let race = s.race, !race.marks.isEmpty else { return nil }
+        guard s.race != nil else { return nil }
         let l = L(.ko)
         let standings = PlazaRace.standings(s)
         let first = standings.filter { $0.rank == 1 }

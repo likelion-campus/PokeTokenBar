@@ -102,9 +102,9 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         var scored: Int { c.gameState?.race?.marks.count ?? 0 }
     }
 
-    private func controller(_ me: Node, speciesID: Int = 25) -> PlazaWindowController {
+    private func controller(_ me: Node, speciesID: Int = 25, tile: TilePoint = plazaTile, shell: (any PlazaWindowShell)? = nil) -> PlazaWindowController {
         let prefs = PlazaPreferences(defaults: TestDefaults.make(suite: "plaza.raceteam.prefs.\(UUID())"))
-        prefs.saveLastTile(Self.plazaTile)
+        prefs.saveLastTile(tile)
         return PlazaWindowController(preferences: prefs, loader: PlazaCharacterLoader(fetcher: TeamPictureFetcher()),
                                      nickname: { "나" }, memberID: { me.settings.memberID },
                                      subject: { .init(speciesID: speciesID, isShiny: false) },
@@ -112,21 +112,21 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
                                      clock: { [unowned self] in now }, uptime: { [unowned self] in up },
                                      renderCheckSleep: Self.park, focusTickSleep: Self.park,
                                      dittoLoopSleep: ParkedDitto.loopSleep, dittoSeed: { ParkedDitto.seed },
-                                     shell: PlazaHeadlessShell(), chatInput: PlazaStubChatInput())
+                                     shell: shell ?? PlazaHeadlessShell(), chatInput: PlazaStubChatInput())
     }
 
     private func settle() async { for _ in 0..<30 { await Task.yield() } }
 
-    private func world(unlocked: Bool = true, speciesID: Int = 25) async -> World {
+    private func world(unlocked: Bool = true, speciesID: Int = 25, tile: TilePoint = plazaTile, shell: (any PlazaWindowShell)? = nil) async -> World {
         let me = node("나", id: "m-me"), b = node("가", id: "a-host"), d = node("다", id: "z-last")
-        let c = controller(me, speciesID: speciesID)
+        let c = controller(me, speciesID: speciesID, tile: tile, shell: shell)
         c.racesUnlocked = unlocked
         c.prepareScene()
         let links = [hub.connect(me.transport, to: b.transport), hub.connect(me.transport, to: d.transport)]
         hub.connect(b.transport, to: d.transport)
         await settle()
         for (i, o) in [me, b, d].enumerated() {
-            o.session.updatePlazaPosition(inPlaza: true, tile: i == 0 ? Self.plazaTile : TilePoint(x: 11 + i, y: 6), facing: .left, isWalking: false, isFlushed: false)
+            o.session.updatePlazaPosition(inPlaza: true, tile: i == 0 ? tile : TilePoint(x: 11 + i, y: 6), facing: .left, isWalking: false, isFlushed: false)
         }
         await settle()
         return World(c: c, me: me, b: b, d: d, links: links)
@@ -811,4 +811,100 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         guard case .gameMenu(let menu) = w.c.overlayContent else { return XCTFail("M opens the menu") }
         XCTAssertEqual(menu.kinds.last, .race)
     }
+
+    // MARK: final review fixes
+
+    func testRivalsAreDrawnWithTheirPicturesInATeamRace() async throws {
+        let w = await world()
+        await settle()
+        await play(w)
+        let race = try XCTUnwrap(w.c.raceScene)
+        for _ in 0..<3 { up += 0.05; race.stageUpdate(up) }
+        let actor = try XCTUnwrap(race.rivalActor(w.b.id))
+        XCTAssertGreaterThan(actor.fullSpriteHeight, 0, "a rival made at the scene's birth still gets the cached picture")
+    }
+
+    func testAnEarlyEndInRoundOneShowsAFinalBoardThatNamesTheLeavers() async throws {
+        let w = await world()
+        await play(w)
+        let race = try XCTUnwrap(w.c.raceScene)
+        for n in [w.b, w.d] {
+            n.engine.leave(now: now, present: [])
+            n.tell()
+            n.session.updatePlazaPosition(inPlaza: false, tile: nil, facing: nil, isWalking: false, isFlushed: false)
+        }
+        await settle()
+        await until(w) { w.c.gameState?.endedAt != nil }
+        XCTAssertEqual(w.scored, 0, "precondition: no round was scored")
+        XCTAssertNotNil(w.c.gameState?.endedAt, "precondition: the race ended early")
+        for _ in 0..<3 { up += 0.05; race.stageUpdate(up) }
+        let board = try XCTUnwrap(race.hudTexts.board, "a final board says why the race stopped")
+        XCTAssertEqual(board.lines.count, 4)
+        XCTAssertEqual(board.lines.first, "내가 이겼어요!")
+        XCTAssertEqual(board.lines.suffix(2), ["가 나감", "다 나감"])
+    }
+
+    func testAnOpenChatFieldKeepsItsFocusWhenARoundChanges() async throws {
+        let shell = RecordingShell()
+        let w = await world(shell: shell)
+        await play(w)
+        let race = try XCTUnwrap(w.c.raceScene)
+        race.stageKeyDown(key(PlazaKeyCode.returnKey))
+        XCTAssertTrue(w.c.chatInputForTesting.isOpen)
+        try await finishRound(w)
+        XCTAssertFalse(w.c.raceScene === race, "precondition: the next round's scene took the stage")
+        XCTAssertTrue(w.c.chatInputForTesting.isOpen)
+        XCTAssertEqual(shell.focus.last, "chat", "an open field keeps its focus")
+    }
+
+    func testAnOpenChatFieldKeepsItsFocusWhenTheFinalBoardClosesItself() async throws {
+        let shell = RecordingShell()
+        let w = await world(shell: shell)
+        try await playToTheFinal(w)
+        let race = try XCTUnwrap(w.c.raceScene)
+        race.stageKeyDown(key(PlazaKeyCode.returnKey))
+        XCTAssertTrue(w.c.chatInputForTesting.isOpen)
+        await run(w, seconds: PlazaRace.finalSeconds + 0.3)
+        XCTAssertNil(w.c.raceScene, "precondition: the board closed by itself")
+        XCTAssertTrue(w.c.chatInputForTesting.isOpen)
+        XCTAssertEqual(shell.focus.last, "chat", "an open field keeps its focus")
+    }
+
+    func testAPullUnderFromTheWaterBesideMeDuringTheRaceIsDroppedNotQueued() async throws {
+        let bank = TilePoint(x: 31, y: 16)
+        let w = await world(tile: bank)
+        w.b.session.updatePlazaPosition(inPlaza: true, tile: TilePoint(x: 32, y: 16), facing: .left, isWalking: false, isFlushed: false)
+        await settle()
+        await play(w)
+        let scene = try XCTUnwrap(w.c.scene)
+        XCTAssertEqual(scene.walker.tile, bank)
+        w.c.showPull(from: w.b.id, on: "m-me")
+        w.c.endRace()
+        for k in 0..<120 { scene.update(1000 + Double(k) / 60) }
+        XCTAssertEqual(scene.walker.tile, bank, "the pull was dropped, not queued for after the race")
+        // The same pull on the same bank does take me in once there is no race: the geometry is real.
+        w.c.showPull(from: w.b.id, on: "m-me")
+        for k in 0..<120 { scene.update(1100 + Double(k) / 60) }
+        XCTAssertNotEqual(scene.walker.tile, bank, "precondition: this bank and this pond do pull")
+    }
+}
+
+@MainActor final class RecordingShell: PlazaWindowShell {
+    weak var events: (any PlazaWindowEvents)?
+    var focus: [String] = []
+    func open(stage: any PlazaStage, title: String, overlays: PlazaOverlayBindings) {}
+    func bringToFront() {}
+    func requestClose() {}
+    func stopPresenting() {}
+    func dismantle() {}
+    func setTitle(_ title: String) {}
+    func setTransparent(_ transparent: Bool) {}
+    func setHiddenPanels(_ ids: Set<PlazaPanelID>) {}
+    func focusScene() { focus.append("scene") }
+    func focusChatInput() { focus.append("chat") }
+    func setChatLogAboveInput(_ above: Bool) {}
+    var isFrontmost: Bool { false }
+    var isInLiveResize: Bool { false }
+    var renderLoop: (any PlazaPausableView)? { nil }
+    var diagnostics: (occlusionVisible: Bool?, isKey: Bool?) { (nil, nil) }
 }

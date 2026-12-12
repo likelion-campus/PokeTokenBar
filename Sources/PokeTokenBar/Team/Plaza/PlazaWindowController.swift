@@ -3040,7 +3040,7 @@ import Observation
         scene.lendStage()
         if let lastCharacter { race.setCharacter(lastCharacter) }
         race.takeStage(runningAt: zero)
-        shell.focusScene()
+        if !chatInput.isOpen { shell.focusScene() }   // an open field keeps its focus
     }
 
     func endSoloRace() { endRace() }
@@ -3058,7 +3058,7 @@ import Observation
         raceFinalSeen = nil
         scene?.takeStage()
         hud.suppressed = []
-        shell.focusScene()
+        if !chatInput.isOpen { shell.focusScene() }   // an open field keeps its focus
         if automatic { tableAutoClosedAt = uptime() }
         if let ended { showBanner(raceResultBanner(ended)) }
     }
@@ -3989,6 +3989,7 @@ extension PlazaWindowController {
             teamRace = (s.id, round)
             shownRivals = nil
             presentRace(race, runningAt: uptime() + start.timeIntervalSince(now))
+            pushRivals()   // the rivals exist before their cached pictures are given
             for (id, frames) in memberFrames where s.players.contains(id) { race.setRivalFrames(id, frames) }
             if case .result(let k, _) = phase {
                 race.setBoard(PlazaRaceBoard.round(s, round: k, me: memberID()) { [self] in seatLook($0).name })

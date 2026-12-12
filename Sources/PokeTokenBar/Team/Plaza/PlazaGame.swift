@@ -1455,6 +1455,15 @@ extension PlazaGameEngine {
         c.lackSince = phase != nil && phase != .over && seatSet.count < 2 ? (c.lackSince ?? t) : nil
         c.dealer = Self.dealer(host: s.host, playing: playing, hostAbsentSince: c.hostAbsentSince, at: t)
         raceLocal = c
+        // Every run I know of for a round of this game: the others' (from their presences) and mine. Only those of players count.
+        func runsOf(round: Int) -> [String: PlazaRaceRun] {
+            var all = runs.filter { $0.key != me && playing.contains($0.key) }
+            if let mine = c.run { all[me] = mine }
+            return all.compactMapValues { PlazaRaceRun.accepted($0) }.filter { $0.value.game == s.id && $0.value.round == round }
+        }
+        // Each PC stamps the first finish it sees, the dealer or not, so a hand-off does not restart the 20 s (R13).
+        if case let .running(round)? = phase, round == r.marks.count + 1, c.runStart != nil,
+           raceLocal?.finishSeen == nil, runsOf(round: round).values.contains(where: { $0.finishMs != nil }) { raceLocal?.finishSeen = t }
         guard c.dealer == me, let phase, phase != .over else { return }
         func commit(_ next: PlazaGameState) {
             state = next
@@ -1465,11 +1474,7 @@ extension PlazaGameEngine {
             return
         }
         guard case let .running(round) = phase, round == r.marks.count + 1, let start = c.runStart else { return }
-        // Every run I know of for this round of this game: the others' (from their presences) and mine. Only those of players count.
-        var all = runs.filter { $0.key != me && playing.contains($0.key) }
-        if let mine = c.run { all[me] = mine }
-        let byId = all.compactMapValues { PlazaRaceRun.accepted($0) }.filter { $0.value.game == s.id && $0.value.round == round }
-        if raceLocal?.finishSeen == nil, byId.values.contains(where: { $0.finishMs != nil }) { raceLocal?.finishSeen = t }
+        let byId = runsOf(round: round)
         let waited = seatSet
         let everyone = !waited.isEmpty && waited.allSatisfy { seat in byId[s.players[seat]]?.finishMs != nil }
         guard everyone || Self.reached(raceLocal?.finishSeen, PlazaRace.afterFirstFinish, t) || Self.reached(start, PlazaRace.roundSeconds, t) else { return }

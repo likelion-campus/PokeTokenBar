@@ -49,6 +49,8 @@ final class PlazaRaceBoardTests: XCTestCase {
         XCTAssertEqual(PlazaRaceBoard.final(tie, me: "p0", name: name)?.lines, ["공동 1등 지아 · 민수", "1등 지아 7점", "1등 민수 7점"])
         let left = state(players: 3, marks: [[a, b, f(3000)], [a, b, f(3000)], [a, b, f(3000)]], left: [2], ended: true)
         XCTAssertEqual(PlazaRaceBoard.final(left, me: "p0", name: name)?.lines.last, "하늘 나감")
-        XCTAssertNil(PlazaRaceBoard.final(state(players: 2, marks: [], ended: true), me: "p0", name: name), "no scored round, no board")
+        // Everyone else left in round 1: no round was scored, and the board still says who won and who left.
+        let early = state(players: 3, marks: [], left: [1, 2], ended: true)
+        XCTAssertEqual(PlazaRaceBoard.final(early, me: "p0", name: name)?.lines, ["내가 이겼어요!", "1등 지아 0점", "민수 나감", "하늘 나감"])
     }
 }
