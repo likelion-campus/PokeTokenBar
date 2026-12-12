@@ -187,7 +187,7 @@ struct PlazaRaceRunner: Sendable {
     // MARK: time
 
     /// `others`: tiles other runners stand on (empty in this plan). `speedUp`: 1 for the leader (always, in this plan).
-    mutating func advance(from: Int, to: Int, course: PlazaRaceCourse, others: Set<TilePoint> = [], speedUp: Double = 1) {
+    mutating func advance(from: Int, to: Int, course: PlazaRaceCourse, others: Set<TilePoint> = [], speedUp: Double = 1, drops: PlazaRaceHazards.Drops = .init()) {
         guard to >= 0 else { return }
         started = true
         let first = to - max(0, min(to - max(from, 0), PlazaRace.maxFrame))
@@ -208,10 +208,11 @@ struct PlazaRaceRunner: Sendable {
             return
         }
         let lo = max(to - from > PlazaRace.longGap ? to - 1 : from, immuneUntil - 1)
-        if let hit = PlazaRaceHazards.hit(course, tile: bodyTile, from: lo, to: to) {
+        if let hit = PlazaRaceHazards.hit(course, tile: bodyTile, from: lo, to: to, drops: drops) {
             switch hit {
             case .log: knock(.down, tiles: PlazaRace.logKnock, stun: PlazaRace.logStun, at: to)
             case .ball(let d): knock(d, tiles: PlazaRace.ballKnock, stun: PlazaRace.ballStun, at: to)
+            case .bomb: stopped(for: PlazaRace.bombStun, at: to)
             }
         } else if PlazaRaceHazards.isClosedDoor(course, bodyTile, at: to), knockLeft == 0, !walker.isSliding {
             knockLeft = 1

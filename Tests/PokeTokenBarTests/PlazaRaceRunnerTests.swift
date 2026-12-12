@@ -761,4 +761,32 @@ final class PlazaRaceRunnerTests: XCTestCase {
         XCTAssertFalse(r.isProtected(at: 800))
         XCTAssertFalse(r.isImmune(at: 800))
     }
+
+    func testARolledLogKnocksMeThreeDownAndStopsMeLikeACourseLog() {
+        let c = grass()
+        let d = PlazaRaceHazards.Drops(rolls: [PlazaRaceHazards.roll(from: TilePoint(x: 6, y: 40), at: 1000)])
+        var r = R(start: TilePoint(x: 6, y: 45))
+        for t in stride(from: 0, to: 1700, by: 16) { r.advance(from: t, to: t + 16, course: c, drops: d) }
+        XCTAssertTrue(r.isStunned(at: 1700))
+        XCTAssertTrue(r.isProtected(at: 1700))
+        XCTAssertFalse(r.isStunned(at: 1700 + PlazaRace.logStun + 20))
+        for t in stride(from: 1696, to: 2600, by: 16) { r.advance(from: t, to: t + 16, course: c, drops: d) }
+        XCTAssertEqual(r.tile, TilePoint(x: 6, y: 48))
+    }
+
+    func testABombStopsMeAndSparesAShieldedRunner() {
+        let c = grass()
+        let d = PlazaRaceHazards.Drops(bombs: [PlazaRaceHazards.Bomb(start: 1000, tile: TilePoint(x: 6, y: 30))])
+        var r = R(start: TilePoint(x: 7, y: 31)), s = R(start: TilePoint(x: 7, y: 31))
+        s.shield(at: 0)
+        for t in stride(from: 0, to: 3100, by: 16) {
+            r.advance(from: t, to: t + 16, course: c, drops: d)
+            s.advance(from: t, to: t + 16, course: c, drops: d)
+        }
+        XCTAssertTrue(r.isStunned(at: 3100))
+        XCTAssertFalse(r.isStunned(at: 3100 + PlazaRace.bombStun + 20))
+        XCTAssertTrue(r.isProtected(at: 3100))
+        XCTAssertEqual(r.tile, TilePoint(x: 7, y: 31))
+        XCTAssertFalse(s.isStunned(at: 3100))
+    }
 }

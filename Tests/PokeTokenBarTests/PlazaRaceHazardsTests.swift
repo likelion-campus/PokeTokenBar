@@ -150,4 +150,48 @@ final class PlazaRaceHazardsTests: XCTestCase {
         XCTAssertFalse(H.isClosedDoor(c, TilePoint(x: 11, y: 41), at: 0))
         XCTAssertFalse(H.isClosedDoor(c, TilePoint(x: 0, y: 40), at: 0))                // a wall, not a door
     }
+
+    // MARK: rolled logs and bombs
+
+    func testARollStartsOnTheRowBehindMeThreeWideInsideTheLane() {
+        XCTAssertEqual(H.roll(from: TilePoint(x: 6, y: 40), at: 0), H.Roll(start: 0, row: 41, columns: 5...7))
+        XCTAssertEqual(H.roll(from: TilePoint(x: 0, y: 40), at: 0).columns, 0...2)
+        XCTAssertEqual(H.roll(from: TilePoint(x: 13, y: 40), at: 0).columns, 11...13)
+    }
+
+    func testARollRunsSixTilesASecondForTwelveRows() {
+        let r = H.roll(from: TilePoint(x: 6, y: 40), at: 1000)
+        XCTAssertEqual(H.rollY(r, at: 1000, rows: 94), 41.0)
+        XCTAssertEqual(H.rollY(r, at: 1500, rows: 94), 44.0)
+        XCTAssertNotNil(H.rollY(r, at: 2999, rows: 94))
+        XCTAssertNil(H.rollY(r, at: 3000, rows: 94))
+        XCTAssertNil(H.rollY(r, at: 999, rows: 94))
+        let edge = H.roll(from: TilePoint(x: 6, y: 90), at: 1000)
+        XCTAssertNotNil(H.rollY(edge, at: 1499, rows: 94))
+        XCTAssertNil(H.rollY(edge, at: 1500, rows: 94))
+    }
+
+    func testARolledLogHitsATileWhenItCrossesIt() {
+        let c = course(), d = H.Drops(rolls: [H.roll(from: TilePoint(x: 6, y: 40), at: 1000)])
+        let t = TilePoint(x: 6, y: 45)
+        XCTAssertNil(H.hit(c, tile: t, from: 1600, to: 1666, drops: d))
+        XCTAssertEqual(H.hit(c, tile: t, from: 1666, to: 1700, drops: d), .log)
+        XCTAssertNil(H.hit(c, tile: t, from: 1833, to: 1900, drops: d))
+        XCTAssertNil(H.hit(c, tile: TilePoint(x: 9, y: 45), from: 0, to: 5000, drops: d))
+        XCTAssertNil(H.hit(c, tile: TilePoint(x: 6, y: 53), from: 0, to: 5000, drops: d))
+    }
+
+    func testASlowFrameLetsNoRolledLogThrough() {
+        let d = H.Drops(rolls: [H.roll(from: TilePoint(x: 6, y: 40), at: 1000)])
+        XCTAssertEqual(H.hit(course(), tile: TilePoint(x: 6, y: 45), from: 0, to: 5000, drops: d), .log)
+    }
+
+    func testABombStopsWithinTwoTilesOnlyAtItsExplosion() {
+        let c = course(), d = H.Drops(bombs: [H.Bomb(start: 1000, tile: TilePoint(x: 6, y: 30))])
+        XCTAssertEqual(H.hit(c, tile: TilePoint(x: 8, y: 32), from: 2990, to: 3000, drops: d), .bomb)
+        XCTAssertNil(H.hit(c, tile: TilePoint(x: 9, y: 30), from: 2990, to: 3000, drops: d))
+        XCTAssertNil(H.hit(c, tile: TilePoint(x: 6, y: 33), from: 2990, to: 3000, drops: d))
+        XCTAssertNil(H.hit(c, tile: TilePoint(x: 8, y: 32), from: 2000, to: 2999, drops: d))
+        XCTAssertNil(H.hit(c, tile: TilePoint(x: 8, y: 32), from: 3000, to: 3500, drops: d))
+    }
 }

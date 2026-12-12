@@ -4,12 +4,31 @@ extension PlazaRace {
     static let logEvery = 3000, logSpeed = 3.5, logGap = 5, logWidth = 3   // ms, tiles a second, columns, columns
     static let ballEvery = 2000, ballSpeed = 8.0
     static let doorEvery = 2500, doorWarning = 500
+    static let rollSpeed = 6.0, rollRows = 12, bombFuse = 2000, bombReach = 2   // tiles a second, rows, ms, tiles (Chebyshev)
 }
 
 /// Where the moving hazards are, as functions of the time since the start (ms) alone, so every PC agrees.
 enum PlazaRaceHazards {
     struct LogRow: Equatable { var y: Double; var gap: Int }
-    enum Hit: Equatable { case log, ball(PlazaDirection) }
+    enum Hit: Equatable { case log, ball(PlazaDirection), bomb }
+    /// A log rolled by a runner: its top is on `row` at `start` (ms on my own clock).
+    struct Roll: Equatable, Sendable { var start: Int; var row: Int; var columns: ClosedRange<Int> }
+    /// A bomb dropped on `tile` at `start`; it explodes at `start + bombFuse`.
+    struct Bomb: Equatable, Sendable { var start: Int; var tile: TilePoint }
+    struct Drops: Equatable, Sendable { var rolls: [Roll] = []; var bombs: [Bomb] = [] }
+
+    /// The log a runner on `tile` rolls at `ms`: the row below, three columns centred on its column, kept inside the lane.
+    static func roll(from tile: TilePoint, at ms: Int) -> Roll {
+        let low = min(max(tile.x - 1, 0), PlazaRace.columns - PlazaRace.logWidth)
+        return Roll(start: ms, row: tile.y + 1, columns: low...low + PlazaRace.logWidth - 1)
+    }
+
+    /// A roll's top in rows, or nil before it starts, `rollRows` rows on, or past the course's `rows`.
+    static func rollY(_ r: Roll, at ms: Int, rows: Int) -> Double? {
+        guard ms >= r.start else { return nil }
+        let y = Double(r.row) + Double(ms - r.start) * PlazaRace.rollSpeed / 1000
+        return y < Double(r.row + PlazaRace.rollRows) && y < Double(rows) ? y : nil
+    }
 
     // MARK: where things are
 
@@ -51,7 +70,7 @@ enum PlazaRaceHazards {
     // MARK: what they hit
 
     /// What reached `tile` after `from` and up to `to`. Swept, so a slow frame lets nothing pass through a runner.
-    static func hit(_ course: PlazaRaceCourse, tile: TilePoint, from: Int, to: Int) -> Hit? {
+    static func hit(_ course: PlazaRaceCourse, tile: TilePoint, from: Int, to: Int, drops: Drops = .init()) -> Hit? {
         let lo = max(from + 1, 0)           // nothing moves before the start
         guard lo <= to else { return nil }
         for hill in course.logHills where hill.rows.contains(tile.y) {
@@ -62,6 +81,10 @@ enum PlazaRaceHazards {
                 return !(gap..<gap + PlazaRace.logGap).contains(tile.x)
             }
             if hitByAWave { return .log }
+        }
+        for r in drops.rolls where r.columns.contains(tile.x) && (0..<PlazaRace.rollRows).contains(tile.y - r.row) && tile.y < course.rows {
+            let ages = ageSpan(from: Double(tile.y - r.row), to: Double(tile.y + 1 - r.row), speed: PlazaRace.rollSpeed)
+            if ages.upperBound + r.start >= lo && ages.lowerBound + r.start <= to { return .log }
         }
         for cannon in course.cannons where cannon.tile.y == tile.y && cannon.tile != tile && (0..<PlazaRace.columns).contains(tile.x) {
             // The ball is in column `tile.x` while its centre is in [x, x + 1).
@@ -81,6 +104,8 @@ enum PlazaRaceHazards {
                 }
             }
         }
+        for b in drops.bombs where (lo...to).contains(b.start + PlazaRace.bombFuse)
+            && max(abs(b.tile.x - tile.x), abs(b.tile.y - tile.y)) <= PlazaRace.bombReach { return .bomb }
         return nil
     }
 
