@@ -455,4 +455,140 @@ final class PlazaRaceControllerTests: XCTestCase {
         for ms in stride(from: -3000, through: 600, by: 20) { frame(race, startedAt: start, ms: ms) }
         XCTAssertEqual(race.runner.tile, home)
     }
+
+    // MARK: the Windows selftest's fixture race
+
+    private static let fixtureSeed: UInt64 = 7
+    private func fixtureRival(_ i: Int, tile: TilePoint, stunned: Bool = false) -> PlazaRaceRival {
+        PlazaRaceRival(id: "fixture-\(i)", seat: i, nickname: "Fixture \(i)", color: PlazaColor(hex: 0x80B0FF),
+                       run: PlazaRaceRun(game: PlazaWindowController.raceFixtureGame, round: 1, tile: tile, facing: .up, stunned: stunned ? true : nil))
+    }
+
+    /// Sequence step 1: three rivals on and ahead of their start tiles, me with a sprint.
+    private func startFixture(_ c: PlazaWindowController) throws -> PlazaRaceScene {
+        let row = PlazaRaceCourse.make(seed: Self.fixtureSeed, round: 1).startRow
+        func start(_ seat: Int, ahead: Int) -> TilePoint {
+            let t = PlazaRace.startTile(seat: seat, of: 4, row: row)
+            return TilePoint(x: t.x, y: t.y - ahead)
+        }
+        c.startRaceFixtureForTesting(seed: Self.fixtureSeed, rivals: [fixtureRival(1, tile: start(1, ahead: 0)),
+                                                                      fixtureRival(2, tile: start(2, ahead: 2), stunned: true),
+                                                                      fixtureRival(3, tile: start(3, ahead: 4))])
+        let race = try XCTUnwrap(c.raceScene)
+        race.giveItemForTesting(.sprint)
+        var block = PlazaBitmap(width: 28, height: 32)
+        for y in 2..<30 { for x in 3..<25 { block[x, y] = PlazaRGBA(r: 200, g: 80, b: 80, a: 255) } }
+        let frames = PlazaCharacterFrames(front: [PlazaFrame(image: PlazaImage(bitmap: block), delay: 0.2)],
+                                          back: [PlazaFrame(image: PlazaImage(bitmap: block), delay: 0.2)])
+        race.setCharacter(frames)
+        for i in 1...3 { race.setRivalFrames("fixture-\(i)", frames) }
+        return race
+    }
+
+    /// Frames at 60 Hz on the injected uptime.
+    private func pumpRace(_ c: PlazaWindowController, _ seconds: Double) {
+        for _ in 0..<Int((seconds * 60).rounded()) {
+            up += 1.0 / 60
+            c.raceScene?.stageUpdate(up)
+        }
+    }
+
+    private func hold(_ c: PlazaWindowController, _ code: UInt16, _ seconds: Double, repeats: Bool = false) {
+        guard let race = c.raceScene else { return }
+        race.stageKeyDown(key(code))
+        var left = seconds
+        while left > 0.0001 {
+            let step = min(repeats ? 0.05 : seconds, left)
+            pumpRace(c, step)
+            left -= step
+            if repeats, left > 0.0001 { race.stageKeyDown(PlazaKeyEvent(keyCode: code, characters: nil, isRepeat: true, modifiers: [])) }
+        }
+        race.stageKeyUp(keyCode: code)
+    }
+
+    private func setRivalsAhead(_ c: PlazaWindowController, _ race: PlazaRaceScene, tiles: [TilePoint]) {
+        race.setRivals((0..<3).map { fixtureRival($0 + 1, tile: tiles[$0]) })
+    }
+
+    func testTheRaceFixtureRunsAsATeamRaceThatSendsNothing() async throws {
+        let w = await world()
+        let before = w.me.transport.sent.count
+        let stage = try XCTUnwrap(w.c.scene).stage
+        weak var weakRace: PlazaRaceScene?
+        do {
+        let race = try startFixture(w.c)
+        weakRace = race
+        XCTAssertTrue(w.c.isRacing)
+        XCTAssertTrue(stage.delegate === w.c.raceScene)
+        XCTAssertEqual(race.heldItem, .sprint)
+        let start = race.runner.tile
+        race.stageKeyDown(key(PlazaKeyCode.up))   // from the first frame: there is no countdown
+        pumpRace(w.c, 0.3)
+        race.stageKeyUp(keyCode: PlazaKeyCode.up)
+        XCTAssertLessThan(race.runner.tile.y, start.y, "the runner ran at once")
+        pumpRace(w.c, 0.4)
+
+        await run(w, seconds: 40)
+        XCTAssertTrue(w.c.raceScene === race, "game steps leave the fixture alone")
+
+        // C next to a rival
+        let me = race.runner.tile
+        race.setRivals([fixtureRival(1, tile: TilePoint(x: me.x + 1, y: me.y))])
+        up += 0.1; race.stageUpdate(up)
+        race.stageKeyDown(key(PlazaKeyCode.right)); pumpRace(w.c, 0.1); race.stageKeyUp(keyCode: PlazaKeyCode.right)
+        pumpRace(w.c, 1.5)
+        let sent = w.me.transport.sent.count
+        XCTAssertNil(race.onSignal, "no hook reaches the session")
+        race.stageKeyDown(key(PlazaKeyCode.c))
+        race.stageKeyUp(keyCode: PlazaKeyCode.c)
+        pumpRace(w.c, 0.1)
+        await settle()
+        XCTAssertEqual(w.me.transport.sent.count, sent)
+        XCTAssertEqual(sent, before, "nothing was sent since the fixture began")
+        XCTAssertNil(w.me.session.makePresence().gameRun)
+
+        // the way out
+        w.c.endRace()
+        }
+        pumpRace(w.c, 0.3)
+        XCTAssertFalse(w.c.isRacing)
+        XCTAssertTrue(stage.delegate === w.c.scene)
+        XCTAssertNil(weakRace, "the race's scene is released")
+        XCTAssertTrue(w.c.hud.suppressed.isEmpty)
+    }
+
+    func testTheFixturesKeysReachTheRacesOwnGuards() async throws {
+        let c = opened()
+        let race = try startFixture(c)
+        setRivalsAhead(c, race, tiles: (0..<3).map { TilePoint(x: 2 + 4 * $0, y: race.runner.tile.y - 10) })
+        pumpRace(c, 0.3)
+        var log: [String] = []
+        for (code, name, dx, dy) in [(PlazaKeyCode.up, "up", 0, -1), (PlazaKeyCode.down, "down", 0, 1),
+                                     (PlazaKeyCode.left, "left", -1, 0), (PlazaKeyCode.right, "right", 1, 0)] {
+            let from = race.runner.tile
+            hold(c, code, 0.3)
+            let moved = race.runner.tile
+            XCTAssertTrue((moved.x - from.x) * dx + (moved.y - from.y) * dy >= 1, "\(name) moved a tile: \(from) -> \(moved)")
+            pumpRace(c, 0.25)
+            let stopped = race.runner.tile
+            pumpRace(c, 0.4)
+            XCTAssertEqual(race.runner.tile, stopped, "\(name) stopped after the release")
+            log.append("\(name) \(from)->\(moved)")
+        }
+
+        let me = race.runner.tile
+        race.setRivals([fixtureRival(1, tile: TilePoint(x: me.x + 1, y: me.y)), fixtureRival(2, tile: TilePoint(x: 0, y: me.y - 10)),
+                        fixtureRival(3, tile: TilePoint(x: 13, y: me.y - 10))])
+        pumpRace(c, 1.5)
+        var actions: [PlazaRaceSignal.Action] = []
+        race.onSignal = { actions.append($0.action) }
+        hold(c, PlazaKeyCode.c, 0.05); pumpRace(c, 0.4)
+        hold(c, PlazaKeyCode.c, 0.9, repeats: true); pumpRace(c, 0.4)
+        hold(c, PlazaKeyCode.v, 0.05); pumpRace(c, 0.4)
+        hold(c, PlazaKeyCode.space, 0.05); pumpRace(c, 0.4)
+        race.giveItemForTesting(.roll)
+        hold(c, PlazaKeyCode.z, 0.05); pumpRace(c, 0.4)
+        XCTAssertEqual(actions, [.tackle, .tackle, .hit, .overtake, .roll], log.joined(separator: "; "))
+        XCTAssertNil(race.heldItem)
+    }
 }

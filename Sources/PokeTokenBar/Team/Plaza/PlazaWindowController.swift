@@ -3016,6 +3016,27 @@ import Observation
         presentRace(race, runningAt: nil)
     }
 
+    /// The game id the fixture's scene and its rivals' runs carry.
+    static let raceFixtureGame = "fixture-race"
+
+    /// The Windows selftest's race (and its Mac test): a team scene of `seed`'s round 1 running at once (`presentRace(_:runningAt: uptime())`),
+    /// me in seat 0 of `rivals.count + 1`, `rivals` set as given, the plaza's season ball for V. No game is behind it and `teamRace` stays nil,
+    /// so game steps leave it, `onSignal`/`onRun` are nil (nothing reaches the session), and `endRace()` ends it. Nothing without a scene or a tile sheet.
+    func startRaceFixtureForTesting(seed: UInt64, rivals: [PlazaRaceRival]) {
+        guard let scene, let art = makeRaceArt() else { return }
+        endRace()
+        let race = PlazaRaceScene(course: .make(seed: seed, round: 1), art: art, stage: scene.stage, nickname: nickname(),
+                                  color: PlazaNameColor.color(forMemberID: memberID(), chosen: nameColor()),
+                                  uptime: uptime, reduceMotion: PlatformPlaza.reduceMotion(),
+                                  mode: .team(game: Self.raceFixtureGame, round: 1, seat: 0, players: rivals.count + 1, stage: evolutionStage()),
+                                  me: memberID())
+        race.onCloseResult = { [weak self] in self?.endRace() }
+        race.onChat = { [weak self] in self?.openChat() }
+        race.setThrowBall(scene.currentBall)
+        presentRace(race, runningAt: uptime())
+        race.setRivals(rivals)
+    }
+
     /// The one place a race takes the stage. The first one of a race clears the plaza's screen; a later round's scene only replaces the one before.
     /// `zero`: the uptime at which its run starts (nil: after its own countdown).
     private func presentRace(_ race: PlazaRaceScene, runningAt zero: TimeInterval?) {
