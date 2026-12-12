@@ -524,6 +524,7 @@ extension L {
         case .berry: "열매 다섯"
         case .chip: plazaChipGameName
         case .auction: plazaAuctionGameName
+        case .race: plazaRaceGameName
         }
     }
     /// Chip pass's name: the one string the game is called by (code and docs say chip).
@@ -594,6 +595,11 @@ extension L {
     /// The count piece of a taken row that is too narrow for every point card: "+4" then "외 3장" (the cards after the first).
     func plazaAuctionTakenMore(_ n: Int) -> String { "외 \(n)장" }
     var plazaAuctionGameName: String { "숫자 경매" }
+    var plazaRaceGameName: String { "장애물 달리기" }
+    /// The roster line for a teammate who is not racing.
+    func plazaRaceStatus(round: Int) -> String { "\(plazaRaceGameName) 진행 중 · \(round)라운드" }
+    /// The top banner when the race ends level; a single winner gets `plazaGameWinBanner`.
+    func plazaRaceTieBanner(names: [String]) -> String { "🏆 \(plazaRaceGameName) 공동 1등: \(names.joined(separator: " · "))" }
     var plazaAuctionPickGuide: String { "←→ 고르기 · ↑ 내기" }
     var plazaAuctionPicking: String { "고르는 중…" }
     func plazaAuctionDeckLeft(_ n: Int) -> String { "남은 \(n)장" }
@@ -671,6 +677,7 @@ extension L {
         case .berry: ["탁자에 보이는 같은 열매가 딱 5개면 스페이스로 종을 쳐요", "가장 먼저 치면 +1점, 잘못 치면 −1점이고 1초 쉬어요", "먼저 5점을 내면 이겨요 · 한 판 1~2분"]
         case .chip: ["내 차례에 칩 1개를 올리고 넘기거나(←), 가운데 카드를 가져가요(→)", "카드는 숫자만큼 벌점, 칩은 개당 -1점 · 이어진 숫자는 가장 작은 것만 세요", "숨긴 카드 1장도 벌점(끝에 공개) · 점수가 가장 낮으면 이겨요 · 한 판 4~6분"]
         case .auction: ["점수 카드를 걸고 모두 1~15 카드를 몰래 한 장씩 내요", "플러스는 가장 큰 수, 마이너스는 가장 작은 수가 가져가요", "같은 수끼리는 꽝 · 점수가 가장 높으면 이겨요 · 한 판 2~4분"]
+        case .race: ["장애물을 피해 위로 달려요 · 코스는 매번 달라요", "C 밀치기 · V 던지기 · 스페이스 앞지르기", "3라운드 점수 합으로 이겨요 · 마지막 라운드는 두 배 · 한 판 3분"]
         }
     }
     func plazaGameMenuRow(_ kind: PlazaGameKind) -> String { "\(plazaGameName(kind)) 열기" }
@@ -903,7 +910,28 @@ extension L {
     func plazaNameColorChoice(_ n: Int) -> String { "이름 색 \(n)" }
     var plazaRaceGo: String { "출발!" }
     func plazaRaceFinished(time: String) -> String { "도착! \(time)" }
+    /// 팀 달리기에서 맞은 러너 머리 위에 잠깐 뜨는 소리.
+    var plazaRaceBump: String { "퍽!" }
     var plazaRaceHint: String { "스페이스 다시 · N 새 코스 · Esc 나가기" }
+    func plazaRaceRoundClock(round: Int, of rounds: Int, time: String) -> String { "\(round)라운드 / \(rounds) · \(time)" }
+    func plazaRaceRoundLeft(round: Int, of rounds: Int, seconds: Int) -> String { "\(round)라운드 / \(rounds) · \(seconds)초 남음" }
+    func plazaRaceRankNow(_ rank: Int) -> String { "지금 \(rank)등" }
+    func plazaRaceFinishRank(_ rank: Int) -> String { "\(rank)등!" }
+    var plazaRaceTeamHint: String { "C 밀치기 · V 던지기 · 스페이스 앞지르기" }
+    var plazaRaceBarFinish: String { "도착" }
+    var plazaRaceBarStart: String { "출발" }
+    func plazaRaceRoundHead(_ round: Int) -> String { "\(round)라운드 결과" }
+    /// A round's rank row; `time` nil: the seat did not finish.
+    func plazaRaceResultLine(rank: Int, name: String, time: String?, points: Int, total: Int) -> String {
+        "\(rank)등 \(name) \(time ?? "도착 못 함") · +\(points) · 합 \(total)"
+    }
+    func plazaRaceResultLeft(name: String) -> String { "\(name) 나감" }
+    var plazaRaceNextDouble: String { "다음은 점수 두 배" }
+    var plazaRaceFinalHead: String { "최종 결과" }
+    func plazaRaceFinalLine(rank: Int, name: String, total: Int) -> String { "\(rank)등 \(name) \(total)점" }
+    func plazaRaceWinner(nickname: String?) -> String { nickname.map { "\($0)님이 이겼어요!" } ?? "내가 이겼어요!" }
+    func plazaRaceTie(names: [String]) -> String { "공동 1등 \(names.joined(separator: " · "))" }
+    var plazaRaceCloseHint: String { "스페이스나 Esc로 닫기" }
     var plazaEmoteLol: String { "ㅋㅋ" }
     var plazaEmoteDance: String { "♪" }
     var plazaCardLoading: String { "불러오는 중…" }

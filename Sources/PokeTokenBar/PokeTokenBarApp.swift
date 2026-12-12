@@ -198,6 +198,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         observeDisplaySleep()
         observePowerState()
         applyState()
+        // Hidden: the obstacle race can be opened and joined (plaza-dev.sh passes it to both instances).
+        plaza.racesUnlocked = CommandLine.arguments.contains("--race-unlock")
         // plaza-dev.sh 전용: 메뉴바 아이콘이 노치에 가려져도 광장을 바로 연다.
         if CommandLine.arguments.contains("--open-plaza") { openPlaza() }
         // Hidden: the solo obstacle race, with or without a team.

@@ -6,7 +6,7 @@ enum PlazaGameKey: Equatable, Sendable { case menu, yes, no }
 
 /// M으로 여는 미니게임 메뉴. 고를 수 있는 줄은 게임마다 하나이고, 열 수 없을 때는 줄 대신 까닭 한 줄이 보인다.
 struct PlazaGameMenu: Equatable {
-    var kinds: [PlazaGameKind] = PlazaGameKind.allCases
+    var kinds: [PlazaGameKind] = PlazaGameKind.offered(racesUnlocked: false)
     var selection = 0
     /// 지금 판을 열 수 없는 까닭. nil이면 열 수 있다.
     var blocked: String?
@@ -101,6 +101,14 @@ struct PlazaGameView: Equatable {
             guard s.endedAt == nil else { return view }
             view.alive = playing.map { p in s.players.filter(p.contains) } ?? s.players
             view.status = l.plazaAuctionStatus(cardsLeft: s.auction.map { max(0, PlazaAuction.rounds(players: s.players.count) - $0.rows.count - 1) })
+            return view
+        }
+        if kind == .race, phase != .recruiting {
+            // A player sees the race itself; the plaza view holds the rings and the roster line a teammate who is not racing reads.
+            var view = PlazaGameView()
+            guard s.endedAt == nil, let race = s.race else { return view }
+            view.alive = playing.map { p in s.players.filter(p.contains) } ?? s.players
+            view.status = l.plazaRaceStatus(round: min(PlazaRace.rounds, race.marks.count + 1))
             return view
         }
         switch phase {

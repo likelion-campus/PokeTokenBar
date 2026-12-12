@@ -26,6 +26,7 @@ import Foundation
     func showEmote(memberID: String, kind: TeamEmoteKind, alsoOver other: String?, overDecoy: Bool)
     func showChat(memberID: String, text: String, isLoud: Bool)
     func showDraw(from sender: String, _ draw: TeamDraw)
+    func showRace(from sender: String, _ signal: PlazaRaceSignal)
     func showBigEvent(_ e: TeamEvent)
     func applySchedule()
     func endFocusSilently()

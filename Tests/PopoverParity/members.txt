@@ -102,6 +102,7 @@ CompanionStore.useMint | B2
 CompanionStore.useRareCandy | B2
 PlazaWindowController.isFrontmost | A7
 PlazaWindowController.persistState | A7
+PlazaWindowController.racesUnlocked | A7 | n/a: a hidden dev launch argument (--race-unlock) of the Mac app; the Windows app has no such argument
 PlazaWindowController.show | A7
 PlazaWindowController.showBanner | A7
 PlazaWindowController.showMegaphoneBanner | A7

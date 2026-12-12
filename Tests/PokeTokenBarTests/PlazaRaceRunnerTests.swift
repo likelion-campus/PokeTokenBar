@@ -473,4 +473,126 @@ final class PlazaRaceRunnerTests: XCTestCase {
         onIt.advance(from: 5000, to: 64_900, course: c)
         XCTAssertTrue(onIt.isStunned(at: 64_900))
     }
+
+    // MARK: teammates
+
+    func testABumpKnocksStopsOneSecondAndProtectsTwo() {
+        var r = R(start: TilePoint(x: 5, y: 15))
+        run(&r, grass(), 0, 1000)
+        r.bumped(.left, tiles: 3, stun: 1000, at: 1000)
+        run(&r, grass(), 1000, 1500)
+        XCTAssertEqual(r.tile, TilePoint(x: 2, y: 15))
+        XCTAssertTrue(r.isStunned(at: 1999))
+        XCTAssertFalse(r.isStunned(at: 2000))
+        XCTAssertTrue(r.isProtected(at: 2999))
+        XCTAssertFalse(r.isProtected(at: 3000))
+    }
+
+    func testABumpStopsBeforeARockOrARunnerAndEndsInTheFirstWater() {
+        var c = grass()
+        c.rocks = [TilePoint(x: 2, y: 15)]
+        var r = R(start: TilePoint(x: 5, y: 15))
+        run(&r, c, 0, 1000)
+        r.bumped(.left, tiles: 3, stun: 1000, at: 1000)
+        run(&r, c, 1000, 1500)
+        XCTAssertEqual(r.tile, TilePoint(x: 3, y: 15))
+        var o = R(start: TilePoint(x: 5, y: 15))
+        run(&o, grass(), 0, 1000)
+        o.bumped(.left, tiles: 3, stun: 1000, at: 1000)
+        run(&o, grass(), 1000, 1500, others: [TilePoint(x: 3, y: 15)])
+        XCTAssertEqual(o.tile, TilePoint(x: 4, y: 15))
+        var p = grass()
+        p.pits = [TilePoint(x: 3, y: 15)]
+        var w = R(start: TilePoint(x: 5, y: 15))
+        run(&w, p, 0, 1000)
+        w.bumped(.left, tiles: 3, stun: 1000, at: 1000)
+        run(&w, p, 1000, 1500)
+        XCTAssertEqual(w.tile, TilePoint(x: 3, y: 15))
+    }
+
+    func testAKeyHeldThroughABumpWalksOnAndAReleasedOneDoesNot() {
+        var held = R(start: TilePoint(x: 5, y: 20))
+        held.press(.up)
+        run(&held, grass(), 0, 100)
+        held.bumped(.down, tiles: 2, stun: 1000, at: 100)
+        run(&held, grass(), 100, 1100)
+        XCTAssertFalse(held.isMoving)
+        let y = held.tile.y
+        run(&held, grass(), 1100, 1400)
+        XCTAssertLessThan(held.tile.y, y)
+        var rel = R(start: TilePoint(x: 5, y: 20))
+        rel.press(.up)
+        run(&rel, grass(), 0, 100)
+        rel.bumped(.down, tiles: 2, stun: 1000, at: 100)
+        rel.release(.up)
+        run(&rel, grass(), 100, 1100)
+        let y2 = rel.tile.y
+        run(&rel, grass(), 1100, 1800)
+        XCTAssertEqual(rel.tile.y, y2)
+    }
+
+    func testAStepBackMovesOneTileWithoutStunOrProtection() {
+        var r = R(start: TilePoint(x: 5, y: 15))
+        run(&r, grass(), 0, 1000)
+        r.stepBack(.down)
+        run(&r, grass(), 1000, 1200)
+        XCTAssertEqual(r.tile, TilePoint(x: 5, y: 16))
+        XCTAssertFalse(r.isMoving)
+        XCTAssertFalse(r.isStunned(at: 1100))
+        XCTAssertFalse(r.isProtected(at: 1100))
+        var c = grass()
+        c.rocks = [TilePoint(x: 5, y: 16)]
+        var b = R(start: TilePoint(x: 5, y: 15))
+        run(&b, c, 0, 1000)
+        b.stepBack(.down)
+        run(&b, c, 1000, 1200)
+        XCTAssertEqual(b.tile, TilePoint(x: 5, y: 15))
+    }
+
+    func testAnOvertakeStepsUpThroughTheRunnerAheadOnce() {
+        let ahead = TilePoint(x: 5, y: 14)
+        var r = R(start: TilePoint(x: 5, y: 15))
+        run(&r, grass(), 0, 1000, others: [ahead])
+        XCTAssertTrue(r.canOvertake(at: 1000))
+        r.overtake(at: 1000)
+        run(&r, grass(), 1000, 1070, others: [ahead])
+        XCTAssertEqual(r.tile, ahead)
+        XCTAssertFalse(r.canOvertake(at: 3999))
+        XCTAssertTrue(r.canOvertake(at: 4000))
+        // Only that one push passes: a second runner on the next tile still blocks a walk.
+        r.press(.up)
+        run(&r, grass(), 1070, 1600, others: [TilePoint(x: 5, y: 13)])
+        XCTAssertEqual(r.tile, ahead)
+    }
+
+    func testBeingOvertakenPlacesMeStopsHalfASecondAndLocksMyOvertake() {
+        var r = R(start: TilePoint(x: 5, y: 15))
+        run(&r, grass(), 0, 1000)
+        let t = TilePoint(x: 5, y: 17)
+        r.overtaken(to: t, at: 1000)
+        XCTAssertEqual(r.tile, t)
+        XCTAssertEqual(r.facing, .up)
+        XCTAssertTrue(r.isStunned(at: 1499))
+        XCTAssertFalse(r.isStunned(at: 1500))
+        XCTAssertTrue(r.isProtected(at: 2999))
+        XCTAssertFalse(r.isProtected(at: 3000))
+        XCTAssertFalse(r.canOvertake(at: 2499))
+        XCTAssertTrue(r.canOvertake(at: 2500))
+    }
+
+    func testNothingMovesAFinishedRunner() {
+        var r = R(start: TilePoint(x: 5, y: 10))
+        r.press(.up)
+        run(&r, grass(), 0, 600)
+        XCTAssertNotNil(r.finishedAt)
+        let t = r.tile
+        r.bumped(.down, tiles: 3, stun: 1000, at: 700)
+        r.overtaken(to: TilePoint(x: 1, y: 20), at: 700)
+        r.overtake(at: 700)
+        r.stepBack(.down)
+        run(&r, grass(), 700, 2000)
+        XCTAssertEqual(r.tile, t)
+        XCTAssertFalse(r.isStunned(at: 800))
+        XCTAssertFalse(r.canOvertake(at: 5000))
+    }
 }

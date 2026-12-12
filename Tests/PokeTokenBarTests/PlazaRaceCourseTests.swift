@@ -53,8 +53,8 @@ final class PlazaRaceCourseTests: XCTestCase {
 
     /// A pocket of ice a runner can slide into and never leave: reachable, but the finish is not reachable from it.
     func testAnIceTrapCannotBeFinished() {
-        XCTAssertFalse(Self.iceTrap().isRunnable)
-        XCTAssertTrue(Self.iceTrap(open: true).isRunnable)
+        XCTAssertFalse(PlazaRaceTestCourses.iceTrap().isRunnable)
+        XCTAssertTrue(PlazaRaceTestCourses.iceTrap(open: true).isRunnable)
     }
 
     func testWaterAndPitsAreSwumThroughAndDecksAreNot() {
@@ -150,17 +150,21 @@ final class PlazaRaceCourseTests: XCTestCase {
         return out
     }
 
-    /// An ice section with a pocket: from (5, y) a runner slides right to (9, y), and from there left to (0, y), passing (5, y).
-    /// Rocks wall (0, y) and (9, y) in, so neither can be left; the one rock at (0, y - 1) is the exit when `open`.
-    private static func iceTrap(open: Bool = false) -> PlazaRaceCourse {
-        var c = PlazaRaceCourse.bare(floors: [.grass, .dirt, .ice, .stone, .brick])
-        let y = c.sections[2].rows.lowerBound + 6
-        var rocks: Set<TilePoint> = [
-            TilePoint(x: 5, y: y + 1), TilePoint(x: 10, y: y),
-            TilePoint(x: 0, y: y + 1), TilePoint(x: 9, y: y - 1), TilePoint(x: 9, y: y + 1),
-        ]
-        if !open { rocks.insert(TilePoint(x: 0, y: y - 1)) }
-        c.rocks = rocks
-        return c
+    func testFinishableHoldsEveryTileTheStartCanReach() {
+        for s in seeds.prefix(200) {
+            let c = PlazaRaceCourse.make(seed: s, round: 1), f = c.finishable()
+            for x in 0..<PlazaRace.columns { XCTAssertTrue(f.contains(TilePoint(x: x, y: c.startRow)), "seed \(s) start column \(x)") }
+            XCTAssertFalse(f.contains(where: { c.blocks($0) }), "seed \(s): a blocked tile")
+        }
+    }
+
+    func testAnIceTrapsPocketIsNotFinishable() {
+        let trap = PlazaRaceTestCourses.iceTrap(), y = PlazaRaceTestCourses.iceTrapRow(trap)
+        let f = trap.finishable()
+        XCTAssertFalse(f.contains(TilePoint(x: 0, y: y)))
+        XCTAssertFalse(f.contains(TilePoint(x: 9, y: y)))
+        XCTAssertTrue(f.contains(TilePoint(x: 5, y: trap.startRow)))
+        let open = PlazaRaceTestCourses.iceTrap(open: true).finishable()
+        XCTAssertTrue(open.contains(TilePoint(x: 0, y: y)))
     }
 }

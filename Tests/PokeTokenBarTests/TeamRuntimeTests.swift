@@ -60,6 +60,8 @@ private final class RecordingPlaza: PlazaPresenting {
     var isFocusing: Bool { false }
     var draws: [(sender: String, draw: TeamDraw)] = []
     func showDraw(from sender: String, _ draw: TeamDraw) { draws.append((sender, draw)) }
+    var races: [(sender: String, signal: PlazaRaceSignal)] = []
+    func showRace(from sender: String, _ signal: PlazaRaceSignal) { races.append((sender, signal)) }
     func stopDance(memberID: String) {}
     func showTackle(from sender: String, on target: String?, tiles: Int) {}
     func showMimicTackle(from sender: String, on target: String?) {}
@@ -983,6 +985,17 @@ final class TeamRuntimeTests: XCTestCase {
         await settle { !plaza.draws.isEmpty }
         XCTAssertEqual(plaza.draws.map(\.sender), [a.settings.memberID])
         XCTAssertEqual(plaza.draws.map(\.draw), [draw])
+    }
+
+    func testARaceSignalReachesThePlaza() async {
+        let (a, b) = connectedPair()
+        let plaza = RecordingPlaza()
+        b.runtime.plaza = plaza
+        let s = PlazaRaceSignal(game: "g", round: 1, action: .pull, target: b.settings.memberID, direction: .left, tiles: 1, tile: TilePoint(x: 2, y: 2))
+        a.runtime.session.sendRace(s)
+        await settle { !plaza.races.isEmpty }
+        XCTAssertEqual(plaza.races.map(\.sender), [a.settings.memberID])
+        XCTAssertEqual(plaza.races.map(\.signal), [s])
     }
 }
 

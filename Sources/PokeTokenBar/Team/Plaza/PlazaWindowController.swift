@@ -339,6 +339,8 @@ import Observation
     /// The member whose menu is open and who they were drawn as then; a choice is dropped if that changed.
     private var menuLook: (id: String, shownAs: String?)?
     private var memberLoadTokens: [String: Int] = [:]
+    /// The pictures last loaded for each teammate: a race scene built later draws its rivals with them.
+    private var memberFrames: [String: PlazaCharacterFrames] = [:]
     /// The running sprite load of each teammate. A newer one replaces it and a teammate who left ends it, so a peer that
     /// keeps changing its character cannot leave requests piling up.
     private var memberLoadTasks: [String: Task<Void, Never>] = [:]
@@ -644,6 +646,7 @@ import Observation
 
     private func openChat() {
         guard let scene else { return }
+        raceScene?.releaseAllKeys()   // the field takes the keyboard: no key-up of a held arrow will come
         scene.clearInput()
         chatInput.open()
         refreshHint()
@@ -802,6 +805,7 @@ import Observation
         }
         lastChatAt = now
         if loud { lastLoudAt = now }
+        raceScene?.showChat(memberID: nil, text: text)   // a runner's line shows over its runner on the course
         scene.showChat(memberID: nil, text: text)   // 춤은 멈추지 않는다. 말풍선이 떠 있는 동안 ♪만 가려진다
         chatLog.append(time: now, name: nickname(), text: text, color: scene.nameColor, isLoud: loud)
         tableChatSpoke(text, by: memberID())
@@ -1360,6 +1364,11 @@ import Observation
     /// 광장에 있는 팀원(나 빼고).
     private var gamePresent: Set<String> { Set(members.values.filter(\.inPlaza).map(\.memberID)) }
 
+    /// Tells teammates what my engine holds: the game, my yes, my bell, pick, bid and run. The one place it is sent.
+    private func publishGame() {
+        session?.updateGame(game.state, join: game.joined, bell: game.berryBell, choice: game.chipChoice, bid: game.auctionBid, run: game.raceRun)
+    }
+
     /// 미니게임 한 걸음: 팀원이 아는 것을 듣고, 내 수를 두고, 알리고, 다시 그린다.
     func advanceGame() { stepGame { _, _ in } }
 
@@ -1384,14 +1393,16 @@ import Observation
                   connected: !members.isEmpty, heard: Set(members.keys),
                   bells: Dictionary(uniqueKeysWithValues: members.values.filter(\.inPlaza).compactMap { m in m.gameBell.map { (m.memberID, $0) } }),
                   choices: Dictionary(uniqueKeysWithValues: members.values.filter(\.inPlaza).compactMap { m in m.gameChoice.map { (m.memberID, $0) } }),
-                  bids: auctionBids)
+                  bids: auctionBids,
+                  runs: Dictionary(uniqueKeysWithValues: members.values.filter(\.inPlaza).compactMap { m in m.gameRun.map { (m.memberID, $0) } }))
         game.berrySeen(at: hud.isRendering ? uptime() : nil)
-        session?.updateGame(game.state, join: game.joined, bell: game.berryBell, choice: game.chipChoice, bid: game.auctionBid)
+        publishGame()
         if game.state != before { gameChanged(from: before, now: now) }
         refreshGame(now: now)
         syncBerryTable(now: now)
         syncChipTable(now: now)
         syncAuctionTable(now: now)
+        syncRace(now: now)
         if overlayModel.content.isGameTable {
             tableChat.expire(at: uptime())   // the only clock a bubble has
             countUnplacedBubbles()
@@ -1455,6 +1466,10 @@ import Observation
         if s.endedAt != nil, !(same && old?.endedAt != nil) {
             if game.lostConnection == s.id {
                 // 연결이 끊겨 내가 빠진 판: 누가 이겼는지는 이 Mac이 알 수 없다.
+            } else if s.kind == PlazaGameKind.race.rawValue, s.startsAt != nil {
+                // A racer reads the board and gets the banner when `endRace` closes it; a watcher gets it now.
+                if let winner = s.winner { scene.showEmote(memberID: winner == me ? nil : winner, kind: .party) }
+                if !iPlay { showBanner(raceResultBanner(s)) }
             } else if s.kind == PlazaGameKind.auction.rawValue, s.startsAt != nil {
                 // A player reads the result on the table and gets the banner when it closes; a watcher gets it now.
                 if let winner = s.winner { scene.showEmote(memberID: winner == me ? nil : winner, kind: .party) }
@@ -1558,6 +1573,7 @@ import Observation
     private func openGameMenu() {
         guard scene != nil, overlayModel.content == .none, !isPhotoMode else { return }
         var menu = PlazaGameMenu()
+        menu.kinds = PlazaGameKind.offered(racesUnlocked: racesUnlocked)
         if subject().speciesID == nil {
             menu.blocked = L(.ko).plazaGameMenuEgg
         } else if let wait = game.opensIn(now: clock()) {
@@ -1587,7 +1603,7 @@ import Observation
         gameLoop?.cancel()
         gameLoop = nil
         game.leave(now: clock(), present: gamePresent)
-        session?.updateGame(game.state, join: game.joined, bell: game.berryBell, choice: game.chipChoice, bid: game.auctionBid)
+        publishGame()
         closeTable(restoreFocus: false)
         gameFlashes = []
         gameView = PlazaGameView()
@@ -1743,8 +1759,8 @@ import Observation
         if tackleReachesMe(from: sender) { takeBomb(from: sender) }
         // 집중 중이거나 모닥불 메뉴를 연 내 Mac은 밀지 않는다(옛 버전이 보낸 몸통박치기도 같다). 충격 그림만 보인다.
         guard touching else { return }
-        // A disguised me is found instead of pushed.
-        if myMimic != nil { return revealMe(by: sender) }
+        // A disguised me is found instead of pushed (not while I race: the plaza is still under the race).
+        if myMimic != nil { return isRacing ? () : revealMe(by: sender) }
         if canBePushed { shove(by: sender) { scene.pushMe(direction, tiles: tiles) } }
     }
 
@@ -1760,7 +1776,7 @@ import Observation
         let direction = touching ? PlazaTargeting.turn(from: from, to: to, facing: senderFacing) : senderFacing
         scene.playTackle(by: sender, on: isMe ? nil : target, direction: direction)
         if isMe, tackleReachesMe(from: sender) { takeBomb(from: sender) }
-        if isMe, myMimic != nil, touching { revealMe(by: sender) }
+        if isMe, myMimic != nil, touching, !isRacing { revealMe(by: sender) }
     }
 
     /// 몸통박치기를 보낸 팀원이 내 몸에 닿았거나 `PlazaBomb.passSlack` 칸 안에 있다. 그 팀원은 자기 화면에서 나와 닿았을 때 쳤고, 내
@@ -1861,7 +1877,7 @@ import Observation
             // 닿을 때 겨눈 칸에 더는 없으면 빗나간 것이다(걸어서 피했다).
             if isMe {
                 guard self.scene?.myBody.covers(shot.endTile) == true else { return }
-                if self.myMimic != nil { self.revealMe(by: sender) }
+                if self.myMimic != nil { if !self.isRacing { self.revealMe(by: sender) } }
                 else if self.canBePushed { self.shove(by: sender) { self.scene?.pushMe(direction, tiles: pushed) ?? false } }
             } else if isDitto, self.shownDitto?.isDecoy == false, self.scene?.body(of: PlazaDitto.sceneKey)?.covers(shot.endTile) == true {
                 self.dittoFormTackled(by: sender)
@@ -1881,7 +1897,8 @@ import Observation
     }
 
     /// 집중 중이거나 모닥불 메뉴를 연 나는 밀리지 않는다.
-    private var canBePushed: Bool { !isFocusing && !isCampfireMenuOpen }
+    /// A participant of a race is neither pushed nor pulled in the plaza while it runs (spec §4): such moves are dropped, never queued.
+    private var canBePushed: Bool { !isFocusing && !isCampfireMenuOpen && !isRacing }
 
     /// 물속(헤엄치거나 잠수)의 내가 지금 C로 끌어들일 수 있는 팀원과 그 모양. 물 밖이면 nil.
     private func pullTarget(_ scene: PlazaScene) -> (id: String, pull: PlazaPullUnder.Pull)? {
@@ -1911,7 +1928,7 @@ import Observation
     /// 런타임이 부른다. 물귀신이 나를 끌어들였다. 내가 땅에 서 있고 그 팀원이 같은 줄 4칸 안 물속에 있으며 그 사이가 모두 땅일 때만
     /// 첫 물 칸까지(3칸 안) 미끄러져 빠진다. 사진 모드에서는 끌려가지 않는다. 창이 닫혀 있으면 아무것도 안 한다.
     func showPull(from sender: String, on target: String?) {
-        guard let scene, target == memberID(), !isPhotoMode, let from = scene.memberTiles[sender],
+        guard !isRacing, let scene, target == memberID(), !isPhotoMode, let from = scene.memberTiles[sender],
               let drag = PlazaPullUnder.drag(victim: scene.walker.tile, puller: from, isWater: { scene.isWaterNow($0) },
                                              isWalkable: { scene.isWalkableNow($0) }) else { return }
         // 끄는 팀원은 물러나는 중이라 그 칸이 비었는지 따지지 않는다
@@ -1932,8 +1949,8 @@ import Observation
         scene.playDrag(by: sender, on: isMe ? nil : target,
                        direction: PlazaDrag.line(from: to, to: from) ?? (members[sender]?.facing ?? .down).opposite)
         guard isMe, let b = PlazaDrag.direction(puller: PlazaBody(foot: from, size: scene.body(of: sender)?.size ?? 1), target: scene.myBody) else { return }
-        // A disguised me is found instead of dragged.
-        if myMimic != nil { return revealMe(by: sender) }
+        // A disguised me is found instead of dragged (not while I race: the plaza is still under the race).
+        if myMimic != nil { return isRacing ? () : revealMe(by: sender) }
         guard !scene.isMeInWater, canBePushed else { return }
         let occupied = scene.occupiedTiles(except: sender)   // 끄는 쪽의 칸은 길을 막지 않는다(pushMe의 pulledBy와 같다)
         let n = PlazaDrag.slide(victim: scene.walker.tile, puller: from, direction: b, pushTiles: tiles,
@@ -2086,6 +2103,11 @@ import Observation
     }
 
     func refreshHintForTesting() { refreshHint() }
+    /// Opens a game of `kind` as its host, with the seed it will lock with (the menu does not offer a hidden kind).
+    func hostGameForTesting(_ kind: PlazaGameKind, seed: UInt64) {
+        game.makeSeed = { seed }
+        stepGame { game, now in _ = game.open(kind, now: now) }
+    }
 
     /// 앱이 앞이고 광장 창이 키 창이다. 알림 대신 광장 안 안내를 쓸지 가른다.
     var isFrontmost: Bool { frontmostOverride?() ?? shell.isFrontmost }
@@ -2145,10 +2167,19 @@ import Observation
         if overDecoy, shownDitto?.isDecoy == true { scene?.showEmote(memberID: PlazaDitto.sceneKey, kind: kind) }
     }
 
+    /// A teammate's race move. The scene on the stage judges it, and only when it comes from a player of this game who says so in their own
+    /// presence, for the round the scene shows.
+    func showRace(from sender: String, _ signal: PlazaRaceSignal) {
+        guard let race = raceScene, let team = teamRace, let s = game.state, s.id == team.game, signal.game == s.id, signal.round == team.round,
+              s.players.contains(sender), members[sender]?.gameJoin == s.id else { return }
+        race.receive(signal, from: sender)
+    }
+
     /// 런타임이 부른다. 창이 닫혀 있으면(장면이 없으면) 아무것도 안 한다.
     func showChat(memberID: String, text: String, isLoud: Bool = false) {
         guard let scene, let member = members[memberID] else { return }
         scene.showChat(memberID: memberID, text: text)
+        raceScene?.showChat(memberID: memberID, text: text)   // a rival's bubble; a watcher is no rival and gets none (R15)
         // The log keeps the real name and colour, even while the member is drawn as someone else.
         chatLog.append(time: clock(), name: member.nickname, text: text,
                        color: PlazaNameColor.color(forMemberID: memberID, chosen: member.nameColor), isLoud: isLoud)
@@ -2681,6 +2712,7 @@ import Observation
             Task { @MainActor in self?.observeMembers(session: session, generation: generation) }
         }
         members = current
+        pushRivals()
         if session.isIdle && !wasIdle { scene?.stopDance(memberID: nil) }   // 자리비움이 되는 순간만(돌아온 뒤 새 춤은 건드리지 않는다)
         wasIdle = session.isIdle
         if let followed = scene?.followingMember, focusRemaining(of: followed) != nil { scene?.stopWalkingToMember() }
@@ -2796,6 +2828,7 @@ import Observation
         for id in memberSubjects.keys where !ids.contains(id) && id != PlazaDitto.sceneKey {
             memberSubjects[id] = nil
             memberLoadTokens[id] = nil
+            memberFrames[id] = nil
             memberLoadTasks.removeValue(forKey: id)?.cancel()
         }
         for m in list {
@@ -2832,6 +2865,8 @@ import Observation
         let frames = await loader.frames(for: subject)
         guard memberLoadTokens[id] == token, let scene else { return false }
         scene.setMemberFrames(id, frames)
+        memberFrames[id] = frames
+        raceScene?.setRivalFrames(id, frames)
         recordAppliedLoad(id, speciesID: subject.speciesID)
         return Self.shouldRetry(frames, attempt: attempt)
     }
@@ -2942,52 +2977,90 @@ import Observation
     var rosterEntries: [PlazaRosterEntry] { rosterModel.entries }
     var rosterIsAnimating: Bool { rosterModel.isAnimating }
 
-    // MARK: - Solo obstacle race (hidden behind `--race-solo`)
+    // MARK: - Obstacle race (solo, and the team's)
 
-    /// The race that has the stage; the plaza's scene waits under it, unseen, and nothing of it is sent to teammates.
+    /// The race that has the stage; the plaza's scene waits under it, unseen. A solo race sends nothing to teammates.
     private(set) var raceScene: PlazaRaceScene?
+    var isRacing: Bool { raceScene != nil }
     /// Made once and kept for the app's life, like the map image.
     private var raceArt: PlazaRaceArt?
     /// The picture last loaded, for a race that starts after it.
     private var lastCharacter: PlazaCharacterFrames?
+    /// The game and round the scene on the stage belongs to; nil for a solo race.
+    private var teamRace: (game: String, round: Int)?
+    /// The rivals last given to the scene, so an unchanged list does not lay the course out again.
+    private var shownRivals: [PlazaRaceRival]?
+    /// The final board's seconds on screen: only the steps while the HUD renders add to it. `last` is the previous step's time.
+    private var raceFinalSeen: (game: String, last: Date, shown: TimeInterval)?
+    /// The hidden race kind can be joined (`--race-unlock`).
+    var racesUnlocked = false { didSet { game.racesUnlocked = racesUnlocked } }
 
-    func startSoloRace(seed: UInt64 = .random(in: .min ... .max)) {
-        guard let scene else { return }
-        guard let art = raceArt ?? PlatformPlaza.tileSheet().flatMap({ PlazaRaceArt(sheet: $0, iceGloss: Self.iceArt().gloss) }) else {
-            return AppLog.write("plaza race: no tile sheet, no race")
+    private func makeRaceArt() -> PlazaRaceArt? {
+        if let raceArt { return raceArt }
+        guard let art = PlatformPlaza.tileSheet().flatMap({ PlazaRaceArt(sheet: $0, iceGloss: Self.iceArt().gloss) }) else {
+            AppLog.write("plaza race: no tile sheet, no race")
+            return nil
         }
         raceArt = art
-        endSoloRace()
-        // A countdown under way ends here: no photo, no countdown pill, no flash on the frozen plaza.
-        groupPhoto?.task.cancel()
-        groupPhoto = nil
-        overlayModel.countdown = nil
-        if isPhotoMode { scene.exitPhotoMode() }
-        chatInput.close()
-        closeTable()
-        if overlayModel.content != .none { closeOverlay() }
-        scene.releaseAllKeys()
-        hud.suppressed = Set(PlazaPanelID.stackOrder)   // after the table, which clears it
+        return art
+    }
+
+    func startSoloRace(seed: UInt64 = .random(in: .min ... .max)) {
+        guard let scene, let art = makeRaceArt() else { return }
+        endRace()
         let race = PlazaRaceScene(course: .make(seed: seed, round: 1), art: art, stage: scene.stage, nickname: nickname(),
                                   color: PlazaNameColor.color(forMemberID: memberID(), chosen: nameColor()),
                                   uptime: uptime, reduceMotion: PlatformPlaza.reduceMotion())
         race.onAgain = { [weak self] newCourse in self?.startSoloRace(seed: newCourse ? .random(in: .min ... .max) : seed) }
-        race.onExit = { [weak self] in self?.endSoloRace() }
-        race.onCloseRequest = { [weak self] in self?.shell.requestClose() }
-        if let lastCharacter { race.setCharacter(lastCharacter) }
-        raceScene = race
-        race.takeStage()
-        shell.focusScene()
+        race.onExit = { [weak self] in self?.endRace() }
+        presentRace(race, runningAt: nil)
     }
 
-    func endSoloRace() {
+    /// The one place a race takes the stage. The first one of a race clears the plaza's screen; a later round's scene only replaces the one before.
+    /// `zero`: the uptime at which its run starts (nil: after its own countdown).
+    private func presentRace(_ race: PlazaRaceScene, runningAt zero: TimeInterval?) {
+        guard let scene else { return }
+        if let old = raceScene {
+            old.releaseAllKeys()
+            old.leaveStage()
+        } else {
+            // A countdown under way ends here: no photo, no countdown pill, no flash on the frozen plaza.
+            groupPhoto?.task.cancel()
+            groupPhoto = nil
+            overlayModel.countdown = nil
+            if isPhotoMode { scene.exitPhotoMode() }
+            chatInput.close()
+            closeTable()
+            if overlayModel.content != .none { closeOverlay() }
+            scene.releaseAllKeys()
+            hud.suppressed = Set(PlazaPanelID.stackOrder)   // after the table, which clears it
+        }
+        race.onCloseRequest = { [weak self] in self?.shell.requestClose() }
+        raceScene = race   // before `lendStage`: the flights it lands are dropped, not pushed
+        scene.lendStage()
+        if let lastCharacter { race.setCharacter(lastCharacter) }
+        race.takeStage(runningAt: zero)
+        if !chatInput.isOpen { shell.focusScene() }   // an open field keeps its focus
+    }
+
+    func endSoloRace() { endRace() }
+
+    /// Gives the plaza its stage back. `automatic`: the board closed on its own, so Space and Esc are dropped for a second.
+    func endRace(automatic: Bool = false) {
         guard let race = raceScene else { return }
+        // The result a racer read on the final board, now as the banner a watcher got when it ended.
+        let ended = teamRace.flatMap { team in game.state.flatMap { $0.id == team.game && $0.endedAt != nil && game.lostConnection != $0.id ? $0 : nil } }
         race.releaseAllKeys()
         race.leaveStage()
         raceScene = nil
+        teamRace = nil
+        shownRivals = nil
+        raceFinalSeen = nil
         scene?.takeStage()
         hud.suppressed = []
-        shell.focusScene()
+        if !chatInput.isOpen { shell.focusScene() }   // an open field keeps its focus
+        if automatic { tableAutoClosedAt = uptime() }
+        if let ended { showBanner(raceResultBanner(ended)) }
     }
 
     /// 마지막 칸을 저장하고 장면과 창 내용을 해제해 그리기를 멈춘다.
@@ -3117,6 +3190,7 @@ import Observation
         syncAuctionTable(now: clock())
         guard let scene else { return }
         if !visible { scene.releaseAllKeys(); raceScene?.releaseAllKeys() }
+        raceScene?.setShown(visible)
         // 가려진 동안은 장면이 돌지 않아 잠수 제한 시간이 흐르지 않는다. 숨기면 잠수를 끝낸다.
         if !visible, scene.isDiving {
             scene.setDiving(false)
@@ -3648,6 +3722,16 @@ extension PlazaWindowController {
         return l.plazaChipTieBanner(names: leaders.map { name($0.id) })
     }
 
+    /// The winner; everyone level at rank 1 (a leaver has no rank, so is never named); otherwise the plain "game is over" line.
+    fileprivate func raceResultBanner(_ s: PlazaGameState) -> String {
+        let l = L(.ko), me = memberID()
+        func name(_ id: String) -> String { (id == me ? nickname() : members[id]?.nickname) ?? l.plazaGroupPhotoSomeone }
+        if let winner = s.winner { return l.plazaGameWinBanner(nickname: name(winner), game: l.plazaRaceGameName) }
+        let leaders = PlazaRace.standings(s).filter { $0.rank == 1 }
+        guard leaders.count > 1 else { return l.plazaGameOverBanner(game: l.plazaRaceGameName) }
+        return l.plazaRaceTieBanner(names: leaders.map { name($0.id) })
+    }
+
     /// The winner; everyone level at the best score among those who stayed; otherwise the plain "game is over" line.
     fileprivate func auctionResultBanner(_ s: PlazaGameState) -> String {
         let l = L(.ko), me = memberID()
@@ -3846,5 +3930,83 @@ extension PlazaChip {
     static func koreanName(dex: Int) async -> String? {
         let names = try? await PokemonNameClient.shared.names(for: PokemonNameResource(kind: .pokemonSpecies, name: String(dex)))
         return names.flatMap { PokemonNameLocalization.resolve($0, preferredCodes: AppLanguage.ko.apiCodes) }
+    }
+}
+
+// MARK: - 장애물 달리기 (team)
+
+extension PlazaWindowController {
+    /// The rivals of the race I play: teammates in the plaza who said yes and sit in its seats, with the run each last told.
+    fileprivate func raceRivals(_ s: PlazaGameState) -> [PlazaRaceRival] {
+        let me = memberID()
+        return s.players.enumerated().compactMap { seat, id in
+            guard id != me, let m = members[id], m.inPlaza, m.gameJoin == s.id else { return nil }
+            return PlazaRaceRival(id: id, seat: seat, nickname: m.nickname, color: PlazaNameColor.color(forMemberID: id, chosen: m.nameColor), run: m.gameRun)
+        }
+    }
+
+    /// Gives the scene on the stage the rivals as they stand, when they differ from what it has.
+    fileprivate func pushRivals() {
+        guard let race = raceScene, let team = teamRace, let s = game.state, s.id == team.game else { return }
+        let rivals = raceRivals(s)
+        guard rivals != shownRivals else { return }
+        shownRivals = rivals
+        race.setRivals(rivals)
+    }
+
+    /// Takes the stage for a player of a team race, one scene per round, and gives it back after the final board. Anyone else keeps the plaza.
+    fileprivate func syncRace(now: Date) {
+        guard let s = game.state, s.kind == PlazaGameKind.race.rawValue, s.race != nil, s.startsAt != nil, game.isPlayer,
+              let phase = game.racePhase(now: now), let seat = s.players.firstIndex(of: memberID()) else {
+            if teamRace != nil { endRace() }   // a solo race is not mine to end here
+            return
+        }
+        if let team = teamRace, team.game != s.id { endRace() }
+        let round: Int
+        switch phase {
+        case .countdown(let k, _), .running(let k): round = k
+        case .result(let k, _): round = k + 1   // the next round's scene is built now, under the result board
+        case .over:
+            return syncRaceFinal(s, now: now)
+        }
+        guard (1...PlazaRace.rounds).contains(round) else { return }
+        if teamRace?.game != s.id || teamRace?.round != round {
+            guard let scene, let art = makeRaceArt(), let start = game.raceRunStart(now: now) else { return }
+            if raceScene != nil, teamRace == nil { endRace() }   // a solo run ends when a team race seats me
+            let race = PlazaRaceScene(course: .make(seed: s.seed, round: round), art: art, stage: scene.stage, nickname: nickname(),
+                                      color: PlazaNameColor.color(forMemberID: memberID(), chosen: nameColor()),
+                                      uptime: uptime, reduceMotion: PlatformPlaza.reduceMotion(),
+                                      mode: .team(game: s.id, round: round, seat: seat, players: s.players.count, stage: evolutionStage()),
+                                      me: memberID())
+            race.onRun = { [weak self] run in
+                self?.game.setRaceRun(run)
+                self?.publishGame()
+            }
+            race.onCloseResult = { [weak self] in self?.endRace() }
+            race.onSignal = { [weak self] signal in self?.session?.sendRace(signal) }
+            race.onChat = { [weak self] in self?.openChat() }
+            race.setThrowBall(scene.currentBall)
+            teamRace = (s.id, round)
+            shownRivals = nil
+            presentRace(race, runningAt: uptime() + start.timeIntervalSince(now))
+            pushRivals()   // the rivals exist before their cached pictures are given
+            for (id, frames) in memberFrames where s.players.contains(id) { race.setRivalFrames(id, frames) }
+            if case .result(let k, _) = phase {
+                race.setBoard(PlazaRaceBoard.round(s, round: k, me: memberID()) { [self] in seatLook($0).name })
+            }
+            if !hud.isRendering { race.setShown(false) }
+        }
+        pushRivals()
+    }
+
+    /// The final board over the last course, closed after `PlazaRace.finalSeconds` of rendering or by the player.
+    private func syncRaceFinal(_ s: PlazaGameState, now: Date) {
+        guard let race = raceScene, teamRace?.game == s.id else { return }
+        var seen: (game: String, last: Date, shown: TimeInterval) = raceFinalSeen?.game == s.id ? raceFinalSeen! : (s.id, now, 0)
+        if raceFinalSeen?.game != s.id { race.setBoard(PlazaRaceBoard.final(s, me: memberID()) { [self] in seatLook($0).name }) }
+        if hud.isRendering { seen.shown += max(0, now.timeIntervalSince(seen.last)) }   // a hidden window keeps the board it had
+        seen.last = now
+        raceFinalSeen = seen
+        if seen.shown >= PlazaRace.finalSeconds - 1e-6 { endRace(automatic: true) }
     }
 }

@@ -824,9 +824,23 @@ extension PlazaGameTests {
         XCTAssertEqual(PlazaGameKind.bomb.maxPlayers, 20)
     }
 
-    func testTheMenuOffersEveryGame() {
-        XCTAssertEqual(PlazaGameMenu().kinds, PlazaGameKind.allCases)
+    func testTheMenuOffersTheRaceOnlyWhenUnlocked() {
         XCTAssertEqual(PlazaGameMenu().kinds, [.bomb, .draw, .berry, .chip, .auction])
+        XCTAssertEqual(PlazaGameKind.offered(racesUnlocked: false), [.bomb, .draw, .berry, .chip, .auction])
+        XCTAssertEqual(PlazaGameKind.offered(racesUnlocked: true), PlazaGameKind.allCases)
+    }
+
+    func testOnlyAnUnlockedBuildJoinsARace() {
+        var e = PlazaGameEngine(me: "b")
+        XCTAssertNil(e.joinableKind("race"))
+        let s = PlazaGameState(id: "a@1", kind: "race", host: "a", opensAt: t0.timeIntervalSince1970)
+        XCTAssertTrue(e.learn(s, now: at(1)))
+        e.answer(join: true, now: at(2))
+        XCTAssertNil(e.joined, "an invitation to a race this build cannot play")
+        e.racesUnlocked = true
+        XCTAssertEqual(e.joinableKind("race"), .race)
+        e.answer(join: true, now: at(3))
+        XCTAssertEqual(e.joined, s.id)
     }
 
     func testLeavingKeepsTheGameForEveryKindButTheBomb() {
@@ -980,6 +994,84 @@ extension PlazaGameTests {
         seven.auction = nil
         XCTAssertNil(PlazaGame.accepted(seven, now: now))
         XCTAssertEqual(PlazaGameKind.auction.maxPlayers, 6)
+    }
+
+    // MARK: - Obstacle race payload
+
+    private func raceState(players: Int = 3, _ edit: (inout PlazaRaceState) -> Void = { _ in }) -> PlazaGameState {
+        var s = PlazaGameState(id: "a@1", kind: "race", host: "p0", opensAt: 1_800_000_000)
+        s.startsAt = 1_800_000_030
+        s.players = (0..<players).map { "p\($0)" }
+        var r = PlazaRaceState()
+        edit(&r)
+        s.race = r
+        return s
+    }
+
+    func testARaceStateWithMoreStepsWins() {
+        let slow = raceState { $0.step = 1 }
+        let fast = raceState { $0.step = 2 }
+        XCTAssertEqual(PlazaGame.merged(slow, fast), fast)
+        XCTAssertEqual(PlazaGame.merged(fast, slow), fast)
+    }
+
+    func testTwoRaceDealersWithTheSameStepAgreeEverywhere() {
+        let a = raceState { $0.step = 4; $0.left = [1] }
+        let b = raceState { $0.step = 4; $0.left = [2] }
+        XCTAssertNotEqual(a, b)
+        XCTAssertEqual(PlazaGame.merged(a, b), PlazaGame.merged(b, a))
+        XCTAssertNotEqual(PlazaGame.precedes(a, b), PlazaGame.precedes(b, a), "a strict order, never a tie both ways")
+    }
+
+    func testACopyWithoutTheRacePayloadLoses() {
+        let full = raceState()
+        var stripped = full
+        stripped.race = nil
+        XCTAssertEqual(PlazaGame.merged(stripped, full), full)
+        XCTAssertEqual(PlazaGame.merged(full, stripped), full)
+    }
+
+    func testARecruitingGameCarriesNoRacePayload() {
+        let now = Date(timeIntervalSince1970: 1_800_000_010)
+        var s = PlazaGameState(id: "a@1", kind: "race", host: "p0", opensAt: 1_800_000_000)
+        XCTAssertNotNil(PlazaGame.accepted(s, now: now))
+        s.race = PlazaRaceState()
+        XCTAssertNil(PlazaGame.accepted(s, now: now))
+    }
+
+    func testARacePayloadOnAnotherKindIsRefusedAndAnotherPayloadOnARace() {
+        let now = Date(timeIntervalSince1970: 1_800_000_031)
+        var s = raceState(players: 2)
+        XCTAssertNotNil(PlazaGame.accepted(s, now: now))
+        for kind in [PlazaGameKind.bomb, .draw, .berry, .chip, .auction] {
+            s.kind = kind.rawValue
+            XCTAssertNil(PlazaGame.accepted(s, now: now), "\(kind)")
+        }
+        var onRace = raceState(players: 2)
+        onRace.race = nil
+        onRace.auction = PlazaAuctionState(players: 2)
+        XCTAssertNil(PlazaGame.accepted(onRace, now: now), "an auction payload on a race")
+        onRace.auction = nil
+        onRace.berry = PlazaBerryState(seats: 2)
+        XCTAssertNil(PlazaGame.accepted(onRace, now: now), "a berry payload on a race")
+    }
+
+    func testThreeScoredRoundsWithoutTheEndAreRefused() {
+        let now = Date(timeIntervalSince1970: 1_800_000_031)
+        let row: [PlazaRaceMark?] = [PlazaRaceMark(ms: 1000, row: 7), nil]
+        var s = raceState(players: 2) { $0.marks = [row, row, row]; $0.step = 3 }
+        XCTAssertNil(PlazaGame.accepted(s, now: now))
+        s.endedAt = 1_800_000_031
+        XCTAssertNotNil(PlazaGame.accepted(s, now: now))
+    }
+
+    func testTheRaceIsCappedAtEightPlayers() {
+        let now = Date(timeIntervalSince1970: 1_800_000_031)
+        XCTAssertNotNil(PlazaGame.accepted(raceState(players: 8), now: now))
+        var nine = raceState(players: 9)
+        nine.race = nil
+        XCTAssertNil(PlazaGame.accepted(nine, now: now))
+        XCTAssertEqual(PlazaGameKind.race.maxPlayers, 8)
     }
 
     /// A joiner the lock left out (9th of a quiz, 21st of a bomb game) is not in the game and keeps no flag for it.

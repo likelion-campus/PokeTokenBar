@@ -145,6 +145,11 @@ struct PlazaSceneMember: Equatable, Sendable {
         }
     }
 
+    /// The race has the stage (`lendStage`): the plaza gets no frames, so nothing may be made or queued for them.
+    private(set) var isLent = false
+    /// `isPaused` or lent. Every effect that makes nodes or queues a move for a frame checks this, not `isPaused` (review M4).
+    var isFrozen: Bool { isPaused || isLent }
+
     /// What `isPaused`'s `didSet` did when this was an `SKScene`.
     private func pausedDidSet(_ oldValue: Bool) {
         if isPaused && !oldValue {
@@ -792,7 +797,7 @@ struct PlazaSceneMember: Equatable, Sendable {
 
     /// 변신·원래대로 돌아올 때 발밑에서 일어나는 먼지 고리.
     func playDittoPoof() {
-        guard !isPaused, let r = remotes[PlazaDitto.sceneKey] else { return }
+        guard !isFrozen, let r = remotes[PlazaDitto.sceneKey] else { return }
         let foot = r.motion.footPoint
         let texture = PlazaTexture(PlazaEmoteArt.dustImage(scale: 2))
         let count = 5
@@ -967,9 +972,17 @@ struct PlazaSceneMember: Equatable, Sendable {
 
     func releaseAllKeys() { walker.releaseAll(); panKeys.removeAll() }
 
+    /// The obstacle race takes the stage: no key is held, and until `takeStage` the plaza makes no effect nodes and queues no move.
+    func lendStage() {
+        isLent = true
+        releaseAllKeys()
+        snowballLayer.landAll()   // a flight lands now: it is dropped (the race is `isRacing`), not queued for after the race
+    }
+
     /// The plaza draws again after something else (the obstacle race) had the stage: it is the stage's delegate and camera, no key is held
     /// (the race took them), and the window may have been resized meanwhile.
     func takeStage() {
+        isLent = false
         stage.delegate = self
         stage.camera = cameraNode
         releaseAllKeys()
@@ -1152,7 +1165,7 @@ struct PlazaSceneMember: Equatable, Sendable {
         let old = frozenIndex
         frozenIndex = target
         if let old {
-            if !isPaused, updateCount > 0, iceBreak?.pond == icePonds[old].anchor {
+            if !isFrozen, updateCount > 0, iceBreak?.pond == icePonds[old].anchor {
                 finishBreak()
                 let pond = icePonds[old]
                 breaking = (old, hit.map(pond.nearestTile(to:)) ?? pond.center, 0)
@@ -1224,7 +1237,7 @@ struct PlazaSceneMember: Equatable, Sendable {
 
     /// 깨는 점프가 땅에 닿을 때까지 줄을 세운다(0.36초). 멈춘 장면이거나 줄이 가득이면 바로 닿는다.
     func queueIceLanding(_ b: PlazaIceBreak, jumper: String?) {
-        if isPaused || landings.count >= Self.maxIceLandings {
+        if isFrozen || landings.count >= Self.maxIceLandings {
             land(b, jumper: jumper)
         } else {
             landings.append((b, jumper, PlazaActor.jumpDuration))
@@ -1248,7 +1261,7 @@ struct PlazaSceneMember: Equatable, Sendable {
     /// 그 연못에 선(걷는 중이면 도착할) 모두에게 큰 물보라. 멈춘 장면은 물보라 없이 알을 물가로 올린다.
     private func sink(_ pond: Int) {
         let p = icePonds[pond]
-        if isPaused {
+        if isFrozen {
             climbOutNowIfPaused()
             return
         }
@@ -1489,7 +1502,7 @@ struct PlazaSceneMember: Equatable, Sendable {
     /// 사진을 찍은 뒤 화면이 잠깐 하얗게 번쩍인다. 카메라 자식이라 배율과 상관없이 화면을 덮는다.
     func playShutterFlash() {
         // 창이 가려져 멈춘 장면에서는 사라지는 동작이 돌지 않아 흰 막이 남는다. 보이지 않으니 번쩍이지 않는다.
-        guard !isPaused else { return }
+        guard !isFrozen else { return }
         shutterNode?.removeFromParent()
         let node = PlazaSprite(color: .white, size: size)
         node.alpha = 0.7
@@ -1523,7 +1536,7 @@ struct PlazaSceneMember: Equatable, Sendable {
     /// 그 캐릭터(nil이면 나) 위에서 별 조각 몇 개가 1초쯤 퍼진다. 모르는 팀원이면 아무것도 안 한다.
     func playSparkle(memberID: String?) {
         // 창이 가려져 멈춘 장면에서는 지우는 화면과 동작이 돌지 않아 쌓이기만 한다. 아래 몸통박치기와 점프도 같다.
-        guard !isPaused, let actor = actor(memberID) else { return }
+        guard !isFrozen, let actor = actor(memberID) else { return }
         let foot = memberID.flatMap { remotes[$0]?.motion.footPoint } ?? walker.footPoint
         // 풀숲에 숨은 캐릭터는 몸이 없으니 이름표가 앉은 자리에서 터진다.
         let originY = memberID != nil && actor.concealment > 0.5 ? worldSize.height - foot.y + PlazaTallGrass.hiddenPlateLift
@@ -1546,7 +1559,7 @@ struct PlazaSceneMember: Equatable, Sendable {
     /// 터뜨리지 못했으면 false. 창이 가려져 멈춘 장면은 볼 수 없으니 터뜨리지 않는다.
     @discardableResult
     func playFirework(memberID: String?, style: String?) -> Bool {
-        guard !isPaused, let actor = actor(memberID) else { return false }
+        guard !isFrozen, let actor = actor(memberID) else { return false }
         if memberID == nil, !fireworkLayer.canLaunchOwn { return false }
         let foot = memberID.flatMap { remotes[$0]?.motion.footPoint } ?? walker.footPoint
         let head = CGPoint(x: foot.x, y: worldSize.height - foot.y + actor.characterSize.height)
@@ -1584,7 +1597,7 @@ struct PlazaSceneMember: Equatable, Sendable {
     func playBlast(memberID: String?, shake: Bool) {
         guard let actor = actor(memberID) else { return }
         actor.blast()
-        guard !isPaused else { return }
+        guard !isFrozen else { return }
         let foot = memberID.flatMap { remotes[$0]?.motion.footPoint } ?? walker.footPoint
         let center = CGPoint(x: foot.x, y: worldSize.height - foot.y + actor.characterSize.height / 2)
         fireworkLayer.launch(PlazaFireworks.blast, at: center, rise: 0, owner: PlazaScene.blastOwner, immediate: true)
@@ -1645,7 +1658,7 @@ struct PlazaSceneMember: Equatable, Sendable {
     /// 발밑에서 먼지가 인다. 기존 몸통박치기의 뛰어들기와 점프의 먼지 그림만 쓴다. 멈춘 장면에서는 먼지를 만들지 않는다.
     func playDrag(by puller: String?, on target: String?, direction: PlazaDirection) {
         actor(puller)?.lunge(toward: direction)
-        guard !isPaused else { return }
+        guard !isFrozen else { return }
         puffDust(under: target)
     }
 
@@ -1654,7 +1667,7 @@ struct PlazaSceneMember: Equatable, Sendable {
     /// 내 3단계 때림만 카메라가 한 번 흔들린다. 다른 나무는 가만히 있다.
     /// 멈춘 장면에서는 아무것도 하지 않는다(노드는 장면을 만들 때 다 만들어 둔 풀이라 더 만들지도 않는다).
     func playTreeHit(tree: Int = 0, by tackler: String?, direction: PlazaDirection, level: Int, drop: ItemKind?) {
-        guard !isPaused, let actor = actor(tackler) else { return }
+        guard !isFrozen, let actor = actor(tackler) else { return }
         let level = min(max(level, 1), PlazaTree.bend.count)
         actor.treeLunge(toward: direction, level: level)
         let foot = tackler.flatMap { remotes[$0]?.motion.footPoint } ?? walker.footPoint
@@ -1685,7 +1698,7 @@ struct PlazaSceneMember: Equatable, Sendable {
 
     /// 맞은 쪽 몸 가운데에서 민 쪽으로 조금 나온 곳에 터졌다 사라지는 충격 그림. 멈춘 장면에서는 그리지 않는다.
     private func showImpact(on target: String?, direction: PlazaDirection) {
-        guard !isPaused, let hit = actor(target) else { return }
+        guard !isFrozen, let hit = actor(target) else { return }
         let foot = target.flatMap { remotes[$0]?.motion.footPoint } ?? walker.footPoint
         let toward = CGFloat(PlazaMap.tileSize) * 0.5
         let back: CGPoint = switch direction {
@@ -1741,7 +1754,7 @@ struct PlazaSceneMember: Equatable, Sendable {
             burst = isWaterNow(tile) ? .none : .ground
         }
         let effects: @MainActor () -> Void = { [weak self] in
-            if let self, !self.isPaused {
+            if let self, !self.isFrozen {
                 switch shot.end {
                 case .actor(let id, let tile):
                     // 맞힌 자리에 더는 없으면(걸어서 피했다) 별 없이 공중에서 터지기만 한다.
@@ -1753,7 +1766,7 @@ struct PlazaSceneMember: Equatable, Sendable {
         let landing: @MainActor () -> Void = { effects(); onLand() }
         let flight = PlazaSnowballFlight(start: start, end: end, endHeight: endHeight, frames: shot.frames, burst: burst)
         // 멈췄거나 가득 찬 장면은 그림 없이 바로 닿은 것으로 친다. 가득 찬 뒤 몰려오는 프레임이 충격 노드를 만들지 못하게 한다.
-        if isPaused || !snowballLayer.launch(flight, onLand: landing) { onLand() }
+        if isFrozen || !snowballLayer.launch(flight, onLand: landing) { onLand() }
     }
 
     private static let impactName = "tackle-impact"
@@ -1820,7 +1833,7 @@ struct PlazaSceneMember: Equatable, Sendable {
     /// 새 춤이 기다리던 춤을 갈아 끼운다. 모르는 이름의 춤은 좌우 흔들기다. 집중 중인지는 컨트롤러가 먼저 가린다.
     @discardableResult
     func playDance(memberID: String, style: String?) -> Bool {
-        guard !isPaused, let r = remotes[memberID], !isWaterNow(r.motion.tile) else { return false }
+        guard !isFrozen, let r = remotes[memberID], !isWaterNow(r.motion.tile) else { return false }
         let chosen = PlazaDance.Style.style(id: style)
         if r.motion.isWalking {
             pendingDances[memberID] = (chosen, PlazaDance.beat)
@@ -1888,7 +1901,7 @@ struct PlazaSceneMember: Equatable, Sendable {
 
     /// 점프: 그 캐릭터가 위로 폴짝 뛰고, 뛸 때와 내려올 때 발밑에서 먼지가 양옆으로 퍼진다. `memberID`가 nil이면 나.
     func playJump(memberID: String?) {
-        guard !isPaused, let actor = actor(memberID) else { return }
+        guard !isFrozen, let actor = actor(memberID) else { return }
         actor.jump()
         puffDust(under: memberID)
         tweens.run(.sequence([.wait(PlazaActor.jumpDuration), .call { [weak self] in self?.puffDust(under: memberID) }]), on: nil)
@@ -2321,6 +2334,9 @@ struct PlazaSceneMember: Equatable, Sendable {
         }
         return out
     }()
+
+    /// The ball the plaza throws now: a race's throws use it.
+    var currentBall: PlazaImage? { balls(season).first }
 
     /// 받아 온 아이템 그림으로 만든 공(봄 꽃잎, 여름 풍선. `PlazaThrowItems`). 있으면 번들 그림 대신 던진다.
     private var itemBalls: [PlazaSeason: [PlazaImage]] = [:]

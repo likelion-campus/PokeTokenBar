@@ -176,4 +176,34 @@ final class PlazaSceneStageTests: XCTestCase {
         twin.size = CGSize(width: 777, height: 555)
         XCTAssertEqual(s.visibleWorldRect, twin.visibleWorldRect, "the override still wins over the stage")
     }
+
+    /// The race takes the stage but the plaza keeps its `isPaused` false: every effect that makes nodes must still stand still (review M4).
+    func testALentStageMakesNoEffectNodesUntilTakenBack() async throws {
+        let s = scene()
+        s.setCharacter(frames())
+        s.applyMembers([PlazaSceneMember(memberID: "a", nickname: "A", isAway: false, tile: TilePoint(x: map.spawn.x + 2, y: map.spawn.y),
+                                         facing: .down, isWalking: false)])
+        s.update(time(0))
+        XCTAssertFalse(s.isFrozen)
+        s.lendStage()
+        XCTAssertTrue(s.isFrozen)
+        XCTAssertFalse(s.isPaused, "the plaza is not paused; it is lent")
+        func count(_ n: PlazaNode) -> Int { 1 + n.children.reduce(0) { $0 + count($1) } }
+        let before = count(s.root)
+        s.playJump(memberID: "a")
+        s.playJump(memberID: nil)
+        s.playTackle(by: "a", on: nil, direction: .right)
+        s.playSparkle(memberID: "a")
+        XCTAssertFalse(s.playFirework(memberID: "a", style: nil))
+        s.playDrag(by: "a", on: nil, direction: .right)
+        s.playBlast(memberID: "a", shake: false)
+        s.playShutterFlash()
+        XCTAssertEqual(count(s.root), before)
+        XCTAssertEqual(s.dustCount, 0)
+        XCTAssertEqual(s.impactCount, 0)
+        s.takeStage()
+        XCTAssertFalse(s.isFrozen)
+        s.playJump(memberID: "a")
+        XCTAssertGreaterThan(s.dustCount, 0, "the effects are back")
+    }
 }
