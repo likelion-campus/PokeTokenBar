@@ -37,6 +37,17 @@ extension PlazaRace {
     var onAgain: ((_ newCourse: Bool) -> Void)?
     var onExit: (() -> Void)?                  // Esc
     var onCloseRequest: (() -> Void)?          // Cmd+W
+    /// Team: my run, at the first frame and whenever tile, facing, stunned, protected, away or finish change.
+    var onRun: ((PlazaRaceRun) -> Void)?
+    /// Team: Enter or keypad Enter.
+    var onChat: (() -> Void)?
+    private let mode: PlazaRaceMode
+    private var rivals: PlazaRaceRivals!
+    /// The other runners as my screen knows them (empty alone).
+    var field: PlazaRaceField { rivals.field }
+    private var lastReported: PlazaRaceRun?
+    private var shown = true
+    private var pausedAt: TimeInterval?
     private(set) var updateCount = 0
     private(set) var runner: PlazaRaceRunner
 
@@ -76,7 +87,8 @@ extension PlazaRace {
     private var worldH: CGFloat = 0, backing: CGFloat = 1
 
     init(course: PlazaRaceCourse, art: PlazaRaceArt, stage: any PlazaStage, nickname: String, color: PlazaColor,
-         uptime: @escaping () -> TimeInterval, reduceMotion: Bool) {
+         uptime: @escaping () -> TimeInterval, reduceMotion: Bool, mode: PlazaRaceMode = .solo) {
+        self.mode = mode
         self.course = course
         self.art = art
         self.stage = stage
@@ -84,7 +96,10 @@ extension PlazaRace {
         self.reduceMotion = reduceMotion
         startedAt = uptime()
         currentModifiers = { [stage] in stage.currentModifiers() }
-        runner = PlazaRaceRunner(start: TilePoint(x: PlazaRace.columns / 2, y: course.startRow))
+        switch mode {
+        case .solo: runner = PlazaRaceRunner(start: TilePoint(x: PlazaRace.columns / 2, y: course.startRow))
+        case .team(_, _, let seat, let players, _): runner = PlazaRaceRunner(start: PlazaRace.startTile(seat: seat, of: players, row: course.startRow))
+        }
         runnerActor = PlazaActor(name: nickname, color: color)
 
         groundTexture = PlazaTexture(art.ground(course))
@@ -115,6 +130,7 @@ extension PlazaRace {
         crateSprites = (0..<course.boxRows.count * PlazaRace.boxColumns.count).map { _ in makePiece(crateTexture) }
         root.addChild(stars.root)
         root.addChild(camera)
+        rivals = PlazaRaceRivals(world: root, camera: camera)
         cover.zPosition = -1
         camera.addChild(cover)   // first: everything else of the race lies over it
         runnerActor.attach(world: root, camera: camera)
@@ -146,8 +162,9 @@ extension PlazaRace {
     // MARK: the stage
 
     /// The race's nodes go over the plaza's tree; its camera and delegate become the stage's.
-    func takeStage() {
-        startedAt = uptime()
+    /// `zero`: the uptime at which the run starts (ms 0); nil: now plus the countdown.
+    func takeStage(runningAt zero: TimeInterval? = nil) {
+        startedAt = zero.map { $0 - Double(PlazaRace.countdown) / 1000 } ?? uptime()
         lastMs = -PlazaRace.countdown
         lastFrame = nil
         if root.parent == nil { stage.root.addChild(root) }
@@ -166,6 +183,43 @@ extension PlazaRace {
 
     func releaseAllKeys() { runner.releaseAll() }
 
+    /// Team: the other runners. A rival is made when it first appears and removed when it is gone.
+    func setRivals(_ list: [PlazaRaceRival]) {
+        rivals.set(list, mode: mode, startRow: course.startRow)
+        layout(ms: raceMilliseconds)
+    }
+
+    func setRivalFrames(_ id: String, _ frames: PlazaCharacterFrames) {
+        rivals.setFrames(id, frames)
+        layout(ms: raceMilliseconds)
+    }
+
+    func rivalActor(_ id: String) -> PlazaActor? { rivals.actor(id) }
+    func rivalStars(_ id: String) -> PlazaRaceStars? { rivals.stars(id) }
+
+    /// False while my window is hidden: the keys are let go and my run says `away` (R18). True: it does not, and judging goes on
+    /// from now, so what crossed my tile while hidden is not a hit (review M3).
+    func setShown(_ isShown: Bool) {
+        guard isShown != shown else { return }
+        shown = isShown
+        if isShown {
+            lastMs = raceMilliseconds
+        } else {
+            runner.releaseAll()
+        }
+        report(ms: raceMilliseconds)
+    }
+
+    private func report(ms: Int) {
+        guard case .team(let game, let round, _, _, _) = mode, let onRun else { return }
+        let run = PlazaRaceRun(game: game, round: round, tile: runner.tile, facing: runner.facing,
+                               stunned: runner.isStunned(at: ms) ? true : nil, protected: runner.isProtected(at: ms) ? true : nil,
+                               away: shown ? nil : true, finishMs: runner.finishedAt)
+        guard run != lastReported else { return }
+        lastReported = run
+        onRun(run)
+    }
+
     /// ms since the start, negative during the countdown.
     var raceMilliseconds: Int { Int(((uptime() - startedAt) * 1000).rounded()) - PlazaRace.countdown }
 
@@ -179,17 +233,29 @@ extension PlazaRace {
         clock += dt
         if currentModifiers().contains(.command) { runner.releaseAll() }
         let ms = raceMilliseconds
-        runner.advance(from: lastMs, to: ms, course: course)
-        lastMs = ms
+        if shown {
+            runner.advance(from: lastMs, to: ms, course: course, others: field.blocking, speedUp: field.speedUp(row: runner.tile.y))
+            lastMs = ms
+        }
         let pose = PlazaPose.choice(facing: runner.facing, isWalking: runner.isMoving, clock: clock)
         runnerActor.animate(by: dt, useBack: pose.useBack)
+        rivals.advance(by: dt, course: course, clock: clock)
         layout(ms: ms)
+        report(ms: ms)
     }
 
     func stageDidChangeSize(from old: CGSize) { layout(ms: raceMilliseconds) }
 
-    /// The platform drops key-ups while the stage is paused; a key still "held" afterwards would run the runner by itself.
-    func stagePausedChanged(_ paused: Bool) { if paused { runner.releaseAll() } }
+    /// The platform drops key-ups while the stage is paused; a key still "held" afterwards would run the runner by itself. A short
+    /// pause is the render watchdog's kick, and a key held through it stays held (review M2).
+    func stagePausedChanged(_ paused: Bool) {
+        if paused {
+            pausedAt = uptime()
+        } else if let since = pausedAt {
+            pausedAt = nil
+            if uptime() - since > PlazaRace.shortPause { runner.releaseAll() }
+        }
+    }
 
     // MARK: keys
 
@@ -198,6 +264,11 @@ extension PlazaRace {
         let command = e.modifiers.contains(.command)
         if let d = Self.direction(e.keyCode) {
             if !command { runner.press(d) }
+            return
+        }
+        if case .team = mode {
+            if command { if e.keyCode == PlazaKeyCode.w { onCloseRequest?() } }
+            else if e.keyCode == PlazaKeyCode.returnKey || e.keyCode == PlazaKeyCode.keypadEnter { onChat?() }
             return
         }
         switch e.keyCode {
@@ -361,6 +432,10 @@ extension PlazaRace {
         } else {
             stars.hide()
         }
+
+        rivals.place(course: course, side: s, margin: margin, worldH: worldH, ms: ms, clock: clock, reduceMotion: reduceMotion, context: context,
+                     box: CGSize(width: Self.runnerBox.width, height: Self.runnerBox.height), starsWidth: Self.starsWidth,
+                     waterRect: { [self] in waterRect(around: $0, s: s, worldH: worldH, margin: margin) })
 
         placeTexts(ms: ms, s: s, backing: backing, size: size)
     }

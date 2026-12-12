@@ -596,6 +596,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         r.run(from: 0, to: 500)
         let tile = r.scene.runner.tile
         r.scene.stagePausedChanged(true)   // the key-up that comes now is lost
+        r.clock.now += 1                   // a real pause, not the watchdog's kick (review M2)
         r.scene.stagePausedChanged(false)
         r.run(from: 60500, to: 62000)      // a minute later on the race's clock
         XCTAssertGreaterThanOrEqual(r.scene.runner.tile.y, tile.y - 1, "no more than the step under way")
@@ -667,5 +668,362 @@ final class PlazaRaceSceneTests: XCTestCase {
         }
         XCTAssertEqual(try text(r).size, try text(fresh).size)
         XCTAssertEqual(try text(r).position, try text(fresh).position)
+    }
+
+    // MARK: team mode
+
+    private func teamRig(_ course: Course? = nil, seat: Int = 0, players: Int = 2, round: Int = 1, reduceMotion: Bool = false,
+                         size: CGSize? = nil) throws -> Rig {
+        let stage = PlazaHeadlessStage(size: size ?? big)
+        let clock = Clock()
+        let scene = PlazaRaceScene(course: course ?? plain(), art: try art(), stage: stage, nickname: "나", color: PlazaColor(hex: 0xFFFFFF),
+                                   uptime: { clock.now }, reduceMotion: reduceMotion,
+                                   mode: .team(game: "g", round: round, seat: seat, players: players, stage: 1))
+        scene.backingOverride = 2
+        scene.currentModifiers = { [] }
+        scene.setCharacter(frames())
+        scene.takeStage()
+        return Rig(scene: scene, stage: stage, clock: clock, start: clock.now)
+    }
+
+    private func rival(_ id: String, seat: Int, at tile: TilePoint?, round: Int = 1, game: String = "g", stunned: Bool? = nil,
+                       protected: Bool? = nil, away: Bool? = nil, finishMs: Int? = nil) -> PlazaRaceRival {
+        let run = tile.map { PlazaRaceRun(game: game, round: round, tile: $0, facing: .up, stunned: stunned, protected: protected,
+                                           away: away, finishMs: finishMs) }
+        return PlazaRaceRival(id: id, seat: seat, nickname: id, color: PlazaColor(hex: 0xFFAA00), run: run)
+    }
+
+    func testATeamRunnerStartsOnItsSeatsTile() async throws {
+        let r = try teamRig(seat: 2, players: 4)
+        XCTAssertEqual(r.scene.runner.tile, TilePoint(x: 8, y: r.scene.course.startRow))
+        XCTAssertEqual(r.scene.runner.tile, PlazaRace.startTile(seat: 2, of: 4, row: r.scene.course.startRow))
+    }
+
+    func testTheRunStartsAtTheGivenUptime() async throws {
+        let r = try teamRig()
+        r.scene.takeStage(runningAt: r.clock.now + 8)
+        XCTAssertEqual(r.scene.raceMilliseconds, -8000)
+        r.clock.now += 8
+        XCTAssertEqual(r.scene.raceMilliseconds, 0)
+    }
+
+    func testRivalsStandOnTheirLastToldTileAndBlockMe() async throws {
+        let r = try teamRig()
+        let y = r.scene.course.startRow
+        let home = r.scene.runner.tile
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: home.x + 1, y: y))])
+        r.scene.stageKeyDown(key(PlazaKeyCode.right))
+        r.run(from: 0, to: 600)
+        XCTAssertEqual(r.scene.runner.tile, home, "the rival blocks the way")
+        XCTAssertEqual(r.scene.runner.facing, .right, "and I turn to it")
+        // The told tile blocks at once, though the rival is still drawn where it was.
+        r.scene.stageKeyUp(keyCode: PlazaKeyCode.right)
+        let r2 = try teamRig()
+        r2.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: home.x + 2, y: y))])
+        r2.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: home.x + 1, y: y))])
+        r2.scene.stageKeyDown(key(PlazaKeyCode.right))
+        r2.frame(0)
+        r2.frame(16)
+        XCTAssertEqual(r2.scene.field.blocking, [TilePoint(x: home.x + 1, y: y)])
+        XCTAssertEqual(r2.scene.runner.tile, home, "blocked by the told tile, not by the one it is drawn on")
+    }
+
+    func testARivalWithoutARunForThisRoundStandsOnItsStartTile() async throws {
+        let r = try teamRig(seat: 0, players: 2, round: 2)
+        let y = r.scene.course.startRow
+        let start = PlazaRace.startTile(seat: 1, of: 2, row: y)
+        let far = TilePoint(x: 1, y: y - 5)
+        r.scene.setRivals([rival("none", seat: 1, at: nil), rival("old", seat: 1, at: far, round: 1), rival("other", seat: 1, at: far, round: 2, game: "x")])
+        XCTAssertEqual(r.scene.field.rivals.map(\.tile), [start, start, start])
+        r.scene.setRivals([rival("none", seat: 1, at: far, round: 2)])
+        XCTAssertEqual(r.scene.field.rivals.map(\.tile), [far], "a run of this round and game is believed")
+    }
+
+    func testARivalFollowsItsToldTilesOneStepAtATime() async throws {
+        let r = try teamRig()
+        let y = r.scene.course.startRow, x = 10
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: x, y: y))])
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: x, y: y - 1))])
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: x, y: y - 2))])
+        let a = try XCTUnwrap(r.scene.rivalActor("a"))
+        r.frame(0)
+        let startY = a.characterY
+        XCTAssertEqual(r.scene.field.rivals[0].tile, TilePoint(x: x, y: y - 2))
+        XCTAssertEqual(r.scene.field.rivals[0].drawn, TilePoint(x: x, y: y))
+        r.frame(50)
+        XCTAssertEqual(r.scene.field.rivals[0].drawn, TilePoint(x: x, y: y), "a quarter of the first step")
+        XCTAssertGreaterThan(a.characterY, startY, "moving up the screen")
+        r.frame(150)
+        XCTAssertEqual(r.scene.field.rivals[0].drawn, TilePoint(x: x, y: y - 1))
+        r.frame(350)
+        XCTAssertEqual(r.scene.field.rivals[0].drawn, TilePoint(x: x, y: y - 2), "after the second step began")
+        r.frame(600)
+        XCTAssertEqual(r.scene.field.rivals[0].drawn, TilePoint(x: x, y: y - 2))
+        let s = r.scene.side, h = CGFloat(r.scene.course.rows) * s
+        XCTAssertEqual(a.characterY, h - (CGFloat(y - 2) + 0.875) * s, accuracy: 1)
+        XCTAssertEqual(a.characterX, (2 + CGFloat(x) + 0.5) * s, accuracy: 1)
+    }
+
+    func testRivalsShowStarsBlinkAndSwimFromTheirRun() async throws {
+        let y0 = plain().startRow
+        var course = plain()
+        course.pits = Set((0..<14).flatMap { x in [TilePoint(x: x, y: y0 - 3), TilePoint(x: x, y: y0 - 2)] })
+        let r = try teamRig(course)
+        let pit = TilePoint(x: 10, y: y0 - 3), dry = TilePoint(x: 11, y: y0)
+        r.scene.setRivals([rival("hit", seat: 1, at: dry, stunned: true, protected: true), rival("pit", seat: 2, at: pit)])
+        for id in ["hit", "pit"] { r.scene.setRivalFrames(id, frames()) }
+        r.frame(0)
+        XCTAssertFalse(r.scene.rivalStars("hit")!.root.isHidden)
+        XCTAssertTrue(r.scene.rivalStars("pit")!.root.isHidden)
+        let hit = try XCTUnwrap(r.scene.rivalActor("hit")), swimmer = try XCTUnwrap(r.scene.rivalActor("pit"))
+        XCTAssertEqual(hit.characterOpacity, 0.4, accuracy: 0.001)      // 0 mod 400 < 200
+        r.frame(300)
+        XCTAssertEqual(hit.characterOpacity, 1, accuracy: 0.001)
+        XCTAssertEqual(swimmer.characterOpacity, 1, accuracy: 0.001)
+        XCTAssertLessThan(swimmer.visibleSpriteHeight, swimmer.fullSpriteHeight, "a rival in a pit is cut to its top")
+        XCTAssertFalse(swimmer.isSwimRingVisible, "a pit has no ripple")
+        XCTAssertEqual(hit.visibleSpriteHeight, hit.fullSpriteHeight, accuracy: 0.001)
+        r.scene.setRivals([rival("hit", seat: 1, at: dry), rival("pit", seat: 2, at: pit)])
+        r.frame(316)
+        XCTAssertTrue(r.scene.rivalStars("hit")!.root.isHidden, "no stars once the run says it can run")
+        // Water draws the ring.
+        let water = Course.bare(floors: [.water, .grass, .grass, .grass, .grass])
+        let w = try teamRig(water)
+        let wet = try XCTUnwrap((0..<water.rows).lazy.flatMap { y in (0..<14).map { TilePoint(x: $0, y: y) } }.first { water.isSoft($0) })
+        w.scene.setRivals([rival("w", seat: 1, at: wet)])
+        w.scene.setRivalFrames("w", frames())
+        w.frame(0)
+        XCTAssertTrue(w.scene.rivalActor("w")!.isSwimRingVisible)
+        // Reduced motion: dim all the time, and the stars do not turn.
+        let still = try teamRig(course, reduceMotion: true)
+        still.scene.setRivals([rival("hit", seat: 1, at: dry, stunned: true, protected: true)])
+        still.scene.setRivalFrames("hit", frames())
+        let positions = { still.scene.rivalStars("hit")!.root.children.map(\.position) }
+        still.frame(0)
+        let first = positions()
+        for ms in [100, 300, 500] {
+            still.frame(ms)
+            XCTAssertEqual(still.scene.rivalActor("hit")!.characterOpacity, 0.4, accuracy: 0.001)
+        }
+        XCTAssertEqual(positions(), first)
+    }
+
+    func testAFinishedRivalDoesNotBlock() async throws {
+        let r = try teamRig()
+        let y = r.scene.course.startRow, home = r.scene.runner.tile
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: home.x, y: y - 1), finishMs: 30000)])
+        XCTAssertTrue(r.scene.field.blocking.isEmpty)
+        r.scene.stageKeyDown(key(PlazaKeyCode.up))
+        r.run(from: 0, to: 100)
+        XCTAssertEqual(r.scene.runner.tile.y, y - 1)
+    }
+
+    func testTheLastRunnerRunsFifteenPercentFaster() async throws {
+        func secondTile(rivalRow: Int) throws -> Int {
+            let r = try teamRig()
+            let y = r.scene.course.startRow
+            r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 10, y: y + rivalRow))])
+            r.scene.stageKeyDown(key(PlazaKeyCode.up))
+            var first: Int?
+            for ms in 0...600 {
+                r.frame(ms)
+                if first == nil, r.scene.runner.tile.y == y - 1 { first = ms }
+                if let f = first, r.scene.runner.tile.y == y - 2 { return ms - f }
+            }
+            XCTFail("no second tile")
+            return 0
+        }
+        XCTAssertEqual(Double(try secondTile(rivalRow: -4)), 174, accuracy: 3, "last of two: 200 / 1.15")
+        XCTAssertEqual(Double(try secondTile(rivalRow: 0)), 200, accuracy: 3, "level: the plain pace")
+    }
+
+    func testMyRunIsReportedOnlyWhenItChanges() async throws {
+        var course = plain()
+        course.cannons = [Course.Cannon(tile: TilePoint(x: 0, y: course.startRow - 2), direction: .right, phase: 0)]
+        let r = try teamRig(course, seat: 0, players: 2)
+        var runs: [PlazaRaceRun] = []
+        r.scene.onRun = { runs.append($0) }
+        r.run(from: -3000, to: -16)
+        XCTAssertEqual(runs.count, 1, "once, at the first frame")
+        XCTAssertEqual(runs[0], PlazaRaceRun(game: "g", round: 1, tile: r.scene.runner.tile, facing: .up, stunned: nil, protected: nil, away: nil, finishMs: nil))
+        r.run(from: 0, to: 100)
+        XCTAssertEqual(runs.count, 1, "standing still reports nothing")
+        r.scene.stageKeyDown(key(PlazaKeyCode.up))
+        r.run(from: 116, to: 6000)
+        for (a, b) in zip(runs, runs.dropFirst()) { XCTAssertNotEqual(a, b, "a report is sent only on a change") }
+        XCTAssertTrue(runs.contains { $0.stunned == true }, "the stun is reported")
+        XCTAssertTrue(runs.contains { $0.protected == true }, "and the protection")
+        XCTAssertTrue(runs.contains { $0.stunned == nil && $0.protected == true }, "the stun ends before the protection does")
+        XCTAssertNil(runs.last?.protected, "the report after the protection ended")
+        XCTAssertEqual(runs.last?.tile, r.scene.runner.tile)
+        XCTAssertLessThan(runs.count, 40)
+        // The finish is reported with its time.
+        let f = try teamRig()
+        var fruns: [PlazaRaceRun] = []
+        f.scene.onRun = { fruns.append($0) }
+        f.scene.stageKeyDown(key(PlazaKeyCode.up))
+        for ms in stride(from: 0, through: 40000, by: 16) {
+            f.frame(ms)
+            if f.scene.runner.finishedAt != nil { break }
+        }
+        f.run(from: f.scene.raceMilliseconds + 16, to: f.scene.raceMilliseconds + 200)
+        let done = try XCTUnwrap(f.scene.runner.finishedAt)
+        XCTAssertEqual(fruns.last?.finishMs, done)
+        XCTAssertEqual(fruns.filter { $0.finishMs != nil }.count, 1)
+    }
+
+    func testTeamKeysEnterAsksForTheChatAndEscSpaceNDoNothingYet() async throws {
+        let r = try teamRig()
+        var chat = 0, exit = 0, again = 0
+        r.scene.onChat = { chat += 1 }
+        r.scene.onExit = { exit += 1 }
+        r.scene.onAgain = { _ in again += 1 }
+        r.scene.stageKeyDown(key(PlazaKeyCode.returnKey))
+        r.scene.stageKeyDown(key(PlazaKeyCode.keypadEnter))
+        XCTAssertEqual(chat, 2)
+        r.scene.stageKeyDown(key(PlazaKeyCode.returnKey, isRepeat: true))
+        XCTAssertEqual(chat, 2, "a held key asks once")
+        for code in [PlazaKeyCode.escape, PlazaKeyCode.space, PlazaKeyCode.n, PlazaKeyCode.c, PlazaKeyCode.v, PlazaKeyCode.z] {
+            r.scene.stageKeyDown(key(code))
+        }
+        XCTAssertEqual(chat, 2)
+        XCTAssertEqual(exit, 0)
+        XCTAssertEqual(again, 0)
+        // Solo keeps its keys.
+        let solo = try rig()
+        var soloChat = 0, soloExit = 0
+        solo.scene.onChat = { soloChat += 1 }
+        solo.scene.onExit = { soloExit += 1 }
+        solo.scene.stageKeyDown(key(PlazaKeyCode.returnKey))
+        solo.scene.stageKeyDown(key(PlazaKeyCode.escape))
+        XCTAssertEqual(soloChat, 0)
+        XCTAssertEqual(soloExit, 1)
+    }
+
+    func testNoSpriteIsAddedPerFrameWithEightRunners() async throws {
+        let r = try teamRig(Course.make(seed: 3, round: 1), seat: 3, players: 8)
+        let y = r.scene.course.startRow
+        func told(_ k: Int) -> [PlazaRaceRival] {
+            (0..<8).filter { $0 != 3 }.map { seat in
+                rival("p\(seat)", seat: seat, at: TilePoint(x: seat * 2 % 14, y: y - k / 20), stunned: k % 7 == 0 ? true : nil,
+                      protected: k % 5 == 0 ? true : nil, finishMs: k > 250 && seat == 0 ? 20000 : nil)
+            }
+        }
+        r.scene.setRivals(told(0))
+        for seat in (0..<8) where seat != 3 { r.scene.setRivalFrames("p\(seat)", frames()) }
+        r.scene.stageKeyDown(key(PlazaKeyCode.up))
+        for k in 0..<10 { r.frame(-3000 + k * 33) }
+        let after10 = r.stage.root.descendantCount
+        for k in 10..<300 {
+            r.scene.setRivals(told(k))
+            r.frame(-3000 + k * 33)
+        }
+        XCTAssertEqual(r.stage.root.descendantCount, after10)
+    }
+
+    func testARivalWhoLeftIsRemovedAndALatePictureArrives() async throws {
+        let r = try teamRig()
+        let y = r.scene.course.startRow
+        let before = r.stage.root.descendantCount
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 10, y: y))])
+        let withOne = r.stage.root.descendantCount
+        XCTAssertGreaterThan(withOne, before)
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 10, y: y)), rival("b", seat: 2, at: TilePoint(x: 12, y: y))])
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 10, y: y))])
+        XCTAssertEqual(r.stage.root.descendantCount, withOne, "b's nodes are gone")
+        XCTAssertNil(r.scene.rivalActor("b"))
+        r.scene.setRivalFrames("b", frames())   // its picture arrives after it left
+        XCTAssertEqual(r.stage.root.descendantCount, withOne)
+        XCTAssertEqual(r.scene.field.rivals.map(\.id), ["a"])
+        r.frame(0)
+        XCTAssertEqual(r.scene.rivalActor("a")!.fullSpriteHeight, 0, "no picture yet")
+        r.scene.setRivalFrames("a", frames())
+        r.frame(16)
+        XCTAssertEqual(r.scene.rivalActor("a")!.fullSpriteHeight, 1.9 * r.scene.side, accuracy: 0.5, "fitted like mine")
+        r.scene.setRivals([])
+        XCTAssertEqual(r.stage.root.descendantCount, before)
+    }
+
+    // MARK: the watchdog, hiding
+
+    func testAWatchdogKickKeepsAHeldArrow() async throws {
+        let r = try teamRig()
+        r.scene.stageKeyDown(key(PlazaKeyCode.up))
+        r.run(from: 0, to: 500)
+        let tile = r.scene.runner.tile
+        r.scene.stagePausedChanged(true)
+        r.clock.now += 0.05
+        r.scene.stagePausedChanged(false)
+        r.run(from: 600, to: 1500)
+        XCTAssertLessThan(r.scene.runner.tile.y, tile.y - 1, "still running")
+    }
+
+    func testAPauseLongerThanATenthReleasesTheKeys() async throws {
+        let r = try teamRig()
+        r.scene.stageKeyDown(key(PlazaKeyCode.up))
+        r.run(from: 0, to: 500)
+        let tile = r.scene.runner.tile
+        r.scene.stagePausedChanged(true)
+        r.clock.now += 0.15
+        r.scene.stagePausedChanged(false)
+        r.run(from: 60500, to: 62000)
+        XCTAssertGreaterThanOrEqual(r.scene.runner.tile.y, tile.y - 1)
+        XCTAssertLessThanOrEqual(r.scene.runner.tile.y, tile.y)
+    }
+
+    func testAHiddenSceneJudgesFromTheReshow() async throws {
+        var course = plain()
+        course.cannons = [Course.Cannon(tile: TilePoint(x: 0, y: course.startRow), direction: .right, phase: 0)]
+        let start = PlazaRace.startTile(seat: 0, of: 2, row: course.startRow)
+        let hitMs = try XCTUnwrap((1..<3000).first { PlazaRaceHazards.hit(course, tile: start, from: $0 - 1, to: $0) != nil })
+        // Control: a runner that stays shown is hit.
+        let control = try teamRig(course)
+        control.frame(hitMs - 200)
+        control.frame(hitMs + 300)
+        XCTAssertTrue(control.scene.runner.isStunned(at: hitMs + 300), "the ball crosses the tile")
+        let r = try teamRig(course)
+        r.frame(hitMs - 200)
+        r.scene.setShown(false)
+        r.frame(hitMs + 300)               // a frame that still arrives while hidden judges nothing
+        r.scene.setShown(true)
+        r.frame(hitMs + 316)
+        XCTAssertFalse(r.scene.runner.isStunned(at: hitMs + 316), "what crossed me while hidden is not judged")
+        XCTAssertEqual(r.scene.runner.tile, start)
+        // Hidden with no frame at all.
+        let q = try teamRig(course)
+        q.frame(hitMs - 200)
+        q.scene.setShown(false)
+        q.clock.now = q.start + Double(hitMs + 300 + PlazaRace.countdown) / 1000
+        q.scene.setShown(true)
+        q.frame(hitMs + 316)
+        XCTAssertFalse(q.scene.runner.isStunned(at: hitMs + 316))
+    }
+
+    func testHidingReportsMeAwayAndShowingClearsIt() async throws {
+        let r = try teamRig()
+        var runs: [PlazaRaceRun] = []
+        r.scene.onRun = { runs.append($0) }
+        r.frame(-3000)
+        XCTAssertEqual(runs.count, 1)
+        r.scene.stageKeyDown(key(PlazaKeyCode.up))
+        r.scene.setShown(false)
+        XCTAssertEqual(runs.count, 2)
+        XCTAssertEqual(runs.last?.away, true)
+        r.run(from: 0, to: 600)
+        XCTAssertEqual(r.scene.runner.tile, PlazaRace.startTile(seat: 0, of: 2, row: r.scene.course.startRow), "the keys were released")
+        r.scene.setShown(true)
+        XCTAssertEqual(runs.count, 3)
+        XCTAssertNil(runs.last?.away)
+        XCTAssertEqual(runs[2].tile, runs[0].tile)
+    }
+
+    func testIWalkThroughAnAwayRival() async throws {
+        let r = try teamRig()
+        let y = r.scene.course.startRow, home = r.scene.runner.tile
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: home.x, y: y - 1), away: true)])
+        XCTAssertTrue(r.scene.field.blocking.isEmpty)
+        r.scene.stageKeyDown(key(PlazaKeyCode.up))
+        r.run(from: 0, to: 100)
+        XCTAssertEqual(r.scene.runner.tile, TilePoint(x: home.x, y: y - 1))
     }
 }
