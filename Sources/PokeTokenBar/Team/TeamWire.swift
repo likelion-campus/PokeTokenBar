@@ -75,6 +75,9 @@ struct TeamPresence: Codable, Equatable, Sendable {
     /// This member's own number auction bid (`PlazaAuctionBid`). Left out when none; a receiver keeps it only inside
     /// `PlazaAuctionBid.accepted`'s bounds; unreadable values become nil; earlier versions ignore it.
     @LossyOptional var gameBid: PlazaAuctionBid?
+    /// This member's own obstacle race run (`PlazaRaceRun`). Left out when none; a receiver keeps it only inside
+    /// `PlazaRaceRun.accepted`'s bounds; unreadable values become nil; earlier versions ignore it.
+    @LossyOptional var gameRun: PlazaRaceRun?
 }
 
 /// 읽을 수 없는 값(나중 버전의 모양, 잘못된 값)을 nil 로 읽는 선택값. 이 필드만 너그럽고 나머지 필드는 합성 Codable 그대로라,
@@ -259,6 +262,7 @@ enum TeamMessage: Codable, Equatable, Sendable {
     case emote(TeamEmote)
     case chat(TeamChat)
     case draw(TeamDraw)
+    case race(PlazaRaceSignal)
 }
 
 /// One message of the plaza drawing game: a stroke, a clear, or a snapshot that brings a late joiner up to date.
@@ -288,7 +292,7 @@ enum TeamWire {
 
     /// The top-level key of an encoded `TeamMessage`.
     private static let knownKinds: Set<String> = [
-        "hello", "inventory", "events", "reactions", "profileRequest", "profile", "presence", "emote", "chat", "draw",
+        "hello", "inventory", "events", "reactions", "profileRequest", "profile", "presence", "emote", "chat", "draw", "race",
     ]
 
     /// 4-byte big-endian length + JSON. Dates use Foundation's default (exact Double seconds).
@@ -334,7 +338,7 @@ enum TeamWire {
         } catch {
             // Presence (apart from the plaza schedule it carries), emotes and chat are ephemeral, so a value a later version added (an
             // emote kind, a direction) is skipped like an unknown key instead of cooling the sender down.
-            if kind == "presence" || kind == "emote" || kind == "chat" || kind == "draw" { return nil }
+            if kind == "presence" || kind == "emote" || kind == "chat" || kind == "draw" || kind == "race" { return nil }
             throw WireError.malformed
         }
     }

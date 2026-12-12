@@ -1059,6 +1059,41 @@ final class TeamSessionTests: XCTestCase {
         XCTAssertEqual(a.session.makePresence().gameBid, bid)
     }
 
+    func testMyRunReachesTeammatesAtOnce() async {
+        let a = node("A"), b = node("B")
+        connect(a, b)
+        let state = recruiting(host: a.memberID)
+        let run = PlazaRaceRun(game: state.id, round: 2, tile: TilePoint(x: 4, y: 7), facing: .up, stunned: nil, protected: true, away: nil, finishMs: nil)
+        a.session.updateGame(state, join: state.id, run: run)
+        XCTAssertEqual(b.session.members[a.memberID]?.gameRun, run)
+        XCTAssertEqual(b.session.members[a.memberID]?.game, state)
+    }
+
+    func testARunIsNotSentWithoutItsGame() async {
+        let a = node("A")
+        let state = recruiting(host: a.memberID)
+        let run = PlazaRaceRun(game: state.id, round: 2, tile: TilePoint(x: 4, y: 7), facing: .up, stunned: nil, protected: nil, away: nil, finishMs: nil)
+        a.session.updateGame(nil, join: nil, run: run)
+        XCTAssertNil(a.session.makePresence().gameRun)
+        var other = run
+        other.game = "other"
+        a.session.updateGame(state, join: nil, run: other)
+        XCTAssertNil(a.session.makePresence().gameRun)
+        a.session.updateGame(state, join: nil, run: run)
+        XCTAssertEqual(a.session.makePresence().gameRun, run)
+    }
+
+    func testARaceSignalReachesTeammates() async {
+        let a = node("A"), b = node("B")
+        connect(a, b)
+        var got: [(String, PlazaRaceSignal)] = []
+        b.session.onRace = { got.append(($0, $1)) }
+        let s = PlazaRaceSignal(game: "g1", round: 1, action: .pull, target: b.memberID, direction: .down, tiles: 1, tile: TilePoint(x: 2, y: 3))
+        a.session.sendRace(s)
+        XCTAssertEqual(got.map(\.0), [a.memberID])
+        XCTAssertEqual(got.map(\.1), [s])
+    }
+
     func testPresenceCarriesFlushedOnlyWhileOn() async {
         let a = node("A"), b = node("B")
         connect(a, b)

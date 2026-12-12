@@ -39,11 +39,16 @@ enum PlazaSnowball {
     /// 앞쪽 1...range칸. 막는 칸 앞에서 멈춘다. 몸이 덮은 첫 칸이 맞는 곳(그 칸을 덮는 몸이 여럿이면 발이 가장 가까운 쪽, 같으면 작은 ID)이고,
     /// 없으면 마지막 열린 칸이 땅 끝이다. 바로 앞 칸이 막혀 있으면 nil. 던지는 쪽의 등급은 상관없다.
     static func aim(from: TilePoint, facing: PlazaDirection, bodies: [String: PlazaBody], map: PlazaMap) -> PlazaSnowballShot? {
+        aim(from: from, facing: facing, bodies: bodies, blocks: { blocksBall($0, in: map) })
+    }
+
+    /// `aim` over any ground: `blocks` says which tiles stop a ball (the race's course uses this).
+    static func aim(from: TilePoint, facing: PlazaDirection, bodies: [String: PlazaBody], blocks: (TilePoint) -> Bool) -> PlazaSnowballShot? {
         var tile = from
         var last: TilePoint?
         for _ in 1...range {
             tile = PlazaWalker.offset(tile, facing)
-            if blocksBall(tile, in: map) { break }
+            if blocks(tile) { break }
             if let id = PlazaTargeting.covering(tile, members: bodies) {
                 return PlazaSnowballShot(from: from, direction: facing, end: .actor(id: id, tile: tile))
             }
@@ -58,11 +63,16 @@ enum PlazaSnowball {
     /// 내 지도에서 공을 막는 칸(`blocksBall`)이 몸이 덮은 칸보다 먼저 나오면 nil이고 `blocked` 가 true다(몸이 줄에 없으면 막혔는지 따지지 않는 평범한 빗나감): 나무가 없던 옛 지도의 팀원이 던진 공이나
     /// 고친 앱이 보낸 공은 나무를 지나 나를 밀지 못한다.
     static func trace(thrower: TilePoint, target: PlazaBody, direction: PlazaDirection, map: PlazaMap) -> (hit: TilePoint?, blocked: Bool) {
+        trace(thrower: thrower, target: target, direction: direction, blocks: { blocksBall($0, in: map) })
+    }
+
+    /// `trace` over any ground: `blocks` says which tiles stop a ball.
+    static func trace(thrower: TilePoint, target: PlazaBody, direction: PlazaDirection, blocks: (TilePoint) -> Bool) -> (hit: TilePoint?, blocked: Bool) {
         var tile = thrower
         var blocked = false
         for _ in 1...reach {
             tile = PlazaWalker.offset(tile, direction)
-            if blocksBall(tile, in: map) { blocked = true }
+            if blocks(tile) { blocked = true }
             if target.covers(tile) { return blocked ? (nil, true) : (tile, false) }
         }
         return (nil, false)   // never on the line (or too far): an ordinary miss, drawn as before

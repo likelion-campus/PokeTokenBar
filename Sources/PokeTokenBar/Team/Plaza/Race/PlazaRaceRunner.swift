@@ -4,6 +4,7 @@ extension PlazaRace {
     static let step = 0.2, plungeStep = 0.36, swimStep = 0.33, iceStep = 0.12, knockStep = 0.07   // seconds a tile
     static let logKnock = 3, logStun = 800, ballKnock = 2, ballStun = 600, protection = 2000      // tiles, ms
     static let maxFrame = 50, longGap = 1000                                                       // ms
+    static let bumpStun = 1000, overtakeStun = 500, overtakeCooldown = 3000, overtakeLock = 1500, actionInterval = 300   // ms
 }
 
 /// One character on the course: walks, swims, slides on ice, is knocked about and finishes. Values only; the time is
@@ -23,6 +24,10 @@ struct PlazaRaceRunner: Sendable {
     private var knockLeft = 0
     /// The step under way ends on ice, so a slide follows it.
     private var stepsOntoIce = false
+    /// No overtake before this time: the cooldown after one's own, the lock after being overtaken.
+    private var overtakeFrom = PlazaRaceRunner.never
+    /// The tile an overtake steps onto though a runner stands on it, until that push ends.
+    private var passThrough: TilePoint?
     private static let never = Int.min / 2
     /// A push is cut short by the first tile it may not enter, so its length only has to be large.
     private static let pushTiles = 1000
@@ -54,6 +59,46 @@ struct PlazaRaceRunner: Sendable {
 
     func isStunned(at ms: Int) -> Bool { ms < stunnedUntil }
     func isProtected(at ms: Int) -> Bool { ms < protectedUntil }
+
+    func canOvertake(at ms: Int) -> Bool { started && finishedAt == nil && !isStunned(at: ms) && ms >= overtakeFrom }
+
+    // MARK: teammates
+
+    /// A teammate's C or V: knocked as a hazard knocks it, stunned `stun`, protected from the moment of the hit.
+    mutating func bumped(_ d: PlazaDirection, tiles: Int, stun: Int, at ms: Int) {
+        guard finishedAt == nil else { return }
+        knock(d, tiles: tiles, stun: stun, at: ms)
+    }
+
+    /// The puller makes room: one tile, no stun, no protection; nothing if that tile is blocked.
+    mutating func stepBack(_ d: PlazaDirection) {
+        guard finishedAt == nil else { return }
+        knockLeft = 1
+        walker.push(d, tiles: Self.pushTiles)
+    }
+
+    /// One tile up at `knockStep`, through whoever stands there.
+    mutating func overtake(at ms: Int) {
+        guard canOvertake(at: ms) else { return }
+        overtakeFrom = ms + PlazaRace.overtakeCooldown
+        passThrough = TilePoint(x: tile.x, y: tile.y - 1)
+        knockLeft = 1
+        walker.push(.up, tiles: Self.pushTiles)
+    }
+
+    /// Pulled behind an overtaker: stands on `t`, stops, is protected, and may not overtake for a while.
+    mutating func overtaken(to t: TilePoint, at ms: Int) {
+        guard finishedAt == nil else { return }
+        walker = PlazaWalker(tile: t, facing: walker.facing)
+        sent.removeAll()
+        inputCleared = true
+        knockLeft = 0
+        stepsOntoIce = false
+        passThrough = nil
+        stunnedUntil = ms + PlazaRace.overtakeStun
+        protectedUntil = ms + PlazaRace.protection
+        overtakeFrom = max(overtakeFrom, ms + PlazaRace.overtakeLock)
+    }
 
     // MARK: keys
 
@@ -141,14 +186,15 @@ struct PlazaRaceRunner: Sendable {
         if mayWalk, !inSlide { for d in keys where !sent.contains(d) { sent.insert(d); walker.press(d) } }
         let done = finishedAt != nil
         var left = knockLeft, knocking = false
-        func may(_ t: TilePoint) -> Bool {
-            !course.blocks(t) && !others.contains(t) && !PlazaRaceHazards.isClosedDoor(course, t, at: b)
+        let pass = passThrough
+        func may(_ t: TilePoint, pushed: Bool = false) -> Bool {
+            !course.blocks(t) && (!others.contains(t) || (pushed && t == pass)) && !PlazaRaceHazards.isClosedDoor(course, t, at: b)
         }
         walker.advance(by: Double(b - a) / 1000, canEnterFrom: { _, to in
             knocking = false
             return !done && may(to)
         }, canPushInto: { from, to in
-            guard !done, may(to) else { left = 0; return false }
+            guard !done, may(to, pushed: true) else { left = 0; return false }
             if left > 0 {
                 knocking = true
                 left = course.isSoft(to) ? 0 : left - 1   // a knock ends in the first soft tile
@@ -164,6 +210,7 @@ struct PlazaRaceRunner: Sendable {
             return base / speedUp
         })
         knockLeft = left
+        if left == 0 { passThrough = nil }
         stepsOntoIce = false
         // A step onto ice goes on sliding the way it went; the push is asked again at each tile.
         if !done, let s = walker.currentStep, !walker.isSliding, course.floor(at: s.to) == .ice, !course.isSoft(s.to) {

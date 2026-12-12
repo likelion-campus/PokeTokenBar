@@ -52,6 +52,8 @@ struct TeamMemberState: Equatable, Sendable {
     var gameChoice: PlazaChipChoice?
     /// Their number auction bid, kept only if it passed `PlazaAuctionBid.accepted` on receipt.
     var gameBid: PlazaAuctionBid?
+    /// Their obstacle race run, kept only if it passed `PlazaRaceRun.accepted` on receipt.
+    var gameRun: PlazaRaceRun?
 }
 
 /// Sits on a `TeamTransporting`: syncs news and reactions, keeps the member table, passes presence and
@@ -73,6 +75,9 @@ final class TeamSession {
     nonisolated static let profileReplyInterval: TimeInterval = 2
     /// Drawing messages one link may send per second (and in a burst): a stroke is a few points, a hand makes a handful a second.
     nonisolated static let drawPerSecond = 40
+    /// Race moves a link may send: a burst, then so many a second. The honest most is about 4 a second (C or V every 0.3 s,
+    /// Space every 3 s).
+    nonisolated static let raceSignalBurst = 20, raceSignalsPerSecond = 10
     /// A link that has not said `hello` by now is not a teammate. An honest app says it the moment the link is ready, so
     /// this is only the time a bad network needs; the check runs on the tick, so the link may live one tick longer.
     static let helloDeadline: TimeInterval = silenceLimit
@@ -113,6 +118,8 @@ final class TeamSession {
                                            perSecond: TeamSession.syncedFramesPerSecond)
         var draws = TeamTokenBucket(capacity: Double(TeamSession.drawPerSecond),
                                     perSecond: Double(TeamSession.drawPerSecond))
+        var raceSignals = TeamTokenBucket(capacity: Double(TeamSession.raceSignalBurst),
+                                          perSecond: Double(TeamSession.raceSignalsPerSecond))
         var sharedValueChanges = TeamTokenBucket(capacity: Double(TeamSession.sharedValueBurst),
                                                  perSecond: 1 / TeamSession.sharedValueInterval)
         /// The shared values this link last sent, to tell a change from a repeat.
@@ -141,6 +148,7 @@ final class TeamSession {
     @ObservationIgnored var onBigEvent: ((TeamEvent) -> Void)?
     @ObservationIgnored var onReactionToMine: ((TeamReaction, TeamEvent) -> Void)?
     @ObservationIgnored var onEmote: ((_ memberID: String, TeamEmote) -> Void)?
+    @ObservationIgnored var onRace: ((_ memberID: String, PlazaRaceSignal) -> Void)?
     @ObservationIgnored var onDraw: ((_ memberID: String, TeamDraw) -> Void)?
     @ObservationIgnored var onChat: ((_ memberID: String, _ text: String, _ isLoud: Bool) -> Void)?
 
@@ -184,6 +192,7 @@ final class TeamSession {
     @ObservationIgnored private var gameBell: PlazaBerryBell?
     @ObservationIgnored private var gameChoice: PlazaChipChoice?
     @ObservationIgnored private var gameBid: PlazaAuctionBid?
+    @ObservationIgnored private var gameRun: PlazaRaceRun?
     /// My plaza activity as last handed over; teammates get it with every presence.
     @ObservationIgnored private(set) var activity: PlazaActivity?
     @ObservationIgnored private var activitySentAt: Date?
@@ -392,13 +401,14 @@ final class TeamSession {
     }
 
     /// The plaza minigame as I know it (nil: none) and the game I said yes to, told to teammates in my presence.
-    func updateGame(_ state: PlazaGameState?, join: String?, bell: PlazaBerryBell? = nil, choice: PlazaChipChoice? = nil, bid: PlazaAuctionBid? = nil) {
-        guard state != game || join != gameJoin || bell != gameBell || choice != gameChoice || bid != gameBid else { return }
+    func updateGame(_ state: PlazaGameState?, join: String?, bell: PlazaBerryBell? = nil, choice: PlazaChipChoice? = nil, bid: PlazaAuctionBid? = nil, run: PlazaRaceRun? = nil) {
+        guard state != game || join != gameJoin || bell != gameBell || choice != gameChoice || bid != gameBid || run != gameRun else { return }
         game = state
         gameJoin = join
         gameBell = bell
         gameChoice = choice
         gameBid = bid
+        gameRun = run
         broadcast(.presence(makePresence()))
     }
 
@@ -435,6 +445,10 @@ final class TeamSession {
 
     func sendDraw(_ draw: TeamDraw) {
         broadcast(.draw(draw))
+    }
+
+    func sendRace(_ s: PlazaRaceSignal) {
+        broadcast(.race(s))
     }
 
     func requestProfile(memberID: String, timeout: Duration = .seconds(5)) async -> TeamMemberProfile? {
@@ -551,6 +565,7 @@ final class TeamSession {
             member.gameBell = PlazaBerryBell.accepted(presence.gameBell)
             member.gameChoice = PlazaChipChoice.accepted(presence.gameChoice)
             member.gameBid = PlazaAuctionBid.accepted(presence.gameBid)
+            member.gameRun = PlazaRaceRun.accepted(presence.gameRun)
             members[memberID] = member
             // 코드가 막 바뀌어 이전 팀 링크가 아직 살아 있는 동안에는 받은 일정을 새 팀 몫으로 저장하지 않는다.
             // 팀 이름도 같다. 일정이나 이름 중 하나라도 받아들였으면 presence 는 한 번만 다시 보낸다.
@@ -606,6 +621,9 @@ final class TeamSession {
         case .draw(let draw):
             guard links[peer]?.draws.take(now: clock()) == true else { return }
             onDraw?(memberID, draw)
+        case .race(let signal):
+            guard links[peer]?.raceSignals.take(now: clock()) == true, let accepted = PlazaRaceSignal.accepted(signal) else { return }
+            onRace?(memberID, accepted)
         case .profileRequest:
             guard links[peer]?.profileReplies.take(now: clock()) == true else { return }
             send(.profile(profileProvider()), to: peer)
@@ -686,6 +704,7 @@ final class TeamSession {
         let gameBell = gameBell.flatMap { $0.game == game?.id ? $0 : nil }
         let gameChoice = gameChoice.flatMap { $0.game == game?.id ? $0 : nil }
         let gameBid = gameBid.flatMap { $0.game == game?.id ? $0 : nil }
+        let gameRun = gameRun.flatMap { $0.game == game?.id ? $0 : nil }
         return TeamPresence(nickname: TeamSettings.validNickname(settings.nickname) ?? "", character: currentCharacter,
                      inPlaza: inPlaza, tile: tile, facing: facing, isWalking: isWalking, isIdle: isIdle ? true : nil,
                      nameColor: settings.nameColor, isRunning: isRunning ? true : nil, takenItemSlot: takenItemSlot,
@@ -695,7 +714,7 @@ final class TeamSession {
                      teamName: settings.code == knownCode ? settings.teamNameStamp : nil,
                      ditto: dittoState, dittoReady: dittoReady ? true : nil, mimicOf: mimicOf, iceBreak: iceBreak, campfire: campfire,
                      activity: activity, bodySize: bodySize,
-                     isFlushed: isFlushed ? true : nil, game: game, gameJoin: gameJoin, gameBell: gameBell, gameChoice: gameChoice, gameBid: gameBid)
+                     isFlushed: isFlushed ? true : nil, game: game, gameJoin: gameJoin, gameBell: gameBell, gameChoice: gameChoice, gameBid: gameBid, gameRun: gameRun)
     }
 
     private func send(_ message: TeamMessage, to peer: TeamPeerID) {

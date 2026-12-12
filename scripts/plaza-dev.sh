@@ -3,6 +3,9 @@
 # plaza-dev.sh [2|race] — 실제 세이브를 건드리지 않고 개발 빌드로 팀 광장을 써 본다.
 # 실제 세이브는 읽기만 하고(복사), 개발 앱은 별도 상태 폴더에서 돈다.
 # 인자 race를 주면 첫 번째 인스턴스에 --race-solo를 더해, 팀 없이도 혼자 장애물 달리기를 바로 시작한다(숨겨진 기능).
+# 두 인스턴스 모두 --race-unlock 으로 뜬다: 숨겨진 장애물 달리기가 M 메뉴에 나오고 참가할 수 있다.
+#   같이 해 보려면 터미널 두 개에서 'bash scripts/plaza-dev.sh' 와 'bash scripts/plaza-dev.sh 2' 를 각각 실행하고,
+#   한쪽에서 M → 장애물 달리기를 열어 다른 쪽에서 Y로 참가한 뒤 호스트에서 시작한다.
 # 인자 2를 주면 두 번째 인스턴스(상태 폴더 ptb-plaza-dev-2)를 띄운다. 터미널 두 개로 각각 실행하면 둘이 동시에 돈다.
 # 두 번째 인스턴스의 팀 설정(켜짐, 팀 코드)은 첫 번째에서 복사한다. 첫 번째에 팀이 없으면 먼저 설정하라고 안내하고 멈춘다.
 # 스프라이트 이미지 캐시는 상태 폴더와 무관하게 설치된 앱과 공유한다(캐시일 뿐이라 해가 없다).
@@ -73,6 +76,7 @@ cat <<'MSG'
 - 이름이 비어 있으면 메뉴바 아이콘 → 설정 → 팀에서 켜기, 팀 만들기, 닉네임을 입력하세요.
 - 두 번째 인스턴스는 'bash scripts/plaza-dev.sh 2' (다른 터미널에서).
 - 장애물 달리기를 혼자 해 보려면 'bash scripts/plaza-dev.sh race'.
+- 둘이 같이 해 보려면 두 인스턴스를 띄우고(위), 한쪽에서 M → 장애물 달리기, 다른 쪽에서 Y.
 - 종료는 Ctrl+C.
 
 MSG
@@ -87,8 +91,17 @@ if [[ "$RACE" == "1" ]]; then
 MSG
 fi
 
+if [[ "$RACE" != "1" ]]; then
+  cat <<'MSG'
+[장애물 달리기 — 같이]
+- 이 개발 앱은 --race-unlock 으로 떠서 M 메뉴에 장애물 달리기가 나옵니다 (일반 빌드에는 나오지 않습니다).
+- 두 인스턴스(1, 2) 모두 같은 팀에 들어 있어야 합니다. 한쪽에서 열고 다른 쪽에서 Y로 참가한 뒤 호스트가 시작합니다.
+
+MSG
+fi
+
 cd "$REPO_ROOT"
 swift build
-ARGS=(--open-plaza)
+ARGS=(--open-plaza --race-unlock)
 if [[ "$RACE" == "1" ]]; then ARGS+=(--race-solo); fi
 PTB_STATE_DIR="$DEV_DIR" exec "$REPO_ROOT/.build/debug/PokeTokenBar" "${ARGS[@]}"
