@@ -1,0 +1,81 @@
+import Foundation
+
+/// A teammate's move in the race, as it travels. The victim's PC judges it.
+struct PlazaRaceSignal: Codable, Equatable, Sendable {
+    enum Action: String, Codable, Sendable { case tackle, pull, hit, overtake }
+    var game: String
+    var round: Int
+    var action: Action
+    var target: String?
+    var direction: PlazaDirection?
+    var tiles: Int?
+    /// The sender's tile when sent.
+    var tile: TilePoint
+
+    /// A received signal, kept only when every field is in range.
+    static func accepted(_ s: PlazaRaceSignal?) -> PlazaRaceSignal? {
+        guard let s, !s.game.isEmpty, s.game.utf8.count <= TeamWire.maxFieldBytes,
+              (1...PlazaRace.rounds).contains(s.round),
+              (0..<PlazaRace.columns).contains(s.tile.x), (0..<PlazaRace.maxRows).contains(s.tile.y),
+              let target = s.target, !target.isEmpty, target.utf8.count <= TeamWire.maxFieldBytes else { return nil }
+        switch s.action {
+        case .tackle, .pull, .hit:
+            guard s.direction != nil, let n = s.tiles, TeamEmote.pushTileRange.contains(n) else { return nil }
+        case .overtake:
+            break
+        }
+        if let n = s.tiles, !TeamEmote.pushTileRange.contains(n) { return nil }
+        return s
+    }
+}
+
+/// The sender's side of C, V and Space, built on the plaza's own targeting so the plaza and the race agree.
+enum PlazaRaceMoves {
+    private static func signal(_ game: String, _ round: Int, _ action: PlazaRaceSignal.Action, me: TilePoint, target: String,
+                               direction: PlazaDirection?, tiles: Int?) -> PlazaRaceSignal {
+        PlazaRaceSignal(game: game, round: round, action: action, target: target, direction: direction, tiles: tiles, tile: me)
+    }
+
+    /// C on land: the nearest touching runner is knocked away from me, `stage` tiles.
+    static func tackle(game: String, round: Int, me: TilePoint, facing: PlazaDirection, stage: Int, field: PlazaRaceField) -> PlazaRaceSignal? {
+        let mine = PlazaBody(foot: me, size: 1), targets = field.targets
+        guard let id = PlazaTargeting.member(me: mine, facing: facing, members: targets), let body = targets[id] else { return nil }
+        let d = mine.touches(body) ? PlazaTargeting.turn(from: me, to: body.foot, facing: facing) : facing
+        return signal(game, round, .tackle, me: me, target: id, direction: d, tiles: TeamEmote.pushTiles(stage))
+    }
+
+    /// C in water or a pit: pulls a runner on the bank under. `stepBack` is where I make room, when the pull lands on my own tile.
+    static func pull(game: String, round: Int, me: TilePoint, facing: PlazaDirection, field: PlazaRaceField, course: PlazaRaceCourse, ms: Int)
+        -> (signal: PlazaRaceSignal, stepBack: PlazaDirection?)? {
+        let blocking = field.blocking
+        guard let hit = PlazaPullUnder.target(me: me, facing: facing, members: field.targets.mapValues(\.foot), isWater: course.isSoft,
+                                              isWalkable: { !course.blocks($0) && !PlazaRaceHazards.isClosedDoor(course, $0, at: ms) },
+                                              isFree: { !blocking.contains($0) }) else { return nil }
+        return (signal(game, round, .pull, me: me, target: hit.id, direction: hit.pull.direction, tiles: hit.pull.tiles),
+                hit.pull.stepsBack ? hit.pull.direction : nil)
+    }
+
+    /// V: a ball flies ahead; a signal only when it ends on a runner.
+    static func throwBall(game: String, round: Int, me: TilePoint, facing: PlazaDirection, stage: Int, field: PlazaRaceField,
+                          course: PlazaRaceCourse, ms: Int) -> (signal: PlazaRaceSignal?, shot: PlazaSnowballShot)? {
+        guard let shot = PlazaSnowball.aim(from: me, facing: facing, bodies: field.targets,
+                                           blocks: { course.blocks($0) || PlazaRaceHazards.isClosedDoor(course, $0, at: ms) }) else { return nil }
+        guard case .actor(let id?, _) = shot.end else { return (nil, shot) }
+        return (signal(game, round, .hit, me: me, target: id, direction: shot.direction, tiles: TeamEmote.pushTiles(stage)), shot)
+    }
+
+    /// Space: step past the runner ahead (or beside me), who is pulled behind.
+    static func overtake(game: String, round: Int, me: TilePoint, facing: PlazaDirection, field: PlazaRaceField, course: PlazaRaceCourse, ms: Int)
+        -> PlazaRaceSignal? {
+        let ahead = PlazaWalker.offset(me, .up)
+        var order: [PlazaDirection] = [.up]
+        if facing == .left || facing == .right { order.append(facing) }
+        order += [.left, .right].filter { !order.contains($0) }
+        let targets = field.targets
+        guard let id = order.lazy.compactMap({ d in targets.first { $0.value.foot == PlazaWalker.offset(me, d) }?.key }).first,
+              !course.blocks(ahead), !PlazaRaceHazards.isClosedDoor(course, ahead, at: ms),
+              !field.rivals.contains(where: { $0.id != id && $0.finishMs == nil && !$0.away && ($0.tile == ahead || $0.drawn == ahead) })
+        else { return nil }
+        return signal(game, round, .overtake, me: me, target: id, direction: nil, tiles: nil)
+    }
+}
