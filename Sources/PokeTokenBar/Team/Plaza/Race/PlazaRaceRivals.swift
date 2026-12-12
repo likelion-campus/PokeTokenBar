@@ -20,6 +20,87 @@ extension PlazaRace {
     static let shortPause: TimeInterval = 0.1
 }
 
+/// The pictures every runner's effects share, made by the scene: the "퍽!" text and the plaza's season ball.
+struct PlazaRaceEffectArt {
+    var bump: PlazaTexture?
+    var bumpSize = CGSize.zero
+    var ball: PlazaTexture?
+    var ballSize = CGSize.zero
+}
+
+/// One runner's two effect sprites, made with the runner and never again: the "퍽!" over its head and the ball it throws. Times are
+/// the scene's frame clock; tiles are in tile units (as `PlazaRaceRunner.foot`).
+@MainActor final class PlazaRaceEffects {
+    static let bumpShown: TimeInterval = 0.4
+    /// The ball leaves the hand this high and rises this much more at the middle of its flight, in tiles.
+    private static let ballLift: CGFloat = 0.55, ballArc: CGFloat = 0.45
+    /// The text stands this far over the foot, in tiles.
+    private static let bumpHeight: CGFloat = 2.1
+    private static let z: CGFloat = 3
+
+    let bump = PlazaSprite(), ball = PlazaSprite()
+    private var bumpWindow: (from: TimeInterval, until: TimeInterval)?
+    private var flight: (from: CGPoint, to: CGPoint, start: TimeInterval, duration: TimeInterval)?
+
+    init(world: PlazaNode) {
+        for sprite in [bump, ball] {
+            sprite.isHidden = true
+            sprite.zPosition = Self.z
+            world.addChild(sprite)
+        }
+    }
+
+    func detach() {
+        bump.removeFromParent()
+        ball.removeFromParent()
+    }
+
+    /// The text shows from `from` for 0.4 s (later than now while a ball is still flying).
+    func showBump(from: TimeInterval) { bumpWindow = (from, from + Self.bumpShown) }
+
+    /// A ball flies from `from` to `to` (foot tiles) in `duration` seconds.
+    func launch(from: TilePoint, to: TilePoint, duration: TimeInterval, at clock: TimeInterval) {
+        flight = (Self.foot(from), Self.foot(to), clock, max(duration, 0.001))
+    }
+
+    func clear() {
+        bumpWindow = nil
+        flight = nil
+        bump.isHidden = true
+        ball.isHidden = true
+    }
+
+    static func foot(_ t: TilePoint) -> CGPoint { CGPoint(x: Double(t.x) + 0.5, y: Double(t.y) + 0.875) }
+
+    /// `foot` is where the runner stands now; `point` turns tile units into scene points.
+    func place(clock: TimeInterval, foot: CGPoint, art: PlazaRaceEffectArt, point: (CGPoint) -> CGPoint) {
+        if let w = bumpWindow, clock >= w.from, clock < w.until, art.bump != nil {
+            bump.texture = art.bump
+            bump.size = art.bumpSize
+            bump.position = point(CGPoint(x: foot.x, y: foot.y - Self.bumpHeight))
+            bump.isHidden = false
+        } else {
+            if let w = bumpWindow, clock >= w.until { bumpWindow = nil }
+            bump.isHidden = true
+        }
+        guard let f = flight, clock < f.start + f.duration else {
+            flight = nil
+            ball.isHidden = true
+            return
+        }
+        guard art.ball != nil else {
+            ball.isHidden = true
+            return
+        }
+        let t = CGFloat(max(clock - f.start, 0) / f.duration)
+        let lift = Self.ballLift + Self.ballArc * sin(.pi * t)
+        ball.texture = art.ball
+        ball.size = art.ballSize
+        ball.position = point(CGPoint(x: f.from.x + (f.to.x - f.from.x) * t, y: f.from.y + (f.to.y - f.from.y) * t - lift))
+        ball.isHidden = false
+    }
+}
+
 /// The other runners on the course: each has one actor, one remote motion and one set of stars, made when it appears and
 /// removed when it is gone. Nothing is made per frame.
 @MainActor final class PlazaRaceRivals {
@@ -27,6 +108,7 @@ extension PlazaRace {
         let id: String
         let actor: PlazaActor
         let stars: PlazaRaceStars
+        let fx: PlazaRaceEffects
         var motion: PlazaRemoteMotion
         var told: TilePoint
         var run: PlazaRaceRun?
@@ -55,7 +137,7 @@ extension PlazaRace {
                 if !entry.motion.isWalking { entry.motion.facing = run?.facing ?? entry.motion.facing }
                 kept.append(entry)
             } else {
-                let entry = Entry(id: rival.id, actor: PlazaActor(name: rival.nickname, color: rival.color), stars: PlazaRaceStars(),
+                let entry = Entry(id: rival.id, actor: PlazaActor(name: rival.nickname, color: rival.color), stars: PlazaRaceStars(), fx: PlazaRaceEffects(world: world),
                                   motion: PlazaRemoteMotion(tile: told, facing: run?.facing ?? .up), told: told, run: run)
                 entry.actor.attach(world: world, camera: camera)
                 world.addChild(entry.stars.root)
@@ -65,6 +147,7 @@ extension PlazaRace {
         for gone in entries where !kept.contains(where: { $0.id == gone.id }) {
             gone.actor.detach()
             gone.stars.root.removeFromParent()
+            gone.fx.detach()
         }
         entries = kept
     }
@@ -72,6 +155,7 @@ extension PlazaRace {
     func setFrames(_ id: String, _ frames: PlazaCharacterFrames) { actor(id)?.setFrames(frames) }
     func actor(_ id: String) -> PlazaActor? { entries.first { $0.id == id }?.actor }
     func stars(_ id: String) -> PlazaRaceStars? { entries.first { $0.id == id }?.stars }
+    func effects(_ id: String) -> PlazaRaceEffects? { entries.first { $0.id == id }?.fx }
 
     /// The rivals as my screen knows them: told tiles block, the tile each is drawn on is aimed at.
     var field: PlazaRaceField {
@@ -105,7 +189,7 @@ extension PlazaRace {
 
     /// Sizes and places every rival. `waterRect` gives the water a swimmer stands in (nil: a pit, no ring).
     func place(course: PlazaRaceCourse, side s: CGFloat, margin: CGFloat, worldH: CGFloat, ms: Int, clock: TimeInterval, reduceMotion: Bool,
-               context: PlazaActorContext, box: CGSize, starsWidth: CGFloat, waterRect: (TilePoint) -> CGRect?) {
+               context: PlazaActorContext, box: CGSize, starsWidth: CGFloat, effectArt: PlazaRaceEffectArt, waterRect: (TilePoint) -> CGRect?) {
         for entry in entries {
             let motion = entry.motion, actor = entry.actor
             let foot = Self.foot(motion)
@@ -126,6 +210,8 @@ extension PlazaRace {
             } else {
                 entry.stars.hide()
             }
+            entry.fx.place(clock: clock, foot: foot, art: effectArt,
+                           point: { CGPoint(x: (margin + $0.x) * s, y: worldH - $0.y * s) })
         }
     }
 

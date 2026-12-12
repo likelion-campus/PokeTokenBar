@@ -41,8 +41,21 @@ extension PlazaRace {
     var onRun: ((PlazaRaceRun) -> Void)?
     /// Team: Enter or keypad Enter.
     var onChat: (() -> Void)?
+    /// Team: my C, V or Space, once each, for the teammate it hits.
+    var onSignal: ((PlazaRaceSignal) -> Void)?
     private let mode: PlazaRaceMode
     private var rivals: PlazaRaceRivals!
+    /// The tiles from which the finish can be reached, computed once (R10); empty alone.
+    private let finishable: Set<TilePoint>
+    /// My two effect sprites, and the pictures every runner's effects share.
+    private var myFx: PlazaRaceEffects!
+    private var effectArt = PlazaRaceEffectArt()
+    private var bumpScale: CGFloat?
+    private var throwBall: PlazaImage?
+    /// Hits aimed at me that are still in the air: they land at `at` (race ms).
+    private var arriving: [(signal: PlazaRaceSignal, at: Int)] = []
+    /// The race ms of my last C or V (they share the interval).
+    private var lastActionMs: Int?
     /// The other runners as my screen knows them (empty alone).
     var field: PlazaRaceField { rivals.field }
     private var lastReported: PlazaRaceRun?
@@ -89,6 +102,7 @@ extension PlazaRace {
     init(course: PlazaRaceCourse, art: PlazaRaceArt, stage: any PlazaStage, nickname: String, color: PlazaColor,
          uptime: @escaping () -> TimeInterval, reduceMotion: Bool, mode: PlazaRaceMode = .solo) {
         self.mode = mode
+        if case .team = mode { finishable = course.finishable() } else { finishable = [] }
         self.course = course
         self.art = art
         self.stage = stage
@@ -131,6 +145,7 @@ extension PlazaRace {
         root.addChild(stars.root)
         root.addChild(camera)
         rivals = PlazaRaceRivals(world: root, camera: camera)
+        myFx = PlazaRaceEffects(world: root)
         cover.zPosition = -1
         camera.addChild(cover)   // first: everything else of the race lies over it
         runnerActor.attach(world: root, camera: camera)
@@ -165,8 +180,9 @@ extension PlazaRace {
     /// `zero`: the uptime at which the run starts (ms 0); nil: now plus the countdown.
     func takeStage(runningAt zero: TimeInterval? = nil) {
         startedAt = zero.map { $0 - Double(PlazaRace.countdown) / 1000 } ?? uptime()
-        lastMs = -PlazaRace.countdown
+        lastMs = max(-PlazaRace.countdown, raceMilliseconds)   // a round that began before this scene did is not judged
         lastFrame = nil
+        arriving.removeAll()
         if root.parent == nil { stage.root.addChild(root) }
         stage.camera = camera   // SpriteKit needs the camera in the tree first
         stage.delegate = self
@@ -206,6 +222,7 @@ extension PlazaRace {
             lastMs = raceMilliseconds
         } else {
             runner.releaseAll()
+            arriving.removeAll()   // a throw still in the air when the window hides is dropped (R18)
         }
         report(ms: raceMilliseconds)
     }
@@ -236,6 +253,7 @@ extension PlazaRace {
         if shown {
             runner.advance(from: lastMs, to: ms, course: course, others: field.blocking, speedUp: field.speedUp(row: runner.tile.y))
             lastMs = ms
+            landArrivals(at: ms)
         }
         let pose = PlazaPose.choice(facing: runner.facing, isWalking: runner.isMoving, clock: clock)
         runnerActor.animate(by: dt, useBack: pose.useBack)
@@ -250,7 +268,7 @@ extension PlazaRace {
     /// pause is the render watchdog's kick, and a key held through it stays held (review M2).
     func stagePausedChanged(_ paused: Bool) {
         if paused {
-            pausedAt = uptime()
+            pausedAt = pausedAt ?? uptime()
         } else if let since = pausedAt {
             pausedAt = nil
             if uptime() - since > PlazaRace.shortPause { runner.releaseAll() }
@@ -269,6 +287,9 @@ extension PlazaRace {
         if case .team = mode {
             if command { if e.keyCode == PlazaKeyCode.w { onCloseRequest?() } }
             else if e.keyCode == PlazaKeyCode.returnKey || e.keyCode == PlazaKeyCode.keypadEnter { onChat?() }
+            else if e.keyCode == PlazaKeyCode.c { pressC() }
+            else if e.keyCode == PlazaKeyCode.v { pressV() }
+            else if e.keyCode == PlazaKeyCode.space { pressSpace() }
             return
         }
         switch e.keyCode {
@@ -291,6 +312,126 @@ extension PlazaRace {
         case PlazaKeyCode.down: .down
         case PlazaKeyCode.up: .up
         default: nil
+        }
+    }
+
+    // MARK: C, V and Space
+
+    /// Team: the plaza's season ball (nil: the throw flies unseen).
+    func setThrowBall(_ image: PlazaImage?) {
+        throwBall = image
+        effectArt.ball = image.map { PlazaTexture($0) }
+        effectArt.ballSize = .zero
+        layout(ms: raceMilliseconds)
+    }
+
+    /// A runner's effect sprites: mine for nil.
+    func effects(_ id: String?) -> PlazaRaceEffects? { id.map { rivals.effects($0) } ?? myFx }
+
+    /// Whether a move may start now: team, shown, started, not stunned, not finished.
+    private func mayAct(_ ms: Int) -> Bool {
+        guard case .team = mode, shown, ms >= 0, runner.finishedAt == nil, !runner.isStunned(at: ms) else { return false }
+        return true
+    }
+
+    private var inSoftGround: Bool { course.isSoft(runner.bodyTile) }
+
+    /// C and V come at most once an interval apart.
+    private func actionAllowed(_ ms: Int) -> Bool {
+        lastActionMs.map { ms - $0 >= PlazaRace.actionInterval } ?? true
+    }
+
+    private func send(_ signal: PlazaRaceSignal, ms: Int) {
+        lastActionMs = ms
+        onSignal?(signal)
+    }
+
+    private func pressC() {
+        let ms = raceMilliseconds
+        guard mayAct(ms), actionAllowed(ms), case .team(let game, let round, _, _, let stage) = mode else { return }
+        let me = runner.bodyTile
+        if inSoftGround {
+            guard let pull = PlazaRaceMoves.pull(game: game, round: round, me: me, facing: runner.facing, field: field, course: course, ms: ms)
+            else { return }
+            runnerActor.lunge(toward: pull.signal.direction ?? runner.facing)
+            if let back = pull.stepBack { runner.stepBack(back) }
+            rivals.effects(pull.signal.target ?? "")?.showBump(from: clock)
+            send(pull.signal, ms: ms)
+        } else {
+            guard let signal = PlazaRaceMoves.tackle(game: game, round: round, me: me, facing: runner.facing, stage: stage, field: field) else { return }
+            runnerActor.lunge(toward: signal.direction ?? runner.facing)
+            rivals.effects(signal.target ?? "")?.showBump(from: clock)
+            send(signal, ms: ms)
+        }
+    }
+
+    private func pressV() {
+        let ms = raceMilliseconds
+        guard mayAct(ms), actionAllowed(ms), !inSoftGround, case .team(let game, let round, _, _, let stage) = mode,
+              let throwing = PlazaRaceMoves.throwBall(game: game, round: round, me: runner.bodyTile, facing: runner.facing, stage: stage,
+                                                      field: field, course: course, ms: ms) else { return }
+        let flight = Double(throwing.shot.frames) * PlazaSnowball.frameDuration
+        runnerActor.lunge(toward: throwing.shot.direction)
+        myFx.launch(from: throwing.shot.from, to: throwing.shot.endTile, duration: flight, at: clock)
+        if let signal = throwing.signal {
+            rivals.effects(signal.target ?? "")?.showBump(from: clock + flight)
+            send(signal, ms: ms)
+        } else {
+            lastActionMs = ms
+        }
+    }
+
+    private func pressSpace() {
+        let ms = raceMilliseconds
+        guard mayAct(ms), runner.canOvertake(at: ms), !inSoftGround, case .team(let game, let round, _, _, _) = mode,
+              let signal = PlazaRaceMoves.overtake(game: game, round: round, me: runner.bodyTile, facing: runner.facing, field: field, course: course, ms: ms)
+        else { return }
+        runnerActor.lunge(toward: .up)
+        runner.overtake(at: ms)
+        onSignal?(signal)
+    }
+
+    /// Team: a teammate's move. One aimed at me is judged here (a hit when it arrives); one aimed at another runner is only drawn. A
+    /// target that is no rival of mine is me. Moves of another game or round, and anything heard while my window is hidden, do nothing.
+    func receive(_ signal: PlazaRaceSignal, from sender: String) {
+        guard case .team(let game, let round, _, _, _) = mode, shown, signal.game == game, signal.round == round,
+              let target = signal.target, target != sender else { return }
+        let ms = raceMilliseconds
+        let known = field.rivals
+        let from = known.first { $0.id == sender }
+        from.flatMap { _ in rivals.actor(sender) }?.lunge(toward: signal.action == .overtake ? .up : signal.direction ?? .up)
+        let victim = known.first { $0.id == target }
+        let flight = PlazaRaceMoves.flightMs(signal, to: victim?.drawn ?? runner.bodyTile)
+        switch signal.action {
+        case .tackle, .pull:
+            if let victim {
+                rivals.effects(victim.id)?.showBump(from: clock)
+            } else if PlazaRaceMoves.receive(signal, by: &runner, sender: (from.map { [$0.drawn, $0.tile] } ?? []) + [signal.tile],
+                                             course: course, field: field, finishable: finishable, ms: ms) != nil {
+                myFx.showBump(from: clock)
+            }
+        case .overtake:
+            guard victim == nil else { return }
+            _ = PlazaRaceMoves.receive(signal, by: &runner, sender: (from.map { [$0.drawn, $0.tile] } ?? []) + [signal.tile],
+                                       course: course, field: field, finishable: finishable, ms: ms)
+        case .hit:
+            let end = victim?.drawn ?? runner.bodyTile
+            rivals.effects(sender)?.launch(from: signal.tile, to: end, duration: Double(flight) / 1000, at: clock)
+            if let victim {
+                rivals.effects(victim.id)?.showBump(from: clock + Double(flight) / 1000)
+            } else {
+                arriving.append((signal, ms + flight))
+            }
+        }
+    }
+
+    /// Lands the hits whose time has come (they have flown for `flightMs`).
+    private func landArrivals(at ms: Int) {
+        guard !arriving.isEmpty else { return }
+        let due = arriving.filter { $0.at <= ms }
+        arriving.removeAll { $0.at <= ms }
+        for hit in due where PlazaRaceMoves.land(hit.signal, on: &runner, course: course, ms: ms) != nil {
+            myFx.showBump(from: clock)
         }
     }
 
@@ -433,11 +574,33 @@ extension PlazaRace {
             stars.hide()
         }
 
+        if case .team = mode {
+            refreshEffectArt(unit: s / 32, backing: backing)
+            myFx.place(clock: clock, foot: runner.foot, art: effectArt, point: { CGPoint(x: (margin + $0.x) * s, y: worldH - $0.y * s) })
+        }
         rivals.place(course: course, side: s, margin: margin, worldH: worldH, ms: ms, clock: clock, reduceMotion: reduceMotion, context: context,
-                     box: CGSize(width: Self.runnerBox.width, height: Self.runnerBox.height), starsWidth: Self.starsWidth,
+                     box: CGSize(width: Self.runnerBox.width, height: Self.runnerBox.height), starsWidth: Self.starsWidth, effectArt: effectArt,
                      waterRect: { [self] in waterRect(around: $0, s: s, worldH: worldH, margin: margin) })
 
         placeTexts(ms: ms, s: s, backing: backing, size: size)
+    }
+
+    /// The "퍽!" picture and the ball's size follow the tile; the text is drawn again only when the scale changes.
+    private func refreshEffectArt(unit: CGFloat, backing: CGFloat) {
+        let scale = backing * unit
+        if bumpScale != scale {
+            bumpScale = scale
+            if let image = PlazaNamePlate.image(text: L(.ko).plazaRaceBump, color: PlazaColor(hex: 0xFFFFFF), scale: scale) {
+                effectArt.bump = PlazaTexture(image)
+                effectArt.bumpSize = CGSize(width: CGFloat(image.width) / backing, height: CGFloat(image.height) / backing)
+            } else {
+                effectArt.bump = nil
+            }
+        }
+        if let ball = throwBall {
+            let w = 0.45 * side
+            effectArt.ballSize = CGSize(width: w, height: w * CGFloat(ball.height) / CGFloat(max(ball.width, 1)))
+        }
     }
 
     /// A picture standing on its bottom middle at `baseY` (world, down), a picture pixel being 1/32 of a tile and its left edge on the

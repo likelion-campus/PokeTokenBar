@@ -906,6 +906,8 @@ extension L {
     func plazaNameColorChoice(_ n: Int) -> String { "이름 색 \(n)" }
     var plazaRaceGo: String { "출발!" }
     func plazaRaceFinished(time: String) -> String { "도착! \(time)" }
+    /// 팀 달리기에서 맞은 러너 머리 위에 잠깐 뜨는 소리.
+    var plazaRaceBump: String { "퍽!" }
     var plazaRaceHint: String { "스페이스 다시 · N 새 코스 · Esc 나가기" }
     var plazaEmoteLol: String { "ㅋㅋ" }
     var plazaEmoteDance: String { "♪" }
