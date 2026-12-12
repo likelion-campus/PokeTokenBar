@@ -184,7 +184,7 @@ struct PlazaRaceHUDTexts: Equatable {
         let finished = texts.sub != nil
         show(center, texts.center, finished ? white : gold, textScale: finished ? 2 : 3, at: CGPoint(x: r.midX, y: finished ? r.midY + 1.9 * s : r.midY))
         show(sub, texts.sub, white, at: CGPoint(x: r.midX, y: r.midY + 0.5 * s))
-        show(hint, texts.hint, white, at: CGPoint(x: r.midX, y: r.minY + 0.7 * s))
+        show(hint, texts.hint, white, at: CGPoint(x: r.midX, y: r.minY + 0.7 * s), maxWidth: r.width - 4.2 * s)   // never reaches the bar: its edge 1.75 tiles in, the pill 0.3 more
         pill(hintPill, around: hint, side: s)
         layoutBar(view: r, side: s, course: course, rows: rows, mine: mine)
     }
