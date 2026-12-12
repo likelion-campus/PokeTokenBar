@@ -298,7 +298,8 @@ final class PlazaRaceMovesTests: XCTestCase {
 
     func testAnOvertakeNeverPutsTheTargetOnATileThatCannotReachTheFinish() {
         let c = PlazaRaceTestCourses.iceTrap(), y = PlazaRaceTestCourses.iceTrapRow(c)
-        let pocket = tile(0, y), old = tile(0, y - 1)   // the tile behind `old` is in the pocket
+        // The overtaker's old tile sits on a rock only to put the tile behind it inside the pocket.
+        let pocket = tile(0, y), old = tile(0, y - 1)
         var pc = PC("me", at: tile(1, y - 1), course: c)
         XCTAssertFalse(pc.finishable.contains(pocket))
         pc.seen["a"] = old
