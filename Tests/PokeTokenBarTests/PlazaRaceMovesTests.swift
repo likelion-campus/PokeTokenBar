@@ -116,6 +116,44 @@ final class PlazaRaceMovesTests: XCTestCase {
         XCTAssertNil(PlazaRaceSignal.accepted(noTarget))
     }
 
+    func testAnItemSignalNeedsWhatItsActionNeeds() {
+        func item(_ a: PlazaRaceSignal.Action, target: String? = nil, targets: [String]? = nil, tiles: Int? = nil) -> PlazaRaceSignal {
+            PlazaRaceSignal(game: "g", round: 1, action: a, target: target, direction: nil, tiles: tiles, tile: tile(5, 40), targets: targets)
+        }
+        func ids(_ n: Int) -> [String] { (0..<n).map { "m\($0)" } }
+        for ok in [item(.roll), item(.bomb), item(.blackout, targets: ids(1)), item(.blackout, targets: ids(PlazaRace.maxPlayers - 1)),
+                   item(.swap, target: "a"), item(.swapReply, target: "a")] {
+            XCTAssertEqual(PlazaRaceSignal.accepted(ok), ok, "\(ok)")
+        }
+        let long = String(repeating: "x", count: 65)
+        for bad in [item(.blackout), item(.blackout, targets: []), item(.blackout, targets: ids(PlazaRace.maxPlayers)),
+                    item(.blackout, targets: ["a", ""]), item(.blackout, targets: ["a", long]),
+                    item(.swap), item(.swapReply), item(.roll, tiles: 4), item(.bomb, tiles: 0)] {
+            XCTAssertNil(PlazaRaceSignal.accepted(bad), "\(bad)")
+        }
+    }
+
+    func testAFinishedOrAwayRivalAheadDoesNotStopAnOvertake() {
+        let beside = rival("r", 6, 40)
+        var away = rival("w", 5, 39)
+        away.away = true
+        for other in [rival("f", 5, 39, finishMs: 9000), away] {
+            let s = PlazaRaceMoves.overtake(game: "g", round: 1, me: tile(5, 40), facing: .up, field: field(beside, other), course: bare(), ms: 0)
+            XCTAssertEqual(s?.target, "r", other.id)
+        }
+    }
+
+    func testARivalToldOrDrawnOnTheTileAheadStopsAnOvertake() {
+        let beside = rival("r", 6, 40)
+        var toldAhead = rival("t", 5, 39)
+        toldAhead.drawn = tile(2, 30)
+        var drawnAhead = rival("d", 5, 30, protected: true)   // an unprotected one drawn ahead would itself be the target
+        drawnAhead.drawn = tile(5, 39)
+        for other in [toldAhead, drawnAhead] {
+            XCTAssertNil(PlazaRaceMoves.overtake(game: "g", round: 1, me: tile(5, 40), facing: .up, field: field(beside, other), course: bare(), ms: 0), other.id)
+        }
+    }
+
     func testThePlazasAimAndTraceAreUnchanged() {
         // The map-based and closure-based versions agree.
         let bodies = ["a": PlazaBody(foot: tile(5, 35), size: 1)]

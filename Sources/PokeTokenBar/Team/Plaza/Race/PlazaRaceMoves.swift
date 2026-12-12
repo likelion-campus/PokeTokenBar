@@ -2,26 +2,36 @@ import Foundation
 
 /// A teammate's move in the race, as it travels. The victim's PC judges it.
 struct PlazaRaceSignal: Codable, Equatable, Sendable {
-    enum Action: String, Codable, Sendable { case tackle, pull, hit, overtake }
+    enum Action: String, Codable, Sendable { case tackle, pull, hit, overtake, roll, bomb, blackout, swap, swapReply }
     var game: String
     var round: Int
     var action: Action
     var target: String?
     var direction: PlazaDirection?
     var tiles: Int?
-    /// The sender's tile when sent.
+    /// The sender's tile when sent; for a bomb, the tile it drops on.
     var tile: TilePoint
+    /// A blackout's victims, as the sender claims them (the receiver acts only on its own id).
+    var targets: [String]? = nil
 
     /// A received signal, kept only when every field is in range.
     static func accepted(_ s: PlazaRaceSignal?) -> PlazaRaceSignal? {
         guard let s, !s.game.isEmpty, s.game.utf8.count <= TeamWire.maxFieldBytes,
               (1...PlazaRace.rounds).contains(s.round),
               (0..<PlazaRace.columns).contains(s.tile.x), (0..<PlazaRace.maxRows).contains(s.tile.y),
-              let target = s.target, !target.isEmpty, target.utf8.count <= TeamWire.maxFieldBytes else { return nil }
+              s.target.map({ !$0.isEmpty && $0.utf8.count <= TeamWire.maxFieldBytes }) ?? true else { return nil }
+        if let ids = s.targets {
+            guard (1...(PlazaRace.maxPlayers - 1)).contains(ids.count),
+                  ids.allSatisfy({ !$0.isEmpty && $0.utf8.count <= TeamWire.maxFieldBytes }) else { return nil }
+        }
         switch s.action {
         case .tackle, .pull, .hit:
-            guard s.direction != nil, let n = s.tiles, TeamEmote.pushTileRange.contains(n) else { return nil }
-        case .overtake:
+            guard s.target != nil, s.direction != nil, let n = s.tiles, TeamEmote.pushTileRange.contains(n) else { return nil }
+        case .overtake, .swap, .swapReply:
+            guard s.target != nil else { return nil }
+        case .blackout:
+            guard s.targets != nil else { return nil }
+        case .roll, .bomb:
             break
         }
         if let n = s.tiles, !TeamEmote.pushTileRange.contains(n) { return nil }
@@ -119,7 +129,7 @@ extension PlazaRaceMoves {
             let to = free && finishable.contains(behind) ? behind : s.tile
             runner.overtaken(to: to, at: ms)
             return .overtaken(to: to)
-        case .hit:
+        case .hit, .roll, .bomb, .blackout, .swap, .swapReply:
             return nil
         }
     }

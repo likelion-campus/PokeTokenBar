@@ -161,7 +161,8 @@ struct PlazaRaceEffectArt {
     var field: PlazaRaceField {
         PlazaRaceField(rivals: entries.map {
             .init(id: $0.id, tile: $0.told, drawn: Self.bodyTile($0.motion), stunned: $0.run?.stunned == true,
-                  protected: $0.run?.protected == true, away: $0.run?.away == true, finishMs: $0.run?.finishMs)
+                  protected: $0.run?.protected == true, away: $0.run?.away == true, finishMs: $0.run?.finishMs,
+                  shielded: $0.run?.shielded == true)
         })
     }
 

@@ -224,6 +224,25 @@ final class TeamHostilePeerTests: XCTestCase {
         XCTAssertEqual(got, [ok])
     }
 
+    func testAnAbsurdItemSignalIsDropped() async {
+        var got: [PlazaRaceSignal] = []
+        session.onRace = { _, s in got.append(s) }
+        let peer = join("hostile")
+        func item(_ a: PlazaRaceSignal.Action, target: String? = nil, targets: [String]? = nil, tiles: Int? = nil) -> PlazaRaceSignal {
+            PlazaRaceSignal(game: "g", round: 1, action: a, target: target, direction: nil, tiles: tiles, tile: TilePoint(x: 1, y: 1), targets: targets)
+        }
+        let big = String(repeating: "x", count: TeamWire.maxFieldBytes + 1)
+        let bad = [item(.blackout), item(.blackout, targets: []),
+                   item(.blackout, targets: (0..<PlazaRace.maxPlayers).map { "m\($0)" }),
+                   item(.blackout, targets: [""]), item(.blackout, targets: [big]),
+                   item(.swap), item(.swapReply), item(.roll, tiles: 4)]
+        for s in bad { say(.race(s), from: peer) }
+        XCTAssertTrue(got.isEmpty)
+        let ok = item(.blackout, targets: ["me", "other"])
+        say(.race(ok), from: peer)
+        XCTAssertEqual(got, [ok])
+    }
+
     func testRaceSignalsOverTheRateAreDropped() async {
         var got = 0
         session.onRace = { _, _ in got += 1 }

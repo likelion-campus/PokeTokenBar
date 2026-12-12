@@ -17,6 +17,7 @@ struct PlazaRaceField: Equatable {
         var protected: Bool
         var away: Bool
         var finishMs: Int?
+        var shielded = false
     }
 
     var rivals: [Rival]
@@ -46,9 +47,9 @@ struct PlazaRaceField: Equatable {
         1 + rivals.filter { ($0.finishMs ?? Int.max) < ms }.count
     }
 
-    /// Drawn tiles of rivals neither finished, protected (R5) nor away (R18).
+    /// Drawn tiles of rivals neither finished, protected (R5), shielded nor away (R18).
     var targets: [String: PlazaBody] {
-        Dictionary(uniqueKeysWithValues: rivals.filter { $0.finishMs == nil && !$0.protected && !$0.away }
+        Dictionary(uniqueKeysWithValues: rivals.filter { $0.finishMs == nil && !$0.protected && !$0.shielded && !$0.away }
             .map { ($0.id, PlazaBody(foot: $0.drawn, size: 1)) })
     }
 }

@@ -451,6 +451,8 @@ extension PlazaRace {
             }
         case .overtake:
             if victim == nil { _ = judged() }
+        case .roll, .bomb, .blackout, .swap, .swapReply:
+            break   // Tasks 8-9
         case .hit:
             let end = victim?.drawn ?? runner.bodyTile
             rivals.effects(sender)?.launch(from: signal.tile, to: end, duration: Double(flight) / 1000, at: clock)
