@@ -4,6 +4,8 @@ extension PlazaRace {
     static let step = 0.2, plungeStep = 0.36, swimStep = 0.33, iceStep = 0.12, knockStep = 0.07   // seconds a tile
     static let logKnock = 3, logStun = 800, ballKnock = 2, ballStun = 600, protection = 2000      // tiles, ms
     static let maxFrame = 50, longGap = 1000                                                       // ms
+    static let shieldTime = 5000, sprintTime = 3000, swapWait = 1000, bombStun = 1500   // ms
+    static let sprintStep = 0.12                                                          // seconds a land tile
     static let bumpStun = 1000, overtakeStun = 500, overtakeCooldown = 3000, overtakeLock = 1500, actionInterval = 300   // ms
 }
 
@@ -20,6 +22,8 @@ struct PlazaRaceRunner: Sendable {
     private var inputCleared = true
     private var started = false
     private var stunnedUntil = PlazaRaceRunner.never, protectedUntil = PlazaRaceRunner.never
+    /// The shield and the swap's hold (still and immune, not stunned) and the sprint each run until these times.
+    private var shieldedUntil = PlazaRaceRunner.never, holdUntil = PlazaRaceRunner.never, sprintUntil = PlazaRaceRunner.never
     /// Tiles of a knock still to go. The walker's push carries them (and on across ice).
     private var knockLeft = 0
     /// The step under way ends on ice, so a slide follows it.
@@ -59,8 +63,14 @@ struct PlazaRaceRunner: Sendable {
 
     func isStunned(at ms: Int) -> Bool { ms < stunnedUntil }
     func isProtected(at ms: Int) -> Bool { ms < protectedUntil }
+    func isShielded(at ms: Int) -> Bool { ms < shieldedUntil }
+    func isHolding(at ms: Int) -> Bool { ms < holdUntil }
+    func isImmune(at ms: Int) -> Bool { ms < immuneUntil }
+    private var immuneUntil: Int { max(protectedUntil, shieldedUntil, holdUntil) }
+    /// Input stays cleared until the stun or the hold is over, whichever ends later.
+    private var inputBlockedUntil: Int { max(stunnedUntil, holdUntil) }
 
-    func canOvertake(at ms: Int) -> Bool { started && finishedAt == nil && !isStunned(at: ms) && ms >= overtakeFrom }
+    func canOvertake(at ms: Int) -> Bool { started && finishedAt == nil && !isStunned(at: ms) && !isHolding(at: ms) && ms >= overtakeFrom }
 
     // MARK: teammates
 
@@ -100,6 +110,50 @@ struct PlazaRaceRunner: Sendable {
         overtakeFrom = max(overtakeFrom, ms + PlazaRace.overtakeLock)
     }
 
+    // MARK: items
+
+    mutating func shield(at ms: Int) {
+        guard finishedAt == nil else { return }
+        shieldedUntil = ms + PlazaRace.shieldTime
+    }
+
+    mutating func sprint(at ms: Int) {
+        guard finishedAt == nil else { return }
+        sprintUntil = ms + PlazaRace.sprintTime
+    }
+
+    /// The swap's wait: still and immune, not stunned. The step under way finishes.
+    mutating func hold(at ms: Int) {
+        guard finishedAt == nil else { return }
+        holdUntil = ms + PlazaRace.swapWait
+        inputCleared = true
+        sent.removeAll()
+        walker.clearInput()
+    }
+
+    /// Put on `t` by a swap: ends a hold and any knock or slide under way; a stun runs on.
+    mutating func moved(to t: TilePoint, protected: Bool, at ms: Int) {
+        guard finishedAt == nil else { return }
+        walker = PlazaWalker(tile: t, facing: walker.facing)
+        sent.removeAll()
+        inputCleared = true
+        knockLeft = 0
+        stepsOntoIce = false
+        passThrough = nil
+        holdUntil = PlazaRaceRunner.never
+        if protected { protectedUntil = ms + PlazaRace.protection }
+    }
+
+    /// A bomb's stop: stunned and protected, but not knocked.
+    mutating func stopped(for stun: Int, at ms: Int) {
+        guard finishedAt == nil else { return }
+        stunnedUntil = ms + stun
+        protectedUntil = ms + PlazaRace.protection
+        inputCleared = true
+        sent.removeAll()
+        walker.clearInput()
+    }
+
     // MARK: keys
 
     mutating func press(_ d: PlazaDirection) {
@@ -132,16 +186,17 @@ struct PlazaRaceRunner: Sendable {
 
     // MARK: time
 
-    /// `others`: tiles other runners stand on (empty in this plan). `speedUp`: 1 for the leader (always, in this plan).
-    mutating func advance(from: Int, to: Int, course: PlazaRaceCourse, others: Set<TilePoint> = [], speedUp: Double = 1) {
+    /// `others`: tiles other runners stand on (empty alone). `speedUp`: 1 for the leader. `drops`: the rolled logs and bombs to be judged.
+    mutating func advance(from: Int, to: Int, course: PlazaRaceCourse, others: Set<TilePoint> = [], speedUp: Double = 1, drops: PlazaRaceHazards.Drops = .init()) {
         guard to >= 0 else { return }
         started = true
         let first = to - max(0, min(to - max(from, 0), PlazaRace.maxFrame))
         resume(at: first)
-        if inputCleared, stunnedUntil > first, stunnedUntil < to {
-            move(first, stunnedUntil, course, others, speedUp)
-            resume(at: stunnedUntil)
-            move(stunnedUntil, to, course, others, speedUp)
+        if inputCleared, inputBlockedUntil > first, inputBlockedUntil < to {
+            let end = inputBlockedUntil
+            move(first, end, course, others, speedUp)
+            resume(at: end)
+            move(end, to, course, others, speedUp)
         } else {
             move(first, to, course, others, speedUp)
         }
@@ -152,11 +207,12 @@ struct PlazaRaceRunner: Sendable {
             walker.clearInput()
             return
         }
-        let lo = max(to - from > PlazaRace.longGap ? to - 1 : from, protectedUntil - 1)
-        if let hit = PlazaRaceHazards.hit(course, tile: bodyTile, from: lo, to: to) {
+        let lo = max(to - from > PlazaRace.longGap ? to - 1 : from, immuneUntil - 1)
+        if let hit = PlazaRaceHazards.hit(course, tile: bodyTile, from: lo, to: to, drops: drops) {
             switch hit {
             case .log: knock(.down, tiles: PlazaRace.logKnock, stun: PlazaRace.logStun, at: to)
             case .ball(let d): knock(d, tiles: PlazaRace.ballKnock, stun: PlazaRace.ballStun, at: to)
+            case .bomb: stopped(for: PlazaRace.bombStun, at: to)
             }
         } else if PlazaRaceHazards.isClosedDoor(course, bodyTile, at: to), knockLeft == 0, !walker.isSliding {
             knockLeft = 1
@@ -176,7 +232,7 @@ struct PlazaRaceRunner: Sendable {
 
     /// After a stun, or at the start: the walker may be told of the held keys again (`move` does it once no push is under way).
     private mutating func resume(at ms: Int) {
-        guard inputCleared, started, finishedAt == nil, !isStunned(at: ms) else { return }
+        guard inputCleared, started, finishedAt == nil, !isStunned(at: ms), !isHolding(at: ms) else { return }
         inputCleared = false
     }
 
@@ -186,7 +242,7 @@ struct PlazaRaceRunner: Sendable {
         if mayWalk, !inSlide { for d in keys where !sent.contains(d) { sent.insert(d); walker.press(d) } }
         let done = finishedAt != nil
         var left = knockLeft, knocking = false
-        let pass = passThrough
+        let pass = passThrough, sprinting = b < sprintUntil
         func may(_ t: TilePoint, pushed: Bool = false) -> Bool {
             !course.blocks(t) && (!others.contains(t) || (pushed && t == pass)) && !PlazaRaceHazards.isClosedDoor(course, t, at: b)
         }
@@ -207,7 +263,7 @@ struct PlazaRaceRunner: Sendable {
             let soft = course.isSoft(from), intoSoft = course.isSoft(to)
             if intoSoft && !soft { return PlazaRace.plungeStep }
             let base = soft && intoSoft ? PlazaRace.swimStep : course.floor(at: from) == .ice ? PlazaRace.iceStep : PlazaRace.step
-            return base / speedUp
+            return base == PlazaRace.step && sprinting ? PlazaRace.sprintStep : base / speedUp
         })
         knockLeft = left
         if left == 0 { passThrough = nil }

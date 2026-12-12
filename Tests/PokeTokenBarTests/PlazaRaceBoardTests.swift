@@ -24,7 +24,25 @@ final class PlazaRaceBoardTests: XCTestCase {
         XCTAssertNil(PlazaRaceBoard.round(s, round: 2, me: "p0", name: name), "a round not scored has no board")
         let second = state(players: 3, marks: [[f(31200), r(40), f(35000)], [f(1000), f(2000), nil]])
         let b2 = PlazaRaceBoard.round(second, round: 2, me: "p0", name: name)
-        XCTAssertEqual(b2?.lines, ["1등 지아 0:01.0 · +2 · 합 5", "2등 민수 0:02.0 · +1 · 합 2"], "a seat with no mark is not listed")
+        XCTAssertEqual(b2?.lines, ["1등 지아 0:01.0 · +2 · 합 5", "2등 민수 0:02.0 · +1 · 합 2", "하늘 기록 없음 · 합 2"], "a seat marked earlier but not now gets the neutral line")
+    }
+
+    func testASeatWithAnEarlierMarkButNoneThisRoundGetsANeutralLine() {
+        let s = state(players: 3, marks: [[f(1000), f(2000), f(3000)], [f(1000), nil, f(2000)]])
+        XCTAssertEqual(PlazaRaceBoard.round(s, round: 2, me: "p0", name: name)?.lines,
+                       ["1등 지아 0:01.0 · +2 · 합 5", "2등 하늘 0:02.0 · +1 · 합 2", "민수 기록 없음 · 합 2"])
+        let never = state(players: 3, marks: [[f(1000), nil, f(3000)], [f(1000), nil, f(2000)]])
+        XCTAssertEqual(PlazaRaceBoard.round(never, round: 2, me: "p0", name: name)?.lines.count, 2, "a seat never marked is not listed")
+        let left = state(players: 3, marks: [[f(1000), f(2000), f(3000)], [f(1000), nil, f(2000)]], left: [1])
+        XCTAssertEqual(PlazaRaceBoard.round(left, round: 2, me: "p0", name: name)?.lines.last, "민수 나감")
+        XCTAssertFalse(PlazaRaceBoard.round(left, round: 2, me: "p0", name: name)?.lines.contains { $0.contains("기록 없음") } ?? true)
+    }
+
+    func testOnlyTheFinalBoardIsFinal() {
+        let s = state(players: 2, marks: [[f(1000), f(2000)], [f(2000), f(1000)], [f(1000), f(2000)]], ended: true)
+        XCTAssertEqual(PlazaRaceBoard.round(s, round: 2, me: "p0", name: name)?.isFinal, false)
+        XCTAssertEqual(PlazaRaceBoard.final(s, me: "p0", name: name)?.isFinal, true)
+        XCTAssertEqual(PlazaRaceBoard.final(state(players: 3, marks: [], left: [1, 2], ended: true), me: "p0", name: name)?.isFinal, true)
     }
 
     func testTheBoardBeforeTheLastRoundSaysItCountsDouble() {

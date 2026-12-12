@@ -555,6 +555,15 @@ final class TeamWireTests: XCTestCase {
         XCTAssertEqual(back.tile, TilePoint(x: 3, y: 4))
     }
 
+    func testARaceSignalWithTargetsRoundTrips() throws {
+        let s = PlazaRaceSignal(game: "g1", round: 2, action: .blackout, target: nil, direction: nil, tiles: nil, tile: TilePoint(x: 5, y: 9),
+                                targets: ["m2", "m3"])
+        var decoder = TeamWire.FrameDecoder()
+        XCTAssertEqual(try decoder.append(try TeamWire.encode(.race(s))), [.race(s)])
+        let plain = String(decoding: try TeamWire.encode(.race(raceSignal)).dropFirst(4), as: UTF8.self)
+        XCTAssertFalse(plain.contains("targets"))
+    }
+
     func testARaceSignalRoundTrips() throws {
         let m = TeamMessage.race(raceSignal)
         var decoder = TeamWire.FrameDecoder()
@@ -564,7 +573,7 @@ final class TeamWireTests: XCTestCase {
     func testAnUnreadableRaceSignalIsSkippedAndTheLinkStays() throws {
         let chat = TeamMessage.chat(TeamChat(text: "hi"))
         var decoder = TeamWire.FrameDecoder()
-        let bad = frame(#"{"race":{"_0":{"game":"g","round":1,"action":"swap","tile":{"x":1,"y":1}}}}"#)
+        let bad = frame(#"{"race":{"_0":{"game":"g","round":1,"action":"teleport","tile":{"x":1,"y":1}}}}"#)
         XCTAssertEqual(try decoder.append(bad + (try TeamWire.encode(chat))), [chat])
     }
 
@@ -873,7 +882,8 @@ final class TeamWireTests: XCTestCase {
             let json = try! JSONSerialization.jsonObject(with: TeamWire.encode(m).dropFirst(4)) as! [String: Any]
             return json.keys.first!
         }), ["hello", "inventory", "events", "reactions", "profileRequest", "presence", "emote", "profile", "chat", "draw", "race"])
-        XCTAssertEqual(["tackle", "pull", "hit", "overtake"], [PlazaRaceSignal.Action.tackle, .pull, .hit, .overtake].map(\.rawValue))
+        XCTAssertEqual(["tackle", "pull", "hit", "overtake", "roll", "bomb", "blackout", "swap", "swapReply"],
+                       [PlazaRaceSignal.Action.tackle, .pull, .hit, .overtake, .roll, .bomb, .blackout, .swap, .swapReply].map(\.rawValue))
         XCTAssertEqual([TeamDraw.Op.stroke, .clear, .snapshot].map(\.rawValue), ["stroke", "clear", "snapshot"])
         XCTAssertEqual([TeamEventKind.hatch, .evolve, .graduate, .dittoReveal].map(\.rawValue), ["hatch", "evolve", "graduate", "dittoReveal"])
         XCTAssertEqual([TeamReactionKind.cute, .lol, .congrats, .comment].map(\.rawValue), ["cute", "lol", "congrats", "comment"])

@@ -21,6 +21,8 @@ extension PlazaRace {
     /// orders its parts by steps of 0.0001, which a large z would swallow.
     private static let rootZ: CGFloat = 100
     private static let barsZ: CGFloat = 20, textZ: CGFloat = 30
+    /// The blackout cover: over the name plates and bubbles (10–12), under the bars and the HUD (20 and up).
+    private static let darkZ: CGFloat = 15, darkAlpha: CGFloat = 0.9
     /// Hazards stand on this many sheet-picture pixels a tile, as on the ground picture.
     private static let pixelsPerTile = CGFloat(PlazaRaceArt.tile)
 
@@ -37,14 +39,21 @@ extension PlazaRace {
     var onAgain: ((_ newCourse: Bool) -> Void)?
     var onExit: (() -> Void)?                  // Esc
     var onCloseRequest: (() -> Void)?          // Cmd+W
-    /// Team: my run, at the first frame and whenever tile, facing, stunned, protected, away or finish change.
+    /// Team: my run, at the first frame and whenever tile, facing, stunned, protected, shielded, away or finish change.
     var onRun: ((PlazaRaceRun) -> Void)?
     /// Team: Enter or keypad Enter.
     var onChat: (() -> Void)?
     /// Team: Space or Esc while the final board shows.
     var onCloseResult: (() -> Void)?
-    /// Team: my C, V or Space, once each, for the teammate it hits.
+    /// Team: my C, V, Space and Z (a roll, bomb, blackout or swap), and my answers to a teammate's swap, once each.
     var onSignal: ((PlazaRaceSignal) -> Void)?
+    /// The item dice: 0..<100 (S20). Only my PC decides my box, so tests may replace it.
+    var drawRoll: () -> Int = { Int.random(in: 0..<100) }
+    /// An opened box row's crates are drawn this faint.
+    static let openedCrateAlpha: CGFloat = 0.35
+    private var bag = PlazaRaceBag()
+    var heldItem: PlazaRaceItem? { bag.held }
+    func giveItemForTesting(_ item: PlazaRaceItem) { bag.held = item }
     private let mode: PlazaRaceMode
     /// My member id: a signal is aimed at me only when it names it (team; solo has none).
     private let me: String
@@ -58,10 +67,10 @@ extension PlazaRace {
     private var rivals: PlazaRaceRivals!
     /// The tiles from which the finish can be reached, computed once (R10); empty alone.
     private let finishable: Set<TilePoint>
-    /// My two effect sprites, and the pictures every runner's effects share.
+    /// My effect sprites (bump, name tag, ball), and the pictures every runner's effects share.
     private var myFx: PlazaRaceEffects!
     private var effectArt = PlazaRaceEffectArt()
-    private var bumpScale: CGFloat?
+    private var bumpScale: CGFloat?, namesScale: CGFloat?, boomScale: CGFloat?
     private var throwBall: PlazaImage?
     /// Hits aimed at me that are still in the air: they land at `at` (race ms).
     private var arriving: [(signal: PlazaRaceSignal, at: Int)] = []
@@ -83,6 +92,11 @@ extension PlazaRace {
     private let bars: [PlazaSprite]
     let runnerActor: PlazaActor
     let stars = PlazaRaceStars()
+    private(set) var drops: PlazaRaceDrops!
+    /// The blackout's four cover sprites, made with the scene in team mode (S11); empty alone.
+    private(set) var darkness: [PlazaSprite] = []
+    /// A blackout's end, in my race ms (it began on receipt, on my own clock).
+    private var darkUntil = Int.min
     private(set) var logSprites: [[PlazaSprite]] = []
     private(set) var ballSprites: [PlazaSprite] = []
     private(set) var wallSprites: [PlazaSprite] = []
@@ -155,6 +169,7 @@ extension PlazaRace {
         wallSprites = course.gates.map { _ in makePiece(wallTexture) }
         doorSprites = course.gates.map { _ in (0..<3).map { _ in makePiece(gateClosedTexture) } }
         crateSprites = (0..<course.boxRows.count * PlazaRace.boxColumns.count).map { _ in makePiece(crateTexture) }
+        drops = PlazaRaceDrops(world: root, log: logTexture, bomb: PlazaActor.bombTextures)
         root.addChild(stars.root)
         root.addChild(camera)
         rivals = PlazaRaceRivals(world: root, camera: camera)
@@ -168,6 +183,15 @@ extension PlazaRace {
             camera.addChild(text.sprite)
         }
         if case .team = mode {
+            darkness = (0..<4).map { _ in
+                let sprite = PlazaSprite(color: PlazaColor(hex: 0x000000), size: .zero)
+                sprite.anchorPoint = .zero
+                sprite.zPosition = Self.darkZ
+                sprite.alpha = Self.darkAlpha
+                sprite.isHidden = true
+                camera.addChild(sprite)
+                return sprite
+            }
             hud = PlazaRaceHUD(camera: camera)
             hud?.setMembers([(me, color)], course: course)
         }
@@ -200,6 +224,7 @@ extension PlazaRace {
         lastMs = max(-PlazaRace.countdown, raceMilliseconds)   // a round that began before this scene did is not judged
         lastFrame = nil
         arriving.removeAll()
+        drops.clear()
         if root.parent == nil { stage.root.addChild(root) }
         stage.camera = camera   // SpriteKit needs the camera in the tree first
         stage.delegate = self
@@ -242,7 +267,7 @@ extension PlazaRace {
         layout(ms: raceMilliseconds)
     }
 
-    private var finalBoardShown: Bool { board?.foot == L(.ko).plazaRaceCloseHint }
+    private var finalBoardShown: Bool { board?.isFinal == true }
     func rivalStars(_ id: String) -> PlazaRaceStars? { rivals.stars(id) }
 
     /// False while my window is hidden: the keys are let go and my run says `away` (R18). True: it does not, and judging goes on
@@ -262,8 +287,9 @@ extension PlazaRace {
     private func report(ms: Int) {
         guard case .team(let game, let round, _, _, _) = mode, let onRun else { return }
         let run = PlazaRaceRun(game: game, round: round, tile: runner.tile, facing: runner.facing,
-                               stunned: runner.isStunned(at: ms) ? true : nil, protected: runner.isProtected(at: ms) ? true : nil,
-                               away: shown ? nil : true, finishMs: runner.finishedAt)
+                               stunned: runner.isStunned(at: ms) ? true : nil,
+                               protected: runner.isProtected(at: ms) || runner.isHolding(at: ms) ? true : nil,
+                               away: shown ? nil : true, finishMs: runner.finishedAt, shielded: runner.isShielded(at: ms) ? true : nil)
         guard run != lastReported else { return }
         lastReported = run
         onRun(run)
@@ -283,10 +309,13 @@ extension PlazaRace {
         if currentModifiers().contains(.command) { runner.releaseAll() }
         let ms = raceMilliseconds
         if shown {
-            runner.advance(from: lastMs, to: ms, course: course, others: field.blocking, speedUp: field.speedUp(row: runner.tile.y))
+            runner.advance(from: lastMs, to: ms, course: course, others: field.blocking, speedUp: field.speedUp(row: runner.tile.y),
+                           drops: drops.dodged)
             lastMs = ms
             landArrivals(at: ms)
+            pickUpItem()
         }
+        drops.prune(at: ms, rows: course.rows)
         let pose = PlazaPose.choice(facing: runner.facing, isWalking: runner.isMoving, clock: clock)
         runnerActor.animate(by: dt, useBack: pose.useBack)
         rivals.advance(by: dt, course: course, clock: clock)
@@ -323,6 +352,7 @@ extension PlazaRace {
             else if e.keyCode == PlazaKeyCode.c { pressC() }
             else if e.keyCode == PlazaKeyCode.v { pressV() }
             else if e.keyCode == PlazaKeyCode.space { pressSpace() }
+            else if e.keyCode == PlazaKeyCode.z { pressZ() }
             return
         }
         switch e.keyCode {
@@ -361,9 +391,10 @@ extension PlazaRace {
     /// A runner's effect sprites: mine for nil.
     func effects(_ id: String?) -> PlazaRaceEffects? { id.map { rivals.effects($0) } ?? myFx }
 
-    /// Whether a move may start now: team, shown, started, not stunned, not finished.
+    /// Whether a move may start now: team, shown, started, not stunned or holding, not finished.
     private func mayAct(_ ms: Int) -> Bool {
-        guard case .team = mode, shown, board == nil, ms >= 0, runner.finishedAt == nil, !runner.isStunned(at: ms) else { return false }
+        guard case .team = mode, shown, board == nil, ms >= 0, runner.finishedAt == nil, !runner.isStunned(at: ms),
+              !runner.isHolding(at: ms) else { return false }
         return true
     }
 
@@ -424,13 +455,86 @@ extension PlazaRace {
         onSignal?(signal)
     }
 
-    /// Team: a teammate's move. One aimed at me (`signal.target == me`) is judged here (a hit when it arrives); one aimed at a known
-    /// rival is only drawn; one aimed at anyone else only makes the sender lunge. Moves of another game or round, and anything heard
-    /// while my window is hidden, do nothing.
-    func receive(_ signal: PlazaRaceSignal, from sender: String) {
-        guard case .team(let game, let round, _, _, _) = mode, shown, signal.game == game, signal.round == round,
-              let target = signal.target, target != sender else { return }
+    /// A box under my body opens while I hold nothing (S14): the row's crates dim and the item's name shows.
+    private func pickUpItem() {
+        guard case .team = mode else { return }
+        guard let item = bag.step(on: runner.bodyTile, course: course, pick: {
+            PlazaRaceItem.draw(PlazaRaceItem.place(row: runner.tile.y, field: field), roll: drawRoll())
+        }) else { return }
+        let row = runner.bodyTile.y
+        if let i = course.boxRows.firstIndex(of: row) {
+            let n = PlazaRace.boxColumns.count
+            for sprite in crateSprites[i * n..<(i + 1) * n] { sprite.alpha = Self.openedCrateAlpha }
+        }
+        myFx.showPicked(item, from: clock)
+    }
+
+    /// Z uses the held item (S15); the spec's aims decide whether it goes.
+    private func pressZ() {
         let ms = raceMilliseconds
+        guard mayAct(ms), let item = bag.held, case .team(let game, let round, _, _, _) = mode else { return }
+        switch PlazaRaceItems.use(item, game: game, round: round, me: runner.tile, field: field) {
+        case .keep:
+            return
+        case .now:
+            if item == .shield { runner.shield(at: ms) } else { runner.sprint(at: ms) }
+            bag.held = nil
+        case .send(let signal):
+            switch item {
+            case .roll:
+                drops.add(PlazaRaceHazards.roll(from: runner.tile, at: ms), mine: true)
+                bag.held = nil
+            case .bomb:
+                drops.add(PlazaRaceHazards.Bomb(start: ms, tile: signal.tile), mine: true)
+                bag.held = nil
+            case .blackout:
+                bag.held = nil
+            case .swap:
+                if let target = signal.target { bag.asked.insert(target) }
+                runner.hold(at: ms)
+            case .shield, .sprint:
+                return
+            }
+            onSignal?(signal)
+        }
+    }
+
+    /// Team: a teammate's move. One aimed at me (`signal.target == me`) is judged here (a hit when it arrives); one aimed at a known
+    /// rival is only drawn; one aimed at anyone else only makes the sender lunge. Moves of another game or round do nothing, and so
+    /// does anything heard while my window is hidden, except a swap answer (taken, S5).
+    func receive(_ signal: PlazaRaceSignal, from sender: String) {
+        guard case .team(let game, let round, _, _, _) = mode, signal.game == game, signal.round == round else { return }
+        let ms = raceMilliseconds
+        // An answer to my own swap is taken even while my window is hidden (S5); `take` does not check the target.
+        if signal.action == .swapReply {
+            if signal.target == me, PlazaRaceItems.take(signal, from: sender, by: &runner, bag: &bag, ms: ms) { report(ms: ms) }
+            return
+        }
+        guard shown else { return }
+        // The rolls and bombs of others start on my own clock now (S1, S17); they have no target.
+        switch signal.action {
+        case .roll:
+            drops.add(PlazaRaceHazards.roll(from: signal.tile, at: ms), mine: false)
+            return
+        case .bomb:
+            drops.add(PlazaRaceHazards.Bomb(start: ms, tile: signal.tile), mine: false)
+            return
+        case .blackout:
+            if PlazaRaceItems.darkens(signal, me: me, runner: runner, ms: ms) { darkUntil = ms + PlazaRace.blackoutTime }
+            return
+        case .swap:
+            // `answer` does not check the target: only a swap aimed at me, from someone else, is answered (directly: C and V's interval stays).
+            if signal.target == me, sender != me, let reply = PlazaRaceItems.answer(signal, from: sender, by: &runner, ms: ms) {
+                onSignal?(reply)
+                report(ms: ms)
+            }
+            return
+        case .swapReply:
+            return   // taken above
+        case .tackle, .pull, .hit, .overtake:
+            break
+        }
+        guard let target = signal.target, target != sender else { return }
         let known = field.rivals
         let from = known.first { $0.id == sender }
         rivals.actor(sender)?.lunge(toward: signal.action == .overtake ? .up : signal.direction ?? .up)
@@ -451,6 +555,8 @@ extension PlazaRace {
             }
         case .overtake:
             if victim == nil { _ = judged() }
+        case .roll, .bomb, .blackout, .swap, .swapReply:
+            break   // handled above
         case .hit:
             let end = victim?.drawn ?? runner.bodyTile
             rivals.effects(sender)?.launch(from: signal.tile, to: end, duration: Double(flight) / 1000, at: clock)
@@ -490,9 +596,10 @@ extension PlazaRace {
     /// Team: what the HUD says. `rank` is "지금 N등" (mine now); `finishRank` is mine among the finishers; `firstFinishMs` is this scene's own first
     /// sight of a finish in my run's ms. A board shows with the dark cover before the countdown (and a final one at any time), and then
     /// nothing else does.
-    static func teamTexts(ms: Int, round: Int, finishedAt: Int?, finishRank: Int?, rank: Int, firstFinishMs: Int?, board: PlazaRaceBoard?) -> PlazaRaceHUDTexts {
+    static func teamTexts(ms: Int, round: Int, finishedAt: Int?, finishRank: Int?, rank: Int, firstFinishMs: Int?, board: PlazaRaceBoard?,
+                          item: PlazaRaceItem? = nil) -> PlazaRaceHUDTexts {
         let l = L(.ko)
-        if let board, ms < -PlazaRace.countdown || board.foot == l.plazaRaceCloseHint { return PlazaRaceHUDTexts(board: board) }
+        if let board, ms < -PlazaRace.countdown || board.isFinal { return PlazaRaceHUDTexts(board: board) }
         let time: String
         if let first = firstFinishMs {
             let end = min(first + Int(PlazaRace.afterFirstFinish * 1000), Int(PlazaRace.roundSeconds * 1000))
@@ -503,7 +610,7 @@ extension PlazaRace {
         if let done = finishedAt {
             return PlazaRaceHUDTexts(top: time, center: l.plazaRaceFinishRank(finishRank ?? rank), sub: clockText(done, tenths: true))
         }
-        var texts = PlazaRaceHUDTexts(top: time, rank: l.plazaRaceRankNow(rank), hint: l.plazaRaceTeamHint)
+        var texts = PlazaRaceHUDTexts(top: time, rank: l.plazaRaceRankNow(rank), hint: item.map { l.plazaRaceItemHint(l.plazaRaceItemName($0)) } ?? l.plazaRaceTeamHint)
         if ms < 0 { texts.center = String((-ms + 999) / 1000) } else if ms < goShown { texts.center = l.plazaRaceGo }
         return texts
     }
@@ -588,6 +695,15 @@ extension PlazaRace {
             }
         }
 
+        drops.place(at: pieceMs, rows: course.rows, reduceMotion: reduceMotion, boom: effectArt.boom, boomSize: effectArt.boomSize,
+                    standLog: { sprite, column, y in
+                        let height = CGFloat(art.log.height) * s / Self.pixelsPerTile
+                        stand(sprite, centerX: laneX(CGFloat(column) + 1.5), baseY: CGFloat(y) * s + height / 2, image: art.log)
+                    },
+                    standBomb: { sprite, tile, size in
+                        stand(sprite, centerX: laneX(CGFloat(tile.x) + 0.5), baseY: CGFloat(tile.y + 1) * s, size: size ?? CGSize(width: s, height: s))
+                    })
+
         // The runner.
         runnerActor.fitted = CGSize(width: Self.runnerBox.width * s, height: Self.runnerBox.height * s)
         let pose = PlazaPose.choice(facing: runner.facing, isWalking: runner.isMoving, clock: clock)
@@ -595,8 +711,8 @@ extension PlazaRace {
         let water = swimming ? waterRect(around: runner.bodyTile, s: s, worldH: worldH, margin: margin) : nil
         runnerActor.showsSwimRing = water != nil
         let sink = swimming && runnerActor.fullSpriteHeight > 0 ? PlazaPond.swimSink(spriteHeight: runnerActor.fullSpriteHeight) : 0
-        // Protected: drawn at 40 % for half of every 400 ms (all the time when motion is reduced).
-        let dim = runner.isProtected(at: ms) && (reduceMotion || ms % 400 < 200)
+        // Protected (or holding for a swap, as others see it): drawn at 40 % for half of every 400 ms (all the time when motion is reduced).
+        let dim = (runner.isProtected(at: ms) || runner.isHolding(at: ms)) && (reduceMotion || ms % 400 < 200)
         let context = PlazaActorContext(worldHeight: worldH, cameraPosition: camera.position, zoom: 1, backing: backing, viewport: size)
         runnerActor.place(foot: CGPoint(x: laneX(CGFloat(foot.x)), y: CGFloat(foot.y) * s), pose: pose, in: context,
                           concealment: dim ? 1 : 0, isMe: true, swimSink: sink, waterRect: water)
@@ -610,13 +726,44 @@ extension PlazaRace {
 
         if case .team = mode {
             refreshEffectArt(unit: s / 32, backing: backing)
-            myFx.place(clock: clock, foot: runner.foot, art: effectArt, point: { CGPoint(x: (margin + $0.x) * s, y: worldH - $0.y * s) })
+            myFx.place(clock: clock, foot: runner.foot, shielded: runner.isShielded(at: ms), art: effectArt,
+                       plateTop: max(runnerActor.namePlateTop, runnerActor.emoteFrame?.maxY ?? 0) + camera.position.y, point: { CGPoint(x: (margin + $0.x) * s, y: worldH - $0.y * s) })
         }
         rivals.place(course: course, side: s, margin: margin, worldH: worldH, ms: ms, clock: clock, reduceMotion: reduceMotion, context: context,
                      box: CGSize(width: Self.runnerBox.width, height: Self.runnerBox.height), starsWidth: Self.starsWidth, effectArt: effectArt,
                      waterRect: { [self] in waterRect(around: $0, s: s, worldH: worldH, margin: margin) })
 
+        placeDarkness(ms: ms, s: s, margin: margin)
         placeTexts(ms: ms, s: s, backing: backing, size: size)
+    }
+
+    /// Whether the blackout covers my screen now: it began, I have not finished.
+    var isDark: Bool { raceMilliseconds < darkUntil && runner.finishedAt == nil }
+    /// The visible cover sprites' rectangles, camera space (test hook).
+    var darknessFrames: [CGRect] { darkness.filter { !$0.isHidden }.map { CGRect(origin: $0.position, size: $0.size) } }
+
+    /// The cover is the view without a 7×7-tile square centred on the middle of my tile (the foot is 0.375 tile below it): four
+    /// rectangles, the full-width strips above and below and the two sides between them.
+    private func placeDarkness(ms: Int, s: CGFloat, margin: CGFloat) {
+        guard !darkness.isEmpty else { return }
+        guard ms < darkUntil && runner.finishedAt == nil else {
+            for sprite in darkness { sprite.isHidden = true }
+            return
+        }
+        let foot = runner.foot, r = viewRect, reach = (CGFloat(PlazaRace.blackoutReach) + 0.5) * s
+        let cx = (margin + CGFloat(foot.x)) * s - camera.position.x
+        let cy = worldH - (CGFloat(foot.y) - 0.375) * s - camera.position.y
+        let clear = CGRect(x: cx - reach, y: cy - reach, width: 2 * reach, height: 2 * reach).intersection(r)
+        let hole = clear.isNull ? CGRect(x: r.midX, y: r.midY, width: 0, height: 0) : clear
+        let boxes = [CGRect(x: r.minX, y: r.minY, width: r.width, height: hole.minY - r.minY),
+                     CGRect(x: r.minX, y: hole.maxY, width: r.width, height: r.maxY - hole.maxY),
+                     CGRect(x: r.minX, y: hole.minY, width: hole.minX - r.minX, height: hole.height),
+                     CGRect(x: hole.maxX, y: hole.minY, width: r.maxX - hole.maxX, height: hole.height)]
+        for (sprite, box) in zip(darkness, boxes) {
+            sprite.isHidden = box.width <= 0 || box.height <= 0
+            sprite.size = CGSize(width: max(box.width, 0), height: max(box.height, 0))
+            sprite.position = box.origin
+        }
     }
 
     /// The "퍽!" picture and the ball's size follow the tile; the text is drawn again only when the scale changes.
@@ -631,6 +778,24 @@ extension PlazaRace {
                 effectArt.bump = nil
             }
         }
+        if boomScale != scale {
+            boomScale = scale
+            if let image = PlazaNamePlate.image(text: L(.ko).plazaRaceBoom, color: PlazaColor(hex: 0xFFFFFF), scale: scale) {
+                effectArt.boom = PlazaTexture(image)
+                effectArt.boomSize = CGSize(width: CGFloat(image.width) / backing, height: CGFloat(image.height) / backing)
+            } else {
+                effectArt.boom = nil
+            }
+        }
+        if namesScale != scale {
+            namesScale = scale
+            effectArt.names = [:]
+            for item in PlazaRaceItem.allCases {
+                if let image = PlazaNamePlate.image(text: L(.ko).plazaRaceItemName(item), color: PlazaColor(hex: 0xFFFFFF), scale: scale) {
+                    effectArt.names[item] = (PlazaTexture(image), CGSize(width: CGFloat(image.width) / backing, height: CGFloat(image.height) / backing))
+                }
+            }
+        }
         if let ball = throwBall {
             let w = 0.45 * side
             effectArt.ballSize = CGSize(width: w, height: w * CGFloat(ball.height) / CGFloat(max(ball.width, 1)))
@@ -640,7 +805,11 @@ extension PlazaRace {
     /// A picture standing on its bottom middle at `baseY` (world, down), a picture pixel being 1/32 of a tile and its left edge on the
     /// device pixel grid. Nearer (lower) things cover farther ones: z follows `depthY`, the base unless said otherwise.
     private func stand(_ sprite: PlazaSprite, centerX: CGFloat, baseY: CGFloat, depthY: CGFloat? = nil, extraZ: CGFloat = 0, image: PlazaImage) {
-        let pictureSize = CGSize(width: CGFloat(image.width) * side / Self.pixelsPerTile, height: CGFloat(image.height) * side / Self.pixelsPerTile)
+        stand(sprite, centerX: centerX, baseY: baseY, depthY: depthY, extraZ: extraZ,
+              size: CGSize(width: CGFloat(image.width) * side / Self.pixelsPerTile, height: CGFloat(image.height) * side / Self.pixelsPerTile))
+    }
+
+    private func stand(_ sprite: PlazaSprite, centerX: CGFloat, baseY: CGFloat, depthY: CGFloat? = nil, extraZ: CGFloat = 0, size pictureSize: CGSize) {
         sprite.size = pictureSize
         sprite.position = CGPoint(x: PlazaPixelSnap.centerX(footX: centerX, width: pictureSize.width, backing: backing, zoom: 1),
                                   y: ((worldH - baseY) * backing).rounded() / backing)
@@ -703,7 +872,7 @@ extension PlazaRace {
         let field = self.field
         guard case .team(_, let round, _, _, _) = mode else { return }
         hudTexts = Self.teamTexts(ms: ms, round: round, finishedAt: finish, finishRank: finish.map { field.finishRank(ms: $0) },
-                                  rank: field.rank(row: runner.tile.y), firstFinishMs: firstFinishMs, board: board)
+                                  rank: field.rank(row: runner.tile.y), firstFinishMs: firstFinishMs, board: board, item: bag.held)
         var rows = Dictionary(uniqueKeysWithValues: field.rivals.map { ($0.id, $0.finishMs == nil ? $0.tile.y : 0) })
         rows[me] = finish == nil ? runner.tile.y : 0
         hud.layout(hudTexts, view: viewRect, side: s, backing: backing, size: size, course: course, rows: rows, mine: me)

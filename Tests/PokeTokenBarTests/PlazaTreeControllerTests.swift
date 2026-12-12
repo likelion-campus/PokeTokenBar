@@ -196,6 +196,7 @@ final class PlazaTreeControllerTests: XCTestCase {
     /// Only the faced tile counts: a big body with a teammate merely beside it still hits the tree.
     func testABigBodyStillHitsTheTreeWithATeammateOnlyBeside() async {
         let w = await world(me: p(16, 12), b: p(18, 12), facing: .up, bodySize: 2)
+        XCTAssertTrue(PlazaTree.isFacing(w.scene.myBody, facing: .up, tiles: w.scene.treeRuns[0]), "test precondition: the body faces the trunk")
         press(w.scene, cKey)
         await settle()
         XCTAssertEqual(w.c.treeHitsToday(), 1)

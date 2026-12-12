@@ -23,6 +23,16 @@ final class TeamLocalizationTests: XCTestCase {
         XCTAssertTrue(offenders.isEmpty, "Move Hangul literals into TeamLocalization.swift: \(offenders.joined(separator: ", "))")
     }
 
+    func testRaceItemStrings() {
+        let l = L(.ko)
+        XCTAssertEqual(PlazaRaceItem.allCases.map { l.plazaRaceItemName($0) }, ["방패", "통나무 굴리기", "질주", "깜깜이", "폭탄", "자리 바꾸기"])
+        XCTAssertEqual(l.plazaRaceTeamHint, "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 아이템")
+        XCTAssertEqual(l.plazaRaceItemHint("폭탄"), "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 폭탄")
+        XCTAssertEqual(l.plazaGameRules(.race)[1], "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 아이템")
+        XCTAssertEqual(l.plazaRaceBoom, "펑!")
+        XCTAssertEqual(l.plazaRaceResultMissing(name: "민수", total: 4), "민수 기록 없음 · 합 4")
+    }
+
     func testPlazaStrings() {
         let l = L(.ko)
         XCTAssertEqual(l.plazaOpen, "광장 열기"); XCTAssertEqual(l.plazaWindowTitle, "팀 광장")

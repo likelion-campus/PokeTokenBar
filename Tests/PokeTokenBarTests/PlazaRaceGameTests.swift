@@ -143,4 +143,17 @@ final class PlazaRaceGameTests: XCTestCase {
         XCTAssertEqual(back, away)
         XCTAssertNotNil(PlazaRaceRun.accepted(back))
     }
+
+    func testAShieldedRunRoundTripsAndAnOlderRunHasNone() throws {
+        let plain = PlazaRaceRun(game: "a@1", round: 2, tile: TilePoint(x: 3, y: 4), facing: .left)
+        XCTAssertNil(plain.shielded)
+        XCTAssertFalse(String(data: try JSONEncoder().encode(plain), encoding: .utf8)!.contains("shielded"))
+        var shield = plain
+        shield.shielded = true
+        let data = try JSONEncoder().encode(shield)
+        XCTAssertTrue(String(data: data, encoding: .utf8)!.contains("shielded"))
+        XCTAssertEqual(try JSONDecoder().decode(PlazaRaceRun.self, from: data), shield)
+        let old = #"{"game":"a@1","round":2,"tile":{"x":3,"y":4},"facing":"left"}"#
+        XCTAssertNil(try JSONDecoder().decode(PlazaRaceRun.self, from: Data(old.utf8)).shielded)
+    }
 }

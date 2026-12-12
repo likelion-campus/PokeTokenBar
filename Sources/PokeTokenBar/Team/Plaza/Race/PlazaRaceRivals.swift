@@ -20,30 +20,41 @@ extension PlazaRace {
     static let shortPause: TimeInterval = 0.1
 }
 
-/// The pictures every runner's effects share, made by the scene: the "퍽!" text and the plaza's season ball.
+/// What the name over a runner's head says: the item it just opened, or its shield.
+enum PlazaRaceTag: Equatable { case picked(PlazaRaceItem), shield }
+
+/// The pictures every runner's effects share, made by the scene: the "퍽!" text, the item names and the plaza's season ball.
 struct PlazaRaceEffectArt {
+    var names: [PlazaRaceItem: (texture: PlazaTexture, size: CGSize)] = [:]
     var bump: PlazaTexture?
     var bumpSize = CGSize.zero
+    var boom: PlazaTexture?
+    var boomSize = CGSize.zero
     var ball: PlazaTexture?
     var ballSize = CGSize.zero
 }
 
-/// One runner's two effect sprites, made with the runner and never again: the "퍽!" over its head and the ball it throws. Times are
+/// One runner's three effect sprites, made with the runner and never again: the "퍽!" and the item or shield name over its head, and the ball it throws. Times are
 /// the scene's frame clock; tiles are in tile units (as `PlazaRaceRunner.foot`).
 @MainActor final class PlazaRaceEffects {
-    static let bumpShown: TimeInterval = 0.4
+    static let bumpShown: TimeInterval = 0.4, tagShown: TimeInterval = 1
     /// The ball leaves the hand this high and rises this much more at the middle of its flight, in tiles.
     private static let ballLift: CGFloat = 0.55, ballArc: CGFloat = 0.45
     /// The text stands this far over the foot, in tiles.
-    private static let bumpHeight: CGFloat = 2.1
+    private static let bumpHeight: CGFloat = 2.1, tagHeight: CGFloat = 2.6
     private static let z: CGFloat = 3
+    /// Points between the name plate's top and the item name over it.
+    private static let plateGap: CGFloat = 2
 
-    let bump = PlazaSprite(), ball = PlazaSprite()
+    let bump = PlazaSprite(), ball = PlazaSprite(), tag = PlazaSprite()
     private var bumpWindow: (from: TimeInterval, until: TimeInterval)?
+    private var pickedWindow: (item: PlazaRaceItem, from: TimeInterval)?
+    /// What the name over the head says now (test hook).
+    private(set) var shownTag: PlazaRaceTag?
     private var flight: (from: CGPoint, to: CGPoint, start: TimeInterval, duration: TimeInterval)?
 
     init(world: PlazaNode) {
-        for sprite in [bump, ball] {
+        for sprite in [bump, ball, tag] {
             sprite.isHidden = true
             sprite.zPosition = Self.z
             world.addChild(sprite)
@@ -53,10 +64,14 @@ struct PlazaRaceEffectArt {
     func detach() {
         bump.removeFromParent()
         ball.removeFromParent()
+        tag.removeFromParent()
     }
 
     /// The text shows from `from` for 0.4 s (later than now while a ball is still flying).
     func showBump(from: TimeInterval) { bumpWindow = (from, from + Self.bumpShown) }
+
+    /// The item's name shows from `from` for a second.
+    func showPicked(_ item: PlazaRaceItem, from: TimeInterval) { pickedWindow = (item, from) }
 
     /// A ball flies from `from` to `to` (foot tiles) in `duration` seconds.
     func launch(from: TilePoint, to: TilePoint, duration: TimeInterval, at clock: TimeInterval) {
@@ -65,15 +80,19 @@ struct PlazaRaceEffectArt {
 
     func clear() {
         bumpWindow = nil
+        pickedWindow = nil
         flight = nil
+        shownTag = nil
         bump.isHidden = true
+        tag.isHidden = true
         ball.isHidden = true
     }
 
     static func foot(_ t: TilePoint) -> CGPoint { CGPoint(x: Double(t.x) + 0.5, y: Double(t.y) + 0.875) }
 
-    /// `foot` is where the runner stands now; `point` turns tile units into scene points.
-    func place(clock: TimeInterval, foot: CGPoint, art: PlazaRaceEffectArt, point: (CGPoint) -> CGPoint) {
+    /// `foot` is where the runner stands now; `point` turns tile units into scene points. `plateTop` is the top of the runner's name plate
+    /// in scene points: the item or shield name stands above it, never over it.
+    func place(clock: TimeInterval, foot: CGPoint, shielded: Bool, art: PlazaRaceEffectArt, plateTop: CGFloat, point: (CGPoint) -> CGPoint) {
         if let w = bumpWindow, clock >= w.from, clock < w.until, art.bump != nil {
             bump.texture = art.bump
             bump.size = art.bumpSize
@@ -83,6 +102,7 @@ struct PlazaRaceEffectArt {
             if let w = bumpWindow, clock >= w.until { bumpWindow = nil }
             bump.isHidden = true
         }
+        placeTag(clock: clock, foot: foot, shielded: shielded, art: art, plateTop: plateTop, point: point)
         guard let f = flight, clock < f.start + f.duration else {
             flight = nil
             ball.isHidden = true
@@ -98,6 +118,29 @@ struct PlazaRaceEffectArt {
         ball.size = art.ballSize
         ball.position = point(CGPoint(x: f.from.x + (f.to.x - f.from.x) * t, y: f.from.y + (f.to.y - f.from.y) * t - lift))
         ball.isHidden = false
+    }
+
+    /// A picked name for `tagShown` wins; otherwise "방패" while shielded.
+    private func placeTag(clock: TimeInterval, foot: CGPoint, shielded: Bool, art: PlazaRaceEffectArt, plateTop: CGFloat, point: (CGPoint) -> CGPoint) {
+        if let w = pickedWindow, clock >= w.from + Self.tagShown { pickedWindow = nil }
+        let item: PlazaRaceItem?
+        if let w = pickedWindow, clock >= w.from {
+            shownTag = .picked(w.item)
+            item = w.item
+        } else if shielded {
+            shownTag = .shield
+            item = .shield
+        } else {
+            shownTag = nil
+            item = nil
+        }
+        guard let item, let name = art.names[item] else { tag.isHidden = true; return }
+        tag.texture = name.texture
+        tag.size = name.size
+        var at = point(CGPoint(x: foot.x, y: foot.y - Self.tagHeight))
+        at.y = max(at.y, plateTop + Self.plateGap + name.size.height / 2)   // the sprite is centred on its point
+        tag.position = at
+        tag.isHidden = false
     }
 }
 
@@ -161,7 +204,8 @@ struct PlazaRaceEffectArt {
     var field: PlazaRaceField {
         PlazaRaceField(rivals: entries.map {
             .init(id: $0.id, tile: $0.told, drawn: Self.bodyTile($0.motion), stunned: $0.run?.stunned == true,
-                  protected: $0.run?.protected == true, away: $0.run?.away == true, finishMs: $0.run?.finishMs)
+                  protected: $0.run?.protected == true, away: $0.run?.away == true, finishMs: $0.run?.finishMs,
+                  shielded: $0.run?.shielded == true)
         })
     }
 
@@ -183,10 +227,16 @@ struct PlazaRaceEffectArt {
         return course.floor(at: from) == .ice ? PlazaRace.iceStep : PlazaRace.step
     }
 
-    /// Follows the told tiles by `dt` seconds and turns the walking pictures.
+    /// Follows the told tiles by `dt` seconds and turns the walking pictures. A land step is taken at the sprint pace while
+    /// a tile waits in the queue: a rival that runs faster than the plain step (a sprint, the rank bonus) is told tiles
+    /// faster than they are drawn, and without this the queue would pass its limit and the drawn rival would jump.
     func advance(by dt: TimeInterval, course: PlazaRaceCourse, clock: TimeInterval) {
         for i in entries.indices {
-            entries[i].motion.advance(by: dt, stepDuration: { from, to, _ in Self.stepDuration(course, from, to) })
+            let behind = entries[i].motion.queuedTiles >= 1
+            entries[i].motion.advance(by: dt, stepDuration: { from, to, _ in
+                let base = Self.stepDuration(course, from, to)
+                return behind && base == PlazaRace.step ? PlazaRace.sprintStep : base
+            })
             let pose = PlazaPose.choice(facing: entries[i].motion.facing, isWalking: entries[i].motion.isWalking, clock: clock)
             entries[i].actor.animate(by: dt, useBack: pose.useBack)
         }
@@ -215,7 +265,8 @@ struct PlazaRaceEffectArt {
             } else {
                 entry.stars.hide()
             }
-            entry.fx.place(clock: clock, foot: foot, art: effectArt,
+            entry.fx.place(clock: clock, foot: foot, shielded: entry.run?.shielded == true, art: effectArt,
+                           plateTop: max(actor.namePlateTop, actor.emoteFrame?.maxY ?? 0) + context.cameraPosition.y,
                            point: { CGPoint(x: (margin + $0.x) * s, y: worldH - $0.y * s) })
         }
     }

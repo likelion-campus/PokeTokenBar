@@ -677,7 +677,7 @@ extension L {
         case .berry: ["탁자에 보이는 같은 열매가 딱 5개면 스페이스로 종을 쳐요", "가장 먼저 치면 +1점, 잘못 치면 −1점이고 1초 쉬어요", "먼저 5점을 내면 이겨요 · 한 판 1~2분"]
         case .chip: ["내 차례에 칩 1개를 올리고 넘기거나(←), 가운데 카드를 가져가요(→)", "카드는 숫자만큼 벌점, 칩은 개당 -1점 · 이어진 숫자는 가장 작은 것만 세요", "숨긴 카드 1장도 벌점(끝에 공개) · 점수가 가장 낮으면 이겨요 · 한 판 4~6분"]
         case .auction: ["점수 카드를 걸고 모두 1~15 카드를 몰래 한 장씩 내요", "플러스는 가장 큰 수, 마이너스는 가장 작은 수가 가져가요", "같은 수끼리는 꽝 · 점수가 가장 높으면 이겨요 · 한 판 2~4분"]
-        case .race: ["장애물을 피해 위로 달려요 · 코스는 매번 달라요", "C 밀치기 · V 던지기 · 스페이스 앞지르기", "3라운드 점수 합으로 이겨요 · 마지막 라운드는 두 배 · 한 판 3분"]
+        case .race: ["장애물을 피해 위로 달려요 · 코스는 매번 달라요", "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 아이템", "3라운드 점수 합으로 이겨요 · 마지막 라운드는 두 배 · 한 판 3분"]
         }
     }
     func plazaGameMenuRow(_ kind: PlazaGameKind) -> String { "\(plazaGameName(kind)) 열기" }
@@ -917,7 +917,22 @@ extension L {
     func plazaRaceRoundLeft(round: Int, of rounds: Int, seconds: Int) -> String { "\(round)라운드 / \(rounds) · \(seconds)초 남음" }
     func plazaRaceRankNow(_ rank: Int) -> String { "지금 \(rank)등" }
     func plazaRaceFinishRank(_ rank: Int) -> String { "\(rank)등!" }
-    var plazaRaceTeamHint: String { "C 밀치기 · V 던지기 · 스페이스 앞지르기" }
+    var plazaRaceTeamHint: String { "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 아이템" }
+    /// The hint while holding an item: Z names it.
+    func plazaRaceItemHint(_ name: String) -> String { "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z \(name)" }
+    func plazaRaceItemName(_ item: PlazaRaceItem) -> String {
+        switch item {
+        case .shield: "방패"
+        case .roll: "통나무 굴리기"
+        case .sprint: "질주"
+        case .blackout: "깜깜이"
+        case .bomb: "폭탄"
+        case .swap: "자리 바꾸기"
+        }
+    }
+    var plazaRaceBoom: String { "펑!" }
+    /// A seat marked in an earlier round but not this one: it may be back, so it is not "나감".
+    func plazaRaceResultMissing(name: String, total: Int) -> String { "\(name) 기록 없음 · 합 \(total)" }
     var plazaRaceBarFinish: String { "도착" }
     var plazaRaceBarStart: String { "출발" }
     func plazaRaceRoundHead(_ round: Int) -> String { "\(round)라운드 결과" }

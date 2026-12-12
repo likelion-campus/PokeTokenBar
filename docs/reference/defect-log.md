@@ -3969,3 +3969,11 @@ Found before release by three independent read-only reviews (correctness, policy
 - **부류 스윕:** `Team/Plaza/**` 의 `set…Frames`·`setMapImage`·`setTexture` 와 모든 `focusScene`·`makeFirstResponder` 를 호출 순서까지 봤다. 장면 쪽 `setMemberFrames` 는 팀원 목록이 먼저 장면에 들어간 뒤 읽기가 시작되고 목록에서 빠질 때만 캐시를 지워 순서가 맞다. 나머지 `focusScene` 은 사용자가 누른 패널 단추·키이거나(입력창을 닫는 것이 설계, 윈도 셀프테스트가 단언) `closeTable` 뒤라 입력창이 이미 닫혔다. 남은 의심 한 곳: 상대가 달리기 중 `raceRivals` 에서 빠졌다 같은 판에 돌아오면(`inPlaza` 거짓 뒤 참) `PlazaRaceRivals.set` 이 새 항목을 만들고 캐시한 그림을 다시 넘기는 곳이 없다. 닿는지 확인하지 못했고 고치지 않았다.
 - **영구 캡처:** `PlazaRaceTeamControllerTests.testRivalsAreDrawnWithTheirPicturesInATeamRace`(실제 컨트롤러 경로로 상대의 `fullSpriteHeight > 0` 을 잰다), `testAnEarlyEndInRoundOneShowsAFinalBoardThatNamesTheLeavers` 와 `PlazaRaceBoardTests.testTheFinalBoardNamesTheWinnerOrTheTieAndLeavers`, `testAnOpenChatFieldKeepsItsFocusWhenARoundChanges` 와 `…WhenTheFinalBoardClosesItself`(`RecordingShell`). 고침을 하나씩 되돌려 실패하는 것을 확인했다.
 - **규칙:** 넘겨주는 일을 시험하는 테스트는 실제 호출부와 같은 순서로 부르고 결과(그려진 크기)를 잰다. 아니면 받는 쪽이 늦게 오는 자식 몫을 쥐고 있게 한다. 끝나는 모든 길(점수가 하나도 없이 끝나는 길까지)에 결과 화면이 있다. 키보드 초점을 옮기는 모든 곳은 한마디 입력창이 열렸는지 먼저 본다.
+
+## 윈도 CI 에서 큰 몸이 나무를 친다는 테스트가 한 번 실패했다: 형제 테스트와 달리 "몸이 나무를 향한다"는 전제 단언이 없었다 (PR #432 윈도 런 48999225969, 2026-12-13, feat/plaza-race-items)
+- **증상:** `PlazaTreeControllerTests.testABigBodyStillHitsTheTreeWithATeammateOnlyBeside` 가 윈도에서 한 번 실패했다(나무 0, 태클 1). 재실행과 맥에서는 통과했다.
+- **직접 원인:** 확인하지 못했다. 윈도의 큰 몸 크기가 맥과 달라 몸이 나무를 향하지 않았을 수도, 목표 지정 결함일 수도 있다. 이 테스트에는 가까운 형제 `testABigBodyDoesNotHitTheTreeThroughATeammateOnTheFacedTile` 이 가진 `PlazaTree.isFacing` 전제 단언이 없어 둘을 구별할 수 없었다.
+- **왜 못 걸렀나:** 통과만 보는 테스트는 입력(몸이 나무를 향함)이 성립했는지 말하지 않는다. 맥에서는 늘 성립해 빠진 줄 몰랐다.
+- **부류:** 플랫폼에 따라 달라질 수 있는 배치를 전제로 한 테스트가 그 전제를 단언하지 않음.
+- **고침:** 테스트에 같은 `isFacing` 전제 단언을 더했다(맥에서 통과). 윈도에서 또 실패하면 이제 전제 단언이 먼저 실패해 원인이 몸 크기인지 목표 지정인지 갈린다. 원인은 아직 모른다.
+- **규칙:** 배치·크기에 기대는 컨트롤러 테스트는 형제처럼 전제를 먼저 단언한다.

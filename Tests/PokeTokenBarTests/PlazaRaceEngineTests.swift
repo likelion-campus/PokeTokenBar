@@ -387,6 +387,7 @@ final class PlazaRaceEngineTests: XCTestCase {
         }
         let plain = try XCTUnwrap(play(skew: [:]))
         // The dealer c is in the middle; a at +45 would miss the recruiting window itself.
+        // Two PCs 90 s apart exceed PlazaGame.clockSlack (60 s) for every game, so a and b stay 89 s apart.
         let skewed = try XCTUnwrap(play(skew: ["a": 44, "b": -45]))
         XCTAssertEqual(plain.0.marks, skewed.0.marks)
         XCTAssertEqual(plain.1, skewed.1)
