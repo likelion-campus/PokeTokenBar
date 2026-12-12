@@ -51,4 +51,12 @@ final class PlazaRaceFieldTests: XCTestCase {
         XCTAssertEqual(f.finishRank(ms: 20_000), 1)
         XCTAssertEqual(f.finishRank(ms: 60_000), 3)
     }
+
+    func testBehindCountsRunningRivalsOnLargerRows() {
+        let f = PlazaRaceField(rivals: [rival("a", row: 30), rival("b", row: 40), rival("c", row: 50), rival("d", row: 90, finishMs: 5000),
+                                        rival("e", row: 50, away: true)])
+        XCTAssertEqual(f.behind(row: 40), 2)   // c and the away runner; the finished d never counts
+        XCTAssertEqual(f.behind(row: 90), 0)
+        XCTAssertEqual(f.behind(row: 10), 4)
+    }
 }

@@ -31,6 +31,11 @@ struct PlazaRaceField: Equatable {
         rivals.filter { $0.finishMs != nil || $0.tile.y < row }.count
     }
 
+    /// Unfinished rivals on a larger row (S12: away rivals count, as in `ahead`).
+    func behind(row: Int) -> Int {
+        rivals.filter { $0.finishMs == nil && $0.tile.y > row }.count
+    }
+
     func rank(row: Int) -> Int { 1 + ahead(row: row) }
 
     func speedUp(row: Int) -> Double {
