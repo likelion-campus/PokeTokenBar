@@ -2322,6 +2322,9 @@ struct PlazaSceneMember: Equatable, Sendable {
         return out
     }()
 
+    /// The ball the plaza throws now: a race's throws use it.
+    var currentBall: PlazaImage? { balls(season).first }
+
     /// 받아 온 아이템 그림으로 만든 공(봄 꽃잎, 여름 풍선. `PlazaThrowItems`). 있으면 번들 그림 대신 던진다.
     private var itemBalls: [PlazaSeason: [PlazaImage]] = [:]
     private func balls(_ season: PlazaSeason) -> [PlazaImage] {
