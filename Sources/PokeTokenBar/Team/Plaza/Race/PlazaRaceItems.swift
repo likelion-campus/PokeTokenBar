@@ -57,3 +57,67 @@ struct PlazaRaceBag: Equatable, Sendable {
 extension PlazaRaceCourse {
     func isBox(_ t: TilePoint) -> Bool { boxRows.contains(t.y) && PlazaRace.boxColumns.contains(t.x) }
 }
+
+extension PlazaRace {
+    static let blackoutTime = 3000, blackoutReach = 3   // ms; tiles around my tile that stay clear
+}
+
+/// What the items do across PCs: whom they aim at on my screen (S6), who a blackout darkens, and the swap's two messages (S2–S5).
+enum PlazaRaceItems {
+    /// What Z does with an item. `now`: shield or sprint, on me alone.
+    enum Use: Equatable { case now, send(PlazaRaceSignal), keep }
+
+    /// What Z does with `item` on my screen. `me`: my tile (`runner.tile`). Aims as S6; a roll sends `me`.
+    static func use(_ item: PlazaRaceItem, game: String, round: Int, me: TilePoint, field: PlazaRaceField) -> Use {
+        func send(_ action: PlazaRaceSignal.Action, target: String? = nil, targets: [String]? = nil, tile: TilePoint) -> Use {
+            .send(PlazaRaceSignal(game: game, round: round, action: action, target: target, direction: nil, tiles: nil, tile: tile, targets: targets))
+        }
+        let ahead = field.rivals.filter { $0.finishMs == nil && !$0.away && $0.tile.y < me.y }
+        switch item {
+        case .shield, .sprint:
+            return .now
+        case .roll:
+            return send(.roll, tile: me)
+        case .swap:
+            guard let r = ahead.min(by: nearer),
+                  !r.protected, !r.shielded else { return .keep }
+            return send(.swap, target: r.id, tile: me)
+        case .bomb:
+            guard let r = ahead.min(by: { ($0.tile.y, $0.id) < ($1.tile.y, $1.id) }) else { return .keep }
+            return send(.bomb, tile: r.tile)
+        case .blackout:
+            let ids = ahead.filter { !$0.protected && !$0.shielded }.map(\.id).sorted()
+            return ids.isEmpty ? .keep : send(.blackout, targets: ids, tile: me)
+        }
+    }
+
+    /// The nearer of two runners ahead: the larger row, then the smaller id.
+    private static func nearer(_ a: PlazaRaceField.Rival, _ b: PlazaRaceField.Rival) -> Bool {
+        a.tile.y != b.tile.y ? a.tile.y > b.tile.y : a.id < b.id
+    }
+
+    /// A teammate's blackout darkens me when it names `me`, I have started and not finished, and I am not immune.
+    static func darkens(_ s: PlazaRaceSignal, me: String, runner: PlazaRaceRunner, ms: Int) -> Bool {
+        s.action == .blackout && s.targets?.contains(me) == true && ms >= 0 && runner.finishedAt == nil && !runner.isImmune(at: ms)
+    }
+
+    /// A swap aimed at me, when I can (started, not finished, not immune; a hold counts): the answer (swapReply to `sender`, my tile
+    /// before moving), and I am moved to `s.tile` with protection (S3). nil: I cannot, and nothing changes.
+    static func answer(_ s: PlazaRaceSignal, from sender: String, by runner: inout PlazaRaceRunner, ms: Int) -> PlazaRaceSignal? {
+        guard s.action == .swap, ms >= 0, runner.finishedAt == nil, !runner.isImmune(at: ms) else { return nil }
+        let reply = PlazaRaceSignal(game: s.game, round: s.round, action: .swapReply, target: sender, direction: nil, tiles: nil,
+                                    tile: runner.bodyTile)
+        runner.moved(to: s.tile, protected: true, at: ms)
+        return reply
+    }
+
+    /// An answer to my swap, taken when `sender` is in `bag.asked` and I have not finished: `sender` leaves `asked`, I am moved to
+    /// `s.tile` without protection, and a held swap is spent. False: ignored, nothing changes.
+    static func take(_ s: PlazaRaceSignal, from sender: String, by runner: inout PlazaRaceRunner, bag: inout PlazaRaceBag, ms: Int) -> Bool {
+        guard s.action == .swapReply, runner.finishedAt == nil, bag.asked.contains(sender) else { return false }
+        bag.asked.remove(sender)
+        runner.moved(to: s.tile, protected: false, at: ms)
+        if bag.held == .swap { bag.held = nil }
+        return true
+    }
+}
