@@ -1466,6 +1466,10 @@ import Observation
         if s.endedAt != nil, !(same && old?.endedAt != nil) {
             if game.lostConnection == s.id {
                 // 연결이 끊겨 내가 빠진 판: 누가 이겼는지는 이 Mac이 알 수 없다.
+            } else if s.kind == PlazaGameKind.race.rawValue, s.startsAt != nil {
+                // A racer reads the board and gets the banner when `endRace` closes it; a watcher gets it now.
+                if let winner = s.winner { scene.showEmote(memberID: winner == me ? nil : winner, kind: .party) }
+                if !iPlay { showBanner(raceResultBanner(s)) }
             } else if s.kind == PlazaGameKind.auction.rawValue, s.startsAt != nil {
                 // A player reads the result on the table and gets the banner when it closes; a watcher gets it now.
                 if let winner = s.winner { scene.showEmote(memberID: winner == me ? nil : winner, kind: .party) }
@@ -1569,6 +1573,7 @@ import Observation
     private func openGameMenu() {
         guard scene != nil, overlayModel.content == .none, !isPhotoMode else { return }
         var menu = PlazaGameMenu()
+        menu.kinds = PlazaGameKind.offered(racesUnlocked: racesUnlocked)
         if subject().speciesID == nil {
             menu.blocked = L(.ko).plazaGameMenuEgg
         } else if let wait = game.opensIn(now: clock()) {
@@ -1754,8 +1759,8 @@ import Observation
         if tackleReachesMe(from: sender) { takeBomb(from: sender) }
         // 집중 중이거나 모닥불 메뉴를 연 내 Mac은 밀지 않는다(옛 버전이 보낸 몸통박치기도 같다). 충격 그림만 보인다.
         guard touching else { return }
-        // A disguised me is found instead of pushed.
-        if myMimic != nil { return revealMe(by: sender) }
+        // A disguised me is found instead of pushed (not while I race: the plaza is still under the race).
+        if myMimic != nil { return isRacing ? () : revealMe(by: sender) }
         if canBePushed { shove(by: sender) { scene.pushMe(direction, tiles: tiles) } }
     }
 
@@ -1771,7 +1776,7 @@ import Observation
         let direction = touching ? PlazaTargeting.turn(from: from, to: to, facing: senderFacing) : senderFacing
         scene.playTackle(by: sender, on: isMe ? nil : target, direction: direction)
         if isMe, tackleReachesMe(from: sender) { takeBomb(from: sender) }
-        if isMe, myMimic != nil, touching { revealMe(by: sender) }
+        if isMe, myMimic != nil, touching, !isRacing { revealMe(by: sender) }
     }
 
     /// 몸통박치기를 보낸 팀원이 내 몸에 닿았거나 `PlazaBomb.passSlack` 칸 안에 있다. 그 팀원은 자기 화면에서 나와 닿았을 때 쳤고, 내
@@ -1872,7 +1877,7 @@ import Observation
             // 닿을 때 겨눈 칸에 더는 없으면 빗나간 것이다(걸어서 피했다).
             if isMe {
                 guard self.scene?.myBody.covers(shot.endTile) == true else { return }
-                if self.myMimic != nil { self.revealMe(by: sender) }
+                if self.myMimic != nil { if !self.isRacing { self.revealMe(by: sender) } }
                 else if self.canBePushed { self.shove(by: sender) { self.scene?.pushMe(direction, tiles: pushed) ?? false } }
             } else if isDitto, self.shownDitto?.isDecoy == false, self.scene?.body(of: PlazaDitto.sceneKey)?.covers(shot.endTile) == true {
                 self.dittoFormTackled(by: sender)
@@ -1944,8 +1949,8 @@ import Observation
         scene.playDrag(by: sender, on: isMe ? nil : target,
                        direction: PlazaDrag.line(from: to, to: from) ?? (members[sender]?.facing ?? .down).opposite)
         guard isMe, let b = PlazaDrag.direction(puller: PlazaBody(foot: from, size: scene.body(of: sender)?.size ?? 1), target: scene.myBody) else { return }
-        // A disguised me is found instead of dragged.
-        if myMimic != nil { return revealMe(by: sender) }
+        // A disguised me is found instead of dragged (not while I race: the plaza is still under the race).
+        if myMimic != nil { return isRacing ? () : revealMe(by: sender) }
         guard !scene.isMeInWater, canBePushed else { return }
         let occupied = scene.occupiedTiles(except: sender)   // 끄는 쪽의 칸은 길을 막지 않는다(pushMe의 pulledBy와 같다)
         let n = PlazaDrag.slide(victim: scene.walker.tile, puller: from, direction: b, pushTiles: tiles,
@@ -3031,9 +3036,9 @@ import Observation
             hud.suppressed = Set(PlazaPanelID.stackOrder)   // after the table, which clears it
         }
         race.onCloseRequest = { [weak self] in self?.shell.requestClose() }
+        raceScene = race   // before `lendStage`: the flights it lands are dropped, not pushed
         scene.lendStage()
         if let lastCharacter { race.setCharacter(lastCharacter) }
-        raceScene = race
         race.takeStage(runningAt: zero)
         shell.focusScene()
     }
@@ -3043,6 +3048,8 @@ import Observation
     /// Gives the plaza its stage back. `automatic`: the board closed on its own, so Space and Esc are dropped for a second.
     func endRace(automatic: Bool = false) {
         guard let race = raceScene else { return }
+        // The result a racer read on the final board, now as the banner a watcher got when it ended.
+        let ended = teamRace.flatMap { team in game.state.flatMap { $0.id == team.game && $0.endedAt != nil && game.lostConnection != $0.id ? $0 : nil } }
         race.releaseAllKeys()
         race.leaveStage()
         raceScene = nil
@@ -3053,6 +3060,7 @@ import Observation
         hud.suppressed = []
         shell.focusScene()
         if automatic { tableAutoClosedAt = uptime() }
+        if let ended { showBanner(raceResultBanner(ended)) }
     }
 
     /// 마지막 칸을 저장하고 장면과 창 내용을 해제해 그리기를 멈춘다.
@@ -3712,6 +3720,16 @@ extension PlazaWindowController {
         let leaders = ranked.filter { $0.score == ranked.first?.score }
         guard leaders.count > 1 else { return l.plazaGameOverBanner(game: l.plazaChipGameName) }
         return l.plazaChipTieBanner(names: leaders.map { name($0.id) })
+    }
+
+    /// The winner; everyone level at rank 1 (a leaver has no rank, so is never named); otherwise the plain "game is over" line.
+    fileprivate func raceResultBanner(_ s: PlazaGameState) -> String {
+        let l = L(.ko), me = memberID()
+        func name(_ id: String) -> String { (id == me ? nickname() : members[id]?.nickname) ?? l.plazaGroupPhotoSomeone }
+        if let winner = s.winner { return l.plazaGameWinBanner(nickname: name(winner), game: l.plazaRaceGameName) }
+        let leaders = PlazaRace.standings(s).filter { $0.rank == 1 }
+        guard leaders.count > 1 else { return l.plazaGameOverBanner(game: l.plazaRaceGameName) }
+        return l.plazaRaceTieBanner(names: leaders.map { name($0.id) })
     }
 
     /// The winner; everyone level at the best score among those who stayed; otherwise the plain "game is over" line.

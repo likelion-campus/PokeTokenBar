@@ -976,6 +976,7 @@ struct PlazaSceneMember: Equatable, Sendable {
     func lendStage() {
         isLent = true
         releaseAllKeys()
+        snowballLayer.landAll()   // a flight lands now: it is dropped (the race is `isRacing`), not queued for after the race
     }
 
     /// The plaza draws again after something else (the obstacle race) had the stage: it is the stage's delegate and camera, no key is held

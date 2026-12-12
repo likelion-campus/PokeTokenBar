@@ -596,6 +596,10 @@ extension L {
     func plazaAuctionTakenMore(_ n: Int) -> String { "외 \(n)장" }
     var plazaAuctionGameName: String { "숫자 경매" }
     var plazaRaceGameName: String { "장애물 달리기" }
+    /// The roster line for a teammate who is not racing.
+    func plazaRaceStatus(round: Int) -> String { "\(plazaRaceGameName) 진행 중 · \(round)라운드" }
+    /// The top banner when the race ends level; a single winner gets `plazaGameWinBanner`.
+    func plazaRaceTieBanner(names: [String]) -> String { "🏆 \(plazaRaceGameName) 공동 1등: \(names.joined(separator: " · "))" }
     var plazaAuctionPickGuide: String { "←→ 고르기 · ↑ 내기" }
     var plazaAuctionPicking: String { "고르는 중…" }
     func plazaAuctionDeckLeft(_ n: Int) -> String { "남은 \(n)장" }

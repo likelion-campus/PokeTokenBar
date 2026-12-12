@@ -102,12 +102,12 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         var scored: Int { c.gameState?.race?.marks.count ?? 0 }
     }
 
-    private func controller(_ me: Node) -> PlazaWindowController {
+    private func controller(_ me: Node, speciesID: Int = 25) -> PlazaWindowController {
         let prefs = PlazaPreferences(defaults: TestDefaults.make(suite: "plaza.raceteam.prefs.\(UUID())"))
         prefs.saveLastTile(Self.plazaTile)
         return PlazaWindowController(preferences: prefs, loader: PlazaCharacterLoader(fetcher: TeamPictureFetcher()),
                                      nickname: { "나" }, memberID: { me.settings.memberID },
-                                     subject: { .init(speciesID: 25, isShiny: false) },
+                                     subject: { .init(speciesID: speciesID, isShiny: false) },
                                      myRosterEntry: { nil }, session: me.session,
                                      clock: { [unowned self] in now }, uptime: { [unowned self] in up },
                                      renderCheckSleep: Self.park, focusTickSleep: Self.park,
@@ -117,10 +117,10 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
 
     private func settle() async { for _ in 0..<30 { await Task.yield() } }
 
-    private func world() async -> World {
+    private func world(unlocked: Bool = true, speciesID: Int = 25) async -> World {
         let me = node("나", id: "m-me"), b = node("가", id: "a-host"), d = node("다", id: "z-last")
-        let c = controller(me)
-        c.racesUnlocked = true
+        let c = controller(me, speciesID: speciesID)
+        c.racesUnlocked = unlocked
         c.prepareScene()
         let links = [hub.connect(me.transport, to: b.transport), hub.connect(me.transport, to: d.transport)]
         hub.connect(b.transport, to: d.transport)
@@ -547,6 +547,8 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         XCTAssertNil(race.rivalActor(w.d.id), "no bubble target was made for a watcher")
         XCTAssertEqual(w.c.chatLogLines.last?.text, "구경 중", "the line is in the log")
         XCTAssertFalse(try XCTUnwrap(w.c.scene).memberActor(w.d.id)?.isBubbleShown == nil, "d is a plaza member")
+        XCTAssertEqual(try XCTUnwrap(race.runnerActor).isBubbleShown, false, "no bubble over my runner after a watcher's line")
+        XCTAssertEqual(try XCTUnwrap(race.rivalActor(w.b.id)).isBubbleShown, false, "nor over a rival: the line had no runner to show on")
     }
 
     func testAPlazaTackleOrSnowballDuringTheRaceNeverMovesMyPlazaCharacterLater() async throws {
@@ -644,5 +646,169 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         let start = second.runner.tile
         for _ in 0..<60 { up += 0.05; second.stageUpdate(up) }
         XCTAssertEqual(second.runner.tile, start, "the arrow held in the old round is not held in the new one")
+    }
+
+    // MARK: fixes carried from the plaza's frozen stage
+
+    func testASnowballInFlightWhenTheRaceStartsNeverMovesMyPlazaCharacterLater() async throws {
+        let w = await world()
+        let scene = try XCTUnwrap(w.c.scene)
+        w.b.session.updatePlazaPosition(inPlaza: true, tile: TilePoint(x: Self.plazaTile.x + 1, y: Self.plazaTile.y), facing: .left, isWalking: false, isFlushed: false)
+        await settle()
+        let before = scene.walker.tile
+        w.c.showSnowball(from: w.b.id, on: "m-me", tiles: 2, direction: .left)
+        await play(w)
+        XCTAssertNotNil(w.c.raceScene)
+        w.c.endRace()
+        for k in 0..<120 { scene.update(1000 + Double(k) / 60) }
+        XCTAssertEqual(scene.walker.tile, before, "the flight landed when the race took the stage, and its push was dropped")
+    }
+
+    /// I am a Ditto disguised as `b`, who stands next to me, and a race has started.
+    private func disguisedInARace() async throws -> World {
+        let w = await world(speciesID: 132)
+        w.b.session.updatePlazaPosition(inPlaza: true, tile: TilePoint(x: Self.plazaTile.x + 1, y: Self.plazaTile.y), facing: .left, isWalking: false, isFlushed: false)
+        await settle()
+        await run(w, seconds: 1)
+        let scene = try XCTUnwrap(w.c.scene)
+        for k in 0..<120 { scene.update(500 + Double(k) / 60) }
+        XCTAssertEqual(scene.memberTiles[w.b.id], TilePoint(x: Self.plazaTile.x + 1, y: Self.plazaTile.y), "test precondition: b stands next to me")
+        w.c.chooseMenu(.tackle, memberID: w.b.id)
+        XCTAssertEqual(w.c.mimicking, w.b.id, "test precondition: I am disguised")
+        await play(w)
+        XCTAssertNotNil(w.c.raceScene)
+        return w
+    }
+
+    func testAPlazaDragDuringTheRaceDoesNotRevealMyDisguise() async throws {
+        let w = try await disguisedInARace()
+        w.c.showDrag(from: w.b.id, on: "m-me", tiles: 2)
+        XCTAssertEqual(w.c.mimicking, w.b.id)
+    }
+
+    func testAPlazaSnowballDuringTheRaceDoesNotRevealMyDisguise() async throws {
+        let w = try await disguisedInARace()
+        w.c.showSnowball(from: w.b.id, on: "m-me", tiles: 2, direction: .left)
+        XCTAssertEqual(w.c.mimicking, w.b.id)
+    }
+
+    func testAPlazaTackleDuringTheRaceDoesNotRevealMyDisguise() async throws {
+        let w = try await disguisedInARace()
+        w.c.showTackle(from: w.b.id, on: "m-me", tiles: 2)
+        XCTAssertEqual(w.c.mimicking, w.b.id)
+        w.c.showMimicTackle(from: w.b.id, on: "m-me")
+        XCTAssertEqual(w.c.mimicking, w.b.id, "a Ditto teammate's tackle too")
+    }
+
+    // MARK: what watchers see, the end and the dev unlock
+
+    /// Both teammates finish the round in play with these times; the dealer scores it.
+    private func finishForWatcher(_ w: World, bMs: Int = 30_000, dMs: Int = 31_000) async {
+        let before = w.scored
+        w.b.runAt(TilePoint(x: 5, y: 0), finishMs: bMs)
+        w.d.runAt(TilePoint(x: 7, y: 0), finishMs: dMs)
+        await until(w) { w.scored > before }
+    }
+
+    func testWatchersSeeTheRoundInTheRosterLineAndRings() async throws {
+        let w = await world()
+        let l = L(.ko)
+        await lock(w, meJoins: false)
+        await run(w, seconds: PlazaGame.countdownSeconds + 0.3)
+        XCTAssertEqual(w.c.gameStatus, l.plazaRaceStatus(round: 1))
+        XCTAssertEqual(l.plazaRaceStatus(round: 2), "장애물 달리기 진행 중 · 2라운드")
+        XCTAssertEqual(Set(w.c.gameView.alive), [w.b.id, w.d.id], "the rings are the players, not me")
+        XCTAssertNil(w.c.gameView.mark(of: "m-me"))
+        await finishForWatcher(w)
+        XCTAssertEqual(w.c.gameStatus, l.plazaRaceStatus(round: 2))
+    }
+
+    func testTheResultIsABannerForWatchersAtOnceAndForPlayersWhenTheFinalCloses() async throws {
+        let l = L(.ko)
+        let watcher = await world()
+        await lock(watcher, meJoins: false)
+        await run(watcher, seconds: PlazaGame.countdownSeconds + 0.3)
+        for k in 1...3 {
+            await finishForWatcher(watcher)
+            if k < 3 { await run(watcher, seconds: PlazaRace.resultSeconds + PlazaGame.countdownSeconds + 0.3) }
+        }
+        XCTAssertNotNil(watcher.c.gameState?.endedAt, "test precondition: the race is over")
+        XCTAssertEqual(watcher.c.banner, l.plazaGameWinBanner(nickname: "가", game: l.plazaRaceGameName), "at once")
+
+        let player = await world()
+        try await playToTheFinal(player)
+        let win = l.plazaGameWinBanner(nickname: "나", game: l.plazaRaceGameName)
+        XCTAssertNotEqual(player.c.banner, win, "the board is up: no banner yet")
+        await run(player, seconds: PlazaRace.finalSeconds + 0.3)
+        XCTAssertNil(player.c.raceScene)
+        XCTAssertEqual(player.c.banner, win)
+    }
+
+    func testTheWinnerGetsThePartyEmote() async throws {
+        let watcher = await world()
+        await lock(watcher, meJoins: false)
+        await run(watcher, seconds: PlazaGame.countdownSeconds + 0.3)
+        for k in 1...3 {
+            await finishForWatcher(watcher)
+            if k < 3 { await run(watcher, seconds: PlazaRace.resultSeconds + PlazaGame.countdownSeconds + 0.3) }
+        }
+        let scene = try XCTUnwrap(watcher.c.scene)
+        XCTAssertEqual(scene.shownEmote(memberID: watcher.b.id), .party)
+
+        let player = await world()
+        try await playToTheFinal(player)
+        XCTAssertEqual(try XCTUnwrap(player.c.scene).shownEmote(memberID: nil), .party, "my own party when I win")
+    }
+
+    func testALeaverIsNeverNamedInATieOrAsTheWinner() async throws {
+        let l = L(.ko)
+        let w = await world()
+        await play(w)
+        func finish(_ d: Int) async throws {
+            let before = w.scored
+            let race = try XCTUnwrap(w.c.raceScene)
+            race.onRun?(PlazaRaceRun(game: w.id, round: w.round, tile: TilePoint(x: 3, y: 0), facing: .up, finishMs: 30_000))
+            w.b.runAt(TilePoint(x: 5, y: 0), finishMs: 30_000)
+            w.d.runAt(TilePoint(x: 7, y: 0), finishMs: d)
+            await until(w) { w.scored > before }
+        }
+        for _ in 1...2 {
+            try await finish(29_000)   // d is the fastest, and so leads
+            await run(w, seconds: PlazaRace.resultSeconds + PlazaGame.countdownSeconds + 0.3)
+        }
+        w.d.session.updatePlazaPosition(inPlaza: false, tile: nil, facing: nil, isWalking: false, isFlushed: false)   // d leaves in the last round
+        await settle()
+        try await finish(29_000)
+        XCTAssertNotNil(w.c.gameState?.endedAt, "test precondition: the race is over")
+        XCTAssertNil(w.c.gameState?.winner, "me and b are level")
+        XCTAssertEqual(w.c.gameState?.race?.left.count, 1, "test precondition: d left")
+        await run(w, seconds: PlazaRace.finalSeconds + 0.3)
+        XCTAssertEqual(w.c.banner, l.plazaRaceTieBanner(names: ["가", "나"]))
+        XCTAssertEqual(l.plazaRaceTieBanner(names: ["지아", "민수"]), "🏆 장애물 달리기 공동 1등: 지아 · 민수")
+    }
+
+    func testAnOrdinaryBuildSeesAnUpdateCardForARace() async throws {
+        let w = await world(unlocked: false)
+        let l = L(.ko)
+        XCTAssertTrue(w.b.engine.open(.race, now: now))
+        await sync(w)
+        XCTAssertEqual(w.c.gameView.card?.lines, [l.plazaGameUpdateNote])
+        w.c.scene?.handleKeyDown(keyCode: yKey, characters: "ㅁ", isRepeat: false)
+        await settle()
+        XCTAssertNil(w.me.session.makePresence().gameJoin, "Y does nothing")
+        now += PlazaGame.recruitSeconds + 1
+        up += PlazaGame.recruitSeconds + 1
+        await sync(w)
+        XCTAssertNil(w.c.raceScene)
+        w.c.scene?.handleKeyDown(keyCode: 46, characters: "ㅡ", isRepeat: false)
+        guard case .gameMenu(let menu) = w.c.overlayContent else { return XCTFail("M opens the menu") }
+        XCTAssertFalse(menu.kinds.contains(.race), "an ordinary build does not offer it")
+    }
+
+    func testAnUnlockedBuildOffersTheRaceInTheMenu() async throws {
+        let w = await world()
+        w.c.scene?.handleKeyDown(keyCode: 46, characters: "ㅡ", isRepeat: false)
+        guard case .gameMenu(let menu) = w.c.overlayContent else { return XCTFail("M opens the menu") }
+        XCTAssertEqual(menu.kinds.last, .race)
     }
 }
