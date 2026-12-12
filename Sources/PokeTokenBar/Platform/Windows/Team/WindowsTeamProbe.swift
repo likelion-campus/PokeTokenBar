@@ -277,6 +277,7 @@ import WinSDK
         case .emote: "emote"
         case .chat: "chat"
         case .draw: "draw"
+        case .race: "race"
         }
     }
 

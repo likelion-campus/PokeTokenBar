@@ -2145,6 +2145,9 @@ import Observation
         if overDecoy, shownDitto?.isDecoy == true { scene?.showEmote(memberID: PlazaDitto.sceneKey, kind: kind) }
     }
 
+    /// A teammate's race move. The race itself judges it; filled in with the race's window.
+    func showRace(from sender: String, _ signal: PlazaRaceSignal) {}
+
     /// 런타임이 부른다. 창이 닫혀 있으면(장면이 없으면) 아무것도 안 한다.
     func showChat(memberID: String, text: String, isLoud: Bool = false) {
         guard let scene, let member = members[memberID] else { return }

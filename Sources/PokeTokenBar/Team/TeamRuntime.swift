@@ -138,6 +138,7 @@ final class TeamRuntime {
             }
         }
         session.onDraw = { [weak self] id, d in self?.plaza?.showDraw(from: id, d) }
+        session.onRace = { [weak self] id, s in self?.plaza?.showRace(from: id, s) }
         session.onChat = { [weak self] memberID, text, isLoud in
             guard let self else { return }
             plaza?.showChat(memberID: memberID, text: text, isLoud: isLoud)   // a line leaves the sender's dance going
