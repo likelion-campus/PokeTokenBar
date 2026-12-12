@@ -242,7 +242,7 @@ extension PlazaRace {
         layout(ms: raceMilliseconds)
     }
 
-    private var finalBoardShown: Bool { board?.foot == L(.ko).plazaRaceCloseHint }
+    private var finalBoardShown: Bool { board?.isFinal == true }
     func rivalStars(_ id: String) -> PlazaRaceStars? { rivals.stars(id) }
 
     /// False while my window is hidden: the keys are let go and my run says `away` (R18). True: it does not, and judging goes on
@@ -494,7 +494,7 @@ extension PlazaRace {
     /// nothing else does.
     static func teamTexts(ms: Int, round: Int, finishedAt: Int?, finishRank: Int?, rank: Int, firstFinishMs: Int?, board: PlazaRaceBoard?) -> PlazaRaceHUDTexts {
         let l = L(.ko)
-        if let board, ms < -PlazaRace.countdown || board.foot == l.plazaRaceCloseHint { return PlazaRaceHUDTexts(board: board) }
+        if let board, ms < -PlazaRace.countdown || board.isFinal { return PlazaRaceHUDTexts(board: board) }
         let time: String
         if let first = firstFinishMs {
             let end = min(first + Int(PlazaRace.afterFirstFinish * 1000), Int(PlazaRace.roundSeconds * 1000))

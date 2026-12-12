@@ -5,6 +5,7 @@ struct PlazaRaceBoard: Equatable {
     var head: String
     var lines: [String]
     var foot: String?
+    var isFinal = false
 
     /// The board after `round` was scored; nil before. The points are those that count (round 3's are doubled). `foot` is the double
     /// notice before the last round. A seat with no mark is not listed, unless it left. `me` is unused: no row stands out.
@@ -23,6 +24,10 @@ struct PlazaRaceBoard: Equatable {
                                   time: marks[round - 1][seat]?.ms.map { PlazaRaceScene.clockText($0, tenths: true) },
                                   points: worth(round, points[seat] ?? 0), total: totals[seat])
         }
+        // Marked in an earlier round but not this one: a briefly unheard seat may come back, so not "나감".
+        lines += s.players.indices.filter { seat in
+            ranks[seat] == nil && !race.left.contains(seat) && marks.dropLast().contains { $0.indices.contains(seat) && $0[seat] != nil }
+        }.map { l.plazaRaceResultMissing(name: name(s.players[$0]), total: totals[$0]) }
         lines += race.left.filter { ranks[$0] == nil && s.players.indices.contains($0) }.map { l.plazaRaceResultLeft(name: name(s.players[$0])) }
         return PlazaRaceBoard(head: l.plazaRaceRoundHead(round), lines: lines, foot: round == PlazaRace.rounds - 1 ? l.plazaRaceNextDouble : nil)
     }
@@ -42,6 +47,6 @@ struct PlazaRaceBoard: Equatable {
         lines += standings.map { row in
             row.rank.map { l.plazaRaceFinalLine(rank: $0, name: name(row.id), total: row.total) } ?? l.plazaRaceResultLeft(name: name(row.id))
         }
-        return PlazaRaceBoard(head: l.plazaRaceFinalHead, lines: lines, foot: l.plazaRaceCloseHint)
+        return PlazaRaceBoard(head: l.plazaRaceFinalHead, lines: lines, foot: l.plazaRaceCloseHint, isFinal: true)
     }
 }

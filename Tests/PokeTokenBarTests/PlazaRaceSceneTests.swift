@@ -1576,6 +1576,21 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertEqual(closed, 2)
     }
 
+    func testARoundBoardWithTheCloseHintAsItsFootDoesNotClose() async throws {
+        var board = try XCTUnwrap(PlazaRaceBoard.round(scoredState(players: 3, rounds: 2), round: 2, me: "p0", name: { $0 }))
+        board.foot = L(.ko).plazaRaceCloseHint
+        let r = try teamRig(players: 3)
+        var closed = 0
+        r.scene.onCloseResult = { closed += 1 }
+        r.scene.setBoard(board)
+        r.frame(-3400)
+        r.scene.stageKeyDown(key(PlazaKeyCode.space))
+        r.scene.stageKeyDown(key(PlazaKeyCode.escape))
+        XCTAssertEqual(closed, 0, "the flag decides, not the foot's text")
+        r.frame(4000)
+        XCTAssertNil(r.scene.hudTexts.board, "a round board does not stay over the course")
+    }
+
     func testEightLongNamesFitTheSmallestWindow() async throws {
         let round = try XCTUnwrap(PlazaRaceBoard.round(scoredState(players: 8, rounds: 2), round: 2, me: "p0", name: longName))
         let final = try XCTUnwrap(PlazaRaceBoard.final(scoredState(players: 8, rounds: 3, ended: true), me: "p1", name: longName))
