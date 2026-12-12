@@ -1648,6 +1648,41 @@ final class PlazaRaceSceneTests: XCTestCase {
         }
     }
 
+    func testTheFinishedScreenFitsWithTwoOrEightRunners() async throws {
+        for size in [small, big] {
+            for backing in [CGFloat(1), 2] {
+                for players in [2, 8] {
+                    let r = try teamRig(players: players, size: size)
+                    r.scene.backingOverride = backing
+                    let start = r.scene.course.startRow, mine = r.scene.runner.tile.x
+                    // Still running, on rows ahead of me, level with me and behind (nobody in my column: the run is not blocked).
+                    r.scene.setRivals((1..<players).map { i in
+                        rival("r\(i)", seat: i, at: TilePoint(x: (mine + i) % PlazaRace.columns, y: i % 2 == 0 ? start - 4 * i : start))
+                    })
+                    r.scene.stageKeyDown(key(PlazaKeyCode.up))
+                    var ms = 0
+                    while r.scene.runner.finishedAt == nil, ms < 60_000 { r.frame(ms); ms += 16 }
+                    let where_ = "\(size) x\(backing) \(players) runners"
+                    XCTAssertNotNil(r.scene.runner.finishedAt, where_)
+                    r.frame(ms + 100)
+                    XCTAssertNotNil(r.scene.hudTexts.center, "\(where_): the big rank")
+                    let rect = r.scene.viewRect, texts = r.scene.hudTextFrames
+                    XCTAssertFalse(texts.isEmpty, where_)
+                    for t in texts { XCTAssertTrue(PlazaTestGeometry.inside(t, rect), "\(where_): text \(t) outside \(rect)") }
+                    for i in texts.indices { for j in texts.indices where j > i {
+                        XCTAssertFalse(PlazaTestGeometry.overlaps(texts[i], texts[j]), "\(where_): \(texts[i]) over \(texts[j])")
+                    } }
+                    let pills = r.scene.hudPillFrames, bar = r.scene.hudBarFrame
+                    for i in pills.indices {
+                        XCTAssertTrue(PlazaTestGeometry.inside(pills[i], rect), "\(where_): pill outside")
+                        for j in pills.indices where j > i { XCTAssertFalse(PlazaTestGeometry.overlaps(pills[i], pills[j]), "\(where_): pills overlap") }
+                        if !bar.isEmpty { XCTAssertFalse(PlazaTestGeometry.overlaps(pills[i], bar), "\(where_): a pill over the bar") }
+                    }
+                }
+            }
+        }
+    }
+
     func testABoardLineWiderThanTheViewShrinksToFitMinusOneTile() async throws {
         let board = PlazaRaceBoard(head: "h", lines: [String(repeating: "가", count: 60)], foot: nil)
         let r = try teamRig(size: small)
@@ -2100,7 +2135,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         let cover = try XCTUnwrap(r.scene.darkness.first { !$0.isHidden })
         let plates = try XCTUnwrap(r.scene.rivalActor("a")).cameraNodes.map(\.zPosition) + r.scene.runnerActor.cameraNodes.map(\.zPosition)
         XCTAssertGreaterThan(cover.zPosition, try XCTUnwrap(plates.max()), "over the names and bubbles")
-        XCTAssertLessThan(cover.zPosition, 20, "under the bars and the HUD (26 and up)")
+        XCTAssertLessThan(cover.zPosition, min(PlazaRaceScene.barsZ, PlazaRaceHUD.coverZ), "under the bars and the HUD")
         XCTAssertEqual(r.scene.darkness.count, 4)
         for sprite in r.scene.darkness { XCTAssertEqual(sprite.alpha, 0.9, accuracy: 0.0001) }
         XCTAssertFalse(r.scene.hudPillFrames.isEmpty)

@@ -20,7 +20,7 @@ extension PlazaRace {
     /// camera, is higher and is never shown during a race) yet not huge: node z is a 32-bit float sum, and the actor
     /// orders its parts by steps of 0.0001, which a large z would swallow.
     private static let rootZ: CGFloat = 100
-    private static let barsZ: CGFloat = 20, textZ: CGFloat = 30
+    static let barsZ: CGFloat = 20, textZ: CGFloat = 30
     /// The blackout cover: over the name plates and bubbles (10–12), under the bars and the HUD (20 and up).
     private static let darkZ: CGFloat = 15, darkAlpha: CGFloat = 0.9
     /// Hazards stand on this many sheet-picture pixels a tile, as on the ground picture.
