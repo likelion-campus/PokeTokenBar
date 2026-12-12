@@ -105,6 +105,7 @@ PlazaWindowController.persistState | A7
 PlazaWindowController.show | A7
 PlazaWindowController.showBanner | A7
 PlazaWindowController.showMegaphoneBanner | A7
+PlazaWindowController.startSoloRace | A7 | n/a: a hidden dev launch argument (--race-solo) of the Mac app; the Windows app has no such argument
 PopoverNavigation.claudeAccountID | P20
 PopoverNavigation.dexDetailCollectionID | D6
 PopoverNavigation.expandAdvancedOnOpen | G17

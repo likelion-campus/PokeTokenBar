@@ -272,3 +272,5 @@ PlazaChipTableRenderTests+Mac.swift
 PlazaChipGameRenderTests+Mac.swift
 # PlazaAuctionTableRenderTests+Mac: the number auction table sheet and point-card candidates (CoreGraphics, CoreText, AppKit fonts, the Mac sprite store)
 PlazaAuctionTableRenderTests+Mac.swift
+# PlazaRaceRenderTests+Mac: the six race courses drawn to a PNG (CoreGraphics, ImageIO, AppKit)
+PlazaRaceRenderTests+Mac.swift

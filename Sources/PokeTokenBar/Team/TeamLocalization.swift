@@ -901,6 +901,9 @@ extension L {
         return "\(name) \(time)"
     }
     func plazaNameColorChoice(_ n: Int) -> String { "이름 색 \(n)" }
+    var plazaRaceGo: String { "출발!" }
+    func plazaRaceFinished(time: String) -> String { "도착! \(time)" }
+    var plazaRaceHint: String { "스페이스 다시 · N 새 코스 · Esc 나가기" }
     var plazaEmoteLol: String { "ㅋㅋ" }
     var plazaEmoteDance: String { "♪" }
     var plazaCardLoading: String { "불러오는 중…" }

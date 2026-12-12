@@ -1,0 +1,105 @@
+import Foundation
+
+extension PlazaRace {
+    static let logEvery = 3000, logSpeed = 3.5, logGap = 5, logWidth = 3   // ms, tiles a second, columns, columns
+    static let ballEvery = 2000, ballSpeed = 8.0
+    static let doorEvery = 2500, doorWarning = 500
+}
+
+/// Where the moving hazards are, as functions of the time since the start (ms) alone, so every PC agrees.
+enum PlazaRaceHazards {
+    struct LogRow: Equatable { var y: Double; var gap: Int }
+    enum Hit: Equatable { case log, ball(PlazaDirection) }
+
+    // MARK: where things are
+
+    /// Every wave on its hill at `ms`, oldest first. Wave `w` enters at `phase + logEvery·w` with `gaps[w mod 8]`.
+    static func logs(_ hill: PlazaRaceCourse.LogHill, at ms: Int) -> [LogRow] {
+        let newest = floorDiv(ms - hill.phase, PlazaRace.logEvery)
+        let rollMs = Int(ceil(Double(hill.rows.count) / PlazaRace.logSpeed * 1000))   // how long a wave stays on the hill
+        let oldest = floorDiv(ms - hill.phase - rollMs, PlazaRace.logEvery) + 1
+        return stride(from: oldest, through: newest, by: 1).compactMap { w in
+            let y = Double(hill.rows.lowerBound) + Double(ms - hill.phase - PlazaRace.logEvery * w) * PlazaRace.logSpeed / 1000
+            return y < Double(hill.rows.upperBound) ? LogRow(y: y, gap: hill.gaps[floorMod(w, hill.gaps.count)]) : nil
+        }
+    }
+
+    /// The ball's centre in columns, or nil between shots. It leaves the cannon's tile centre and is gone once the centre is off the lane.
+    static func ball(_ cannon: PlazaRaceCourse.Cannon, at ms: Int) -> Double? {
+        let age = floorMod(ms - cannon.phase, PlazaRace.ballEvery)
+        let x = Double(cannon.tile.x) + 0.5 + sign(cannon) * Double(age) * PlazaRace.ballSpeed / 1000
+        return x >= 0 && x < Double(PlazaRace.columns) ? x : nil
+    }
+
+    static func openDoors(_ gate: PlazaRaceCourse.Gate, at ms: Int) -> Set<Int> {
+        gate.openings[floorMod(floorDiv(ms + gate.phase, PlazaRace.doorEvery), gate.openings.count)]
+    }
+
+    /// True in the last `doorWarning` ms of each opening.
+    static func doorsAboutToChange(_ gate: PlazaRaceCourse.Gate, at ms: Int) -> Bool {
+        floorMod(ms + gate.phase, PlazaRace.doorEvery) >= PlazaRace.doorEvery - PlazaRace.doorWarning
+    }
+
+    static func isClosedDoor(_ course: PlazaRaceCourse, _ p: TilePoint, at ms: Int) -> Bool {
+        course.gates.contains { gate in
+            gate.row == p.y && (0...2).contains { door in
+                PlazaRaceCourse.doorColumns(door).contains(p.x) && !openDoors(gate, at: ms).contains(door)
+            }
+        }
+    }
+
+    // MARK: what they hit
+
+    /// What reached `tile` after `from` and up to `to`. Swept, so a slow frame lets nothing pass through a runner.
+    static func hit(_ course: PlazaRaceCourse, tile: TilePoint, from: Int, to: Int) -> Hit? {
+        let lo = max(from + 1, 0)           // nothing moves before the start
+        guard lo <= to else { return nil }
+        for hill in course.logHills where hill.rows.contains(tile.y) {
+            let ages = ageSpan(from: Double(tile.y - hill.rows.lowerBound), to: Double(tile.y + 1 - hill.rows.lowerBound), speed: PlazaRace.logSpeed)
+            let waves = waveRange(every: PlazaRace.logEvery, phase: hill.phase, ages: ages, lo: lo, hi: to)
+            let hitByAWave = waves.contains { w in
+                let gap = hill.gaps[floorMod(w, hill.gaps.count)]
+                return !(gap..<gap + PlazaRace.logGap).contains(tile.x)
+            }
+            if hitByAWave { return .log }
+        }
+        for cannon in course.cannons where cannon.tile.y == tile.y && cannon.tile != tile && (0..<PlazaRace.columns).contains(tile.x) {
+            // The ball is in column `tile.x` while its centre is in [x, x + 1).
+            let c = Double(cannon.tile.x) + 0.5, s = sign(cannon)
+            let a = (Double(tile.x) - c) * s, b = (Double(tile.x + 1) - c) * s   // distance travelled when entering and leaving the column
+            let near = min(a, b), far = max(a, b)
+            let ages: ClosedRange<Int>
+            if s > 0 {
+                ages = Int(ceil(near * 1000 / PlazaRace.ballSpeed))...Int(ceil(far * 1000 / PlazaRace.ballSpeed)) - 1
+            } else {
+                ages = Int(floor(near * 1000 / PlazaRace.ballSpeed)) + 1...Int(floor(far * 1000 / PlazaRace.ballSpeed))
+            }
+            if ages.upperBound >= 0 {
+                let clamped = max(ages.lowerBound, 0)...ages.upperBound
+                if !waveRange(every: PlazaRace.ballEvery, phase: cannon.phase, ages: clamped, lo: lo, hi: to).isEmpty {
+                    return .ball(cannon.direction)
+                }
+            }
+        }
+        return nil
+    }
+
+    // MARK: helpers
+
+    private static func sign(_ cannon: PlazaRaceCourse.Cannon) -> Double { cannon.direction == .left ? -1 : 1 }
+
+    /// The whole ages (ms since a wave entered) at which something moving `speed` tiles a second is in the stretch of `from..<to` tiles.
+    private static func ageSpan(from: Double, to: Double, speed: Double) -> ClosedRange<Int> {
+        Int(ceil(from * 1000 / speed))...Int(ceil(to * 1000 / speed)) - 1
+    }
+
+    /// The waves (any integer) that are inside `ages` at some whole ms of `lo...hi`.
+    private static func waveRange(every: Int, phase: Int, ages: ClosedRange<Int>, lo: Int, hi: Int) -> Range<Int> {
+        let first = ceilDiv(lo - phase - ages.upperBound, every)
+        return first..<max(first, floorDiv(hi - phase - ages.lowerBound, every) + 1)   // empty when no wave fits
+    }
+
+    private static func floorDiv(_ a: Int, _ b: Int) -> Int { a >= 0 ? a / b : -((-a + b - 1) / b) }
+    private static func ceilDiv(_ a: Int, _ b: Int) -> Int { -floorDiv(-a, b) }
+    private static func floorMod(_ a: Int, _ b: Int) -> Int { ((a % b) + b) % b }
+}

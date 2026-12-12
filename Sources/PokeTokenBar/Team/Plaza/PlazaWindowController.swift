@@ -1128,6 +1128,7 @@ import Observation
 
     /// G. 사진 모드가 아니면 먼저 들어간다. 진행 중인 단체 사진이 있으면 들어간 것이 곧 함께 찍는 것이라 더 하지 않고(팀원에게 다시 보내지 않는다), 아니면 시작해 팀원들에게 알린다.
     private func handleGroupPhotoKey() {
+        guard raceScene == nil else { return }   // the plaza under a race is frozen and unseen
         if !isPhotoMode { scene?.enterPhotoMode() }
         if groupPhoto != nil { return }
         if let ended = groupPhotoEndedAt, clock().timeIntervalSince(ended) < Self.groupPhotoCooldown { return }
@@ -1137,7 +1138,7 @@ import Observation
 
     /// 런타임이 부른다. 팀원이 단체 사진을 시작했다. 이미 진행 중이면 그대로 둔다. 창이 닫혀 있으면 아무것도 안 한다.
     func showGroupPhoto(from memberID: String) {
-        guard scene != nil, groupPhoto == nil else { return }
+        guard scene != nil, groupPhoto == nil, raceScene == nil else { return }
         // 막 연결된 팀원은 이름이 담긴 presence가 오기 전이라 이름이 빌 수 있다.
         let name = session?.members[memberID]?.nickname ?? ""
         startGroupPhoto(starter: name.isEmpty ? L(.ko).plazaGroupPhotoSomeone : name)
@@ -2863,6 +2864,8 @@ import Observation
         // 기다리는 동안 닫혔거나 더 새 요청이 있었으면 버린다.
         guard generation == refreshGeneration, let scene else { return }
         scene.setCharacter(frames)
+        lastCharacter = frames
+        raceScene?.setCharacter(frames)
         // 내 보이는 그림이 오는 유일한 길이다. 처음·재시도·종 바뀜·변장 시작과 끝이 모두 여기를 지난다.
         myBodySize = PlazaBodySize.size(of: frames) ?? 1
         scene.myBodySize = myBodySize
@@ -2939,8 +2942,58 @@ import Observation
     var rosterEntries: [PlazaRosterEntry] { rosterModel.entries }
     var rosterIsAnimating: Bool { rosterModel.isAnimating }
 
+    // MARK: - Solo obstacle race (hidden behind `--race-solo`)
+
+    /// The race that has the stage; the plaza's scene waits under it, unseen, and nothing of it is sent to teammates.
+    private(set) var raceScene: PlazaRaceScene?
+    /// Made once and kept for the app's life, like the map image.
+    private var raceArt: PlazaRaceArt?
+    /// The picture last loaded, for a race that starts after it.
+    private var lastCharacter: PlazaCharacterFrames?
+
+    func startSoloRace(seed: UInt64 = .random(in: .min ... .max)) {
+        guard let scene else { return }
+        guard let art = raceArt ?? PlatformPlaza.tileSheet().flatMap({ PlazaRaceArt(sheet: $0, iceGloss: Self.iceArt().gloss) }) else {
+            return AppLog.write("plaza race: no tile sheet, no race")
+        }
+        raceArt = art
+        endSoloRace()
+        // A countdown under way ends here: no photo, no countdown pill, no flash on the frozen plaza.
+        groupPhoto?.task.cancel()
+        groupPhoto = nil
+        overlayModel.countdown = nil
+        if isPhotoMode { scene.exitPhotoMode() }
+        chatInput.close()
+        closeTable()
+        if overlayModel.content != .none { closeOverlay() }
+        scene.releaseAllKeys()
+        hud.suppressed = Set(PlazaPanelID.stackOrder)   // after the table, which clears it
+        let race = PlazaRaceScene(course: .make(seed: seed, round: 1), art: art, stage: scene.stage, nickname: nickname(),
+                                  color: PlazaNameColor.color(forMemberID: memberID(), chosen: nameColor()),
+                                  uptime: uptime, reduceMotion: PlatformPlaza.reduceMotion())
+        race.onAgain = { [weak self] newCourse in self?.startSoloRace(seed: newCourse ? .random(in: .min ... .max) : seed) }
+        race.onExit = { [weak self] in self?.endSoloRace() }
+        race.onCloseRequest = { [weak self] in self?.shell.requestClose() }
+        if let lastCharacter { race.setCharacter(lastCharacter) }
+        raceScene = race
+        race.takeStage()
+        shell.focusScene()
+    }
+
+    func endSoloRace() {
+        guard let race = raceScene else { return }
+        race.releaseAllKeys()
+        race.leaveStage()
+        raceScene = nil
+        scene?.takeStage()
+        hud.suppressed = []
+        shell.focusScene()
+    }
+
     /// 마지막 칸을 저장하고 장면과 창 내용을 해제해 그리기를 멈춘다.
     func handleClose() {
+        endSoloRace()   // the plaza gets its stage back first, so it closes as it always does
+        lastCharacter = nil
         logState("closing")   // 멈춘 광장을 닫아 되살리는 순간의 상태
         if scene?.isDiving == true { scene?.setDiving(false) }
         session?.updateDiving(false)
@@ -3063,7 +3116,7 @@ import Observation
         syncChipTable(now: clock())
         syncAuctionTable(now: clock())
         guard let scene else { return }
-        if !visible { scene.releaseAllKeys() }
+        if !visible { scene.releaseAllKeys(); raceScene?.releaseAllKeys() }
         // 가려진 동안은 장면이 돌지 않아 잠수 제한 시간이 흐르지 않는다. 숨기면 잠수를 끝낸다.
         if !visible, scene.isDiving {
             scene.setDiving(false)
@@ -3092,6 +3145,7 @@ import Observation
     static let renderCheckInterval: Duration = .seconds(1)
     private var renderWatchdog: Task<Void, Never>?
     private var lastRenderCheckCount: Int?
+    private weak var lastRenderCheckOwner: AnyObject?
     private var renderKicks = 0
 
     /// 창을 열면 그리기 감시를 시작하고 닫을 때 멈춘다. 다시 열면 새 장면이라 지난 확인 값을 버린다.
@@ -3119,9 +3173,12 @@ import Observation
             lastRenderCheckCount = nil
             return
         }
-        defer { lastRenderCheckCount = scene.updateCount }
-        guard let last = lastRenderCheckCount else { return }
-        if scene.updateCount == last {
+        // The frames come from whichever scene has the stage; a change of owner starts the count afresh.
+        let owner: AnyObject = raceScene ?? scene
+        let frames = raceScene?.updateCount ?? scene.updateCount
+        defer { lastRenderCheckCount = frames; lastRenderCheckOwner = owner }
+        guard let last = lastRenderCheckCount, lastRenderCheckOwner === owner else { return }
+        if frames == last {
             renderKicks += 1
             if renderKicks <= 3 || renderKicks % 60 == 0 { logState("render loop stalled, kick \(renderKicks)") }
             loop.isPaused = true
@@ -3135,6 +3192,7 @@ import Observation
     /// 눌린 키를 모두 뗀다.
     func handleResignKey() {
         scene?.releaseAllKeys()
+        raceScene?.releaseAllKeys()
         refreshCountdown()   // 앞에 있는지가 카운트다운 문구를 바꾼다
     }
 
@@ -3417,6 +3475,7 @@ extension PlazaWindowController {
     /// The table takes the window: another overlay is replaced, photo mode ends, every other panel is hidden. An open chat field stays open and
     /// keeps its focus (Enter opens it at the table).
     fileprivate func openTable(_ table: PlazaOverlayContent) {
+        endSoloRace()   // a teammate's game ends a solo race
         if isPhotoMode { scene?.exitPhotoMode() }
         menuLook = nil
         openOverlay(table)
