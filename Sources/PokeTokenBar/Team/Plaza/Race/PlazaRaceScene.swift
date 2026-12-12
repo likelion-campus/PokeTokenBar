@@ -16,8 +16,9 @@ extension PlazaRace {
     private static let runnerBox = (width: CGFloat(2), height: CGFloat(1.9))   // tiles
     private static let starsWidth: CGFloat = 1.4                                 // tiles
     private static let goShown = 800                                             // ms
-    /// The race's root sits above every plaza node (their z stays below about 25) yet low enough that the actor's z steps
-    /// of 0.0001 survive 32-bit floats.
+    /// The race's root sits above the plaza's nodes (their z stays below about 25; only the shutter flash, at z 100 on the
+    /// camera, is higher and is never shown during a race) yet not huge: node z is a 32-bit float sum, and the actor
+    /// orders its parts by steps of 0.0001, which a large z would swallow.
     private static let rootZ: CGFloat = 100
     private static let barsZ: CGFloat = 20, textZ: CGFloat = 30
     /// Hazards stand on this many sheet-picture pixels a tile, as on the ground picture.

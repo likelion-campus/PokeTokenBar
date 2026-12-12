@@ -2946,7 +2946,7 @@ import Observation
 
     /// The race that has the stage; the plaza's scene waits under it, unseen, and nothing of it is sent to teammates.
     private(set) var raceScene: PlazaRaceScene?
-    /// Made once and kept while the plaza is open.
+    /// Made once and kept for the app's life, like the map image.
     private var raceArt: PlazaRaceArt?
     /// The picture last loaded, for a race that starts after it.
     private var lastCharacter: PlazaCharacterFrames?

@@ -468,5 +468,9 @@ final class PlazaRaceRunnerTests: XCTestCase {
         XCTAssertFalse(long.isStunned(at: 65_000))
         XCTAssertGreaterThanOrEqual(long.tile.y, 13)                                   // at most one tile
         XCTAssertLessThanOrEqual(long.foot.y, 14.875)
+        // The same wave is still on row 14 at 64 900 (it was there from 64 715), so a long gap that ends then stuns.
+        var onIt = R(start: TilePoint(x: 0, y: 14))
+        onIt.advance(from: 5000, to: 64_900, course: c)
+        XCTAssertTrue(onIt.isStunned(at: 64_900))
     }
 }

@@ -50,7 +50,7 @@ struct PlazaRaceCourse: Equatable, Sendable {
     }
 
     static func make(seed: UInt64, round: Int) -> PlazaRaceCourse {
-        var g = PlazaSplitMix64(seed: seed ^ (UInt64(round) &* 0x9E37_79B9_7F4A_7C15) ^ 0x5241_4345)
+        var g = PlazaSplitMix64(seed: seed ^ (UInt64(truncatingIfNeeded: round) &* 0x9E37_79B9_7F4A_7C15) ^ 0x5241_4345)
         var floors: [Floor] = []
         for _ in 0..<PlazaRace.maxTries {
             let c = generate(&g)

@@ -10,6 +10,11 @@ final class PlazaRaceCourseTests: XCTestCase {
         XCTAssertNotEqual(PlazaRaceCourse.make(seed: 7, round: 1), .make(seed: 8, round: 1))
     }
 
+    func testANegativeRoundMakesACourseWithoutTrapping() {
+        XCTAssertTrue(PlazaRaceCourse.make(seed: 7, round: -1).isRunnable)
+        XCTAssertTrue(PlazaRaceCourse.make(seed: 7, round: Int.min).isRunnable)
+    }
+
     func testFiveDifferentFloorsAndTheRightLength() {
         for s in seeds.prefix(300) {
             let c = PlazaRaceCourse.make(seed: s, round: 1)
