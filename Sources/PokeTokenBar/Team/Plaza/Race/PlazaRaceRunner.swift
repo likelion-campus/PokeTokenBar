@@ -70,7 +70,7 @@ struct PlazaRaceRunner: Sendable {
     /// Input stays cleared until the stun or the hold is over, whichever ends later.
     private var inputBlockedUntil: Int { max(stunnedUntil, holdUntil) }
 
-    func canOvertake(at ms: Int) -> Bool { started && finishedAt == nil && !isStunned(at: ms) && ms >= overtakeFrom }
+    func canOvertake(at ms: Int) -> Bool { started && finishedAt == nil && !isStunned(at: ms) && !isHolding(at: ms) && ms >= overtakeFrom }
 
     // MARK: teammates
 

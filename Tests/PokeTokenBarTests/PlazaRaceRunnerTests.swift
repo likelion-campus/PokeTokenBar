@@ -673,9 +673,20 @@ final class PlazaRaceRunnerTests: XCTestCase {
         XCTAssertEqual(r.tile, TilePoint(x: 0, y: 13))
         XCTAssertFalse(r.isStunned(at: 1500))
         XCTAssertTrue(r.isImmune(at: 1500))
-        XCTAssertTrue(r.isProtected(at: 1500) == false)
+        XCTAssertFalse(r.isProtected(at: 1500))
         run(&r, c, 1990, 2400)
         XCTAssertLessThan(r.tile.y, 13)                                                // the held key walks on
+        XCTAssertFalse(r.canOvertake(at: 1500))
+        var late = R(start: TilePoint(x: 5, y: 15))                                    // a step under way finishes, then stands
+        run(&late, grass(), 0, 1000)
+        late.press(.up)
+        late.advance(from: 1000, to: 1010, course: grass())
+        late.hold(at: 1010)
+        run(&late, grass(), 1010, 1990)
+        XCTAssertEqual(late.tile, TilePoint(x: 5, y: 14))
+        XCTAssertFalse(late.isMoving)
+        XCTAssertFalse(late.canOvertake(at: 1500))
+        XCTAssertTrue(late.canOvertake(at: 2010))
         var open = R(start: TilePoint(x: 0, y: 13))
         run(&open, c, 0, 1800)                                                         // the same spot without a hold is hit
         XCTAssertTrue(open.isStunned(at: 1800))
