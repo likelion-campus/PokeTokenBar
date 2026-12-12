@@ -465,6 +465,100 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(race.effects(nil)).bump.isHidden, "the signal went session -> controller -> scene")
     }
 
+    func testASwapGoesOutAndItsAnswerMovesMeThroughTheController() async throws {
+        let w = await world()
+        await play(w)
+        w.me.session.onRace = { [c = w.c] id, s in c.showRace(from: id, s) }
+        var got: [PlazaRaceSignal] = []
+        w.b.session.onRace = { _, s in got.append(s) }
+        let race = try XCTUnwrap(w.c.raceScene)
+        let from = await putBInFrontOfMe(w, race)
+        let before = race.runner.bodyTile
+        race.giveItemForTesting(.swap)
+        race.stageKeyDown(key(PlazaKeyCode.z))
+        await settle()
+        XCTAssertEqual(got.count, 1)
+        XCTAssertEqual(got.first?.action, .swap)
+        XCTAssertEqual(got.first?.target, w.b.id)
+        XCTAssertEqual(got.first?.tile, before)
+        w.b.session.sendRace(PlazaRaceSignal(game: w.id, round: 1, action: .swapReply, target: "m-me", direction: nil, tiles: nil, tile: from))
+        await settle()
+        XCTAssertEqual(race.runner.tile, from, "the answer moved me onto b's tile")
+        XCTAssertNil(race.heldItem, "the swap is spent")
+    }
+
+    func testATeammatesSwapIsAnsweredThroughTheController() async throws {
+        let w = await world()
+        await play(w)
+        w.me.session.onRace = { [c = w.c] id, s in c.showRace(from: id, s) }
+        var got: [PlazaRaceSignal] = []
+        w.b.session.onRace = { _, s in got.append(s) }
+        let race = try XCTUnwrap(w.c.raceScene)
+        let from = await putBInFrontOfMe(w, race)
+        let before = race.runner.bodyTile
+        w.b.session.sendRace(PlazaRaceSignal(game: w.id, round: 1, action: .swap, target: "m-me", direction: nil, tiles: nil, tile: from))
+        await settle()
+        XCTAssertEqual(got.count, 1)
+        XCTAssertEqual(got.first?.action, .swapReply)
+        XCTAssertEqual(got.first?.target, w.b.id)
+        XCTAssertEqual(got.first?.tile, before, "the reply carries my old tile")
+        XCTAssertEqual(race.runner.tile, from, "I stand on b's tile")
+    }
+
+    func testAHeldItemAndItsEffectsAreGoneInTheNextRound() async throws {
+        let w = await world()
+        await play(w)
+        w.me.session.onRace = { [c = w.c] id, s in c.showRace(from: id, s) }
+        let race = try XCTUnwrap(w.c.raceScene)
+        race.stageUpdate(up)
+        let tile = race.runner.tile
+        w.b.session.sendRace(PlazaRaceSignal(game: w.id, round: 1, action: .roll, target: nil, direction: nil, tiles: nil, tile: TilePoint(x: tile.x, y: tile.y - 2)))
+        w.b.session.sendRace(PlazaRaceSignal(game: w.id, round: 1, action: .blackout, target: nil, direction: nil, tiles: nil, tile: tile, targets: ["m-me"]))
+        await settle()
+        race.giveItemForTesting(.shield)   // after the blackout: a shield makes me immune to it
+        race.stageKeyDown(key(PlazaKeyCode.z))
+        race.giveItemForTesting(.bomb)
+        up += 0.05
+        race.stageUpdate(up)
+        XCTAssertNotNil(race.heldItem, "precondition: an item is held")
+        XCTAssertTrue(race.runner.isShielded(at: race.raceMilliseconds), "precondition: the shield is up")
+        XCTAssertTrue(race.isDark, "precondition: the blackout is on")
+        XCTAssertTrue(race.drops.logSprites.contains { !$0.isHidden }, "precondition: a roll is drawn")
+        try await finishRound(w)
+        await run(w, seconds: PlazaRace.resultSeconds + PlazaGame.countdownSeconds + 0.3)
+        XCTAssertEqual(w.round, 2)
+        let next = try XCTUnwrap(w.c.raceScene)
+        XCTAssertFalse(next === race, "round 2 has a scene of its own")
+        next.stageUpdate(up)
+        XCTAssertNil(next.heldItem)
+        XCTAssertFalse(next.runner.isShielded(at: next.raceMilliseconds))
+        XCTAssertFalse(next.isDark)
+        XCTAssertFalse(next.drops.logSprites.contains { !$0.isHidden })
+        XCTAssertFalse(next.drops.bombSprites.contains { !$0.isHidden })
+    }
+
+    func testASwapAnswerFromTheLastRoundIsDropped() async throws {
+        let w = await world()
+        await play(w)
+        w.me.session.onRace = { [c = w.c] id, s in c.showRace(from: id, s) }
+        let race = try XCTUnwrap(w.c.raceScene)
+        let from = await putBInFrontOfMe(w, race)
+        race.giveItemForTesting(.swap)
+        race.stageKeyDown(key(PlazaKeyCode.z))
+        await settle()
+        try await finishRound(w)
+        await run(w, seconds: PlazaRace.resultSeconds + PlazaGame.countdownSeconds + 0.3)
+        XCTAssertEqual(w.round, 2)
+        let next = try XCTUnwrap(w.c.raceScene)
+        next.stageUpdate(up)
+        let mine = next.runner.tile
+        XCTAssertNotEqual(mine, from, "precondition: the answer would move me")
+        w.b.session.sendRace(PlazaRaceSignal(game: w.id, round: 1, action: .swapReply, target: "m-me", direction: nil, tiles: nil, tile: from))
+        await settle()
+        next.stageUpdate(up)
+        XCTAssertEqual(next.runner.tile, mine)
+    }
+
     func testASignalFromAnotherRoundOrGameOrANonPlayerIsDropped() async throws {
         let w = await world()
         await play(w)
