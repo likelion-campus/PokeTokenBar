@@ -726,7 +726,8 @@ extension PlazaRace {
 
         if case .team = mode {
             refreshEffectArt(unit: s / 32, backing: backing)
-            myFx.place(clock: clock, foot: runner.foot, shielded: runner.isShielded(at: ms), art: effectArt, point: { CGPoint(x: (margin + $0.x) * s, y: worldH - $0.y * s) })
+            myFx.place(clock: clock, foot: runner.foot, shielded: runner.isShielded(at: ms), art: effectArt,
+                       plateTop: runnerActor.namePlateTop + camera.position.y, point: { CGPoint(x: (margin + $0.x) * s, y: worldH - $0.y * s) })
         }
         rivals.place(course: course, side: s, margin: margin, worldH: worldH, ms: ms, clock: clock, reduceMotion: reduceMotion, context: context,
                      box: CGSize(width: Self.runnerBox.width, height: Self.runnerBox.height), starsWidth: Self.starsWidth, effectArt: effectArt,

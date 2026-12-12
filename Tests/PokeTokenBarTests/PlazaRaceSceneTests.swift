@@ -1865,6 +1865,28 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(r.scene.effects("b")).tag.isHidden)
     }
 
+    /// The item or shield name stands over the runner's name plate, not on it (seen in the offscreen render at 600 x 372, where the name plate
+    /// reaches higher than the fixed height the tag used to take).
+    func testTheItemNameStandsAboveTheNamePlate() async throws {
+        for size in [small, big] {
+            let r = try teamRig(size: size)
+            r.scene.drawRoll = { 0 }
+            let y = r.scene.course.startRow
+            r.scene.setRivals([shieldedRival("a", seat: 1, at: TilePoint(x: 8, y: y - 3))])
+            let ms = walkOntoBox(r)
+            r.frame(ms + 16)
+            let cameraY = r.scene.camera.position.y
+            func clearance(_ fx: PlazaRaceEffects, _ actor: PlazaActor) throws -> CGFloat {
+                XCTAssertFalse(fx.tag.isHidden)
+                return fx.tag.position.y - fx.tag.size.height / 2 - (actor.namePlateTop + cameraY)
+            }
+            let mine = try clearance(try XCTUnwrap(r.scene.effects(nil)), r.scene.runnerActor)
+            let rival = try clearance(try XCTUnwrap(r.scene.effects("a")), try XCTUnwrap(r.scene.rivalActor("a")))
+            XCTAssertGreaterThanOrEqual(mine, 0, "my name tag is on my name plate at \(size)")
+            XCTAssertGreaterThanOrEqual(rival, 0, "the shield tag is on the rival's name plate at \(size)")
+        }
+    }
+
     func testASoloRunHasNoItems() async throws {
         let r = try rig()
         let row = r.scene.course.boxRows.last!
