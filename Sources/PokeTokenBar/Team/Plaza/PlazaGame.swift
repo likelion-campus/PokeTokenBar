@@ -402,6 +402,8 @@ struct PlazaGameEngine {
     fileprivate var chipLocal: PlazaChipLocal?
     /// Same for the number auction I hold.
     fileprivate var auctionLocal: PlazaAuctionLocal?
+    /// Same for the obstacle race I hold.
+    fileprivate var raceLocal: PlazaRaceLocal?
     /// The word I chose as the drawer. Never part of `state` before the turn ends.
     fileprivate var secret: DrawSecret?
     /// The game I dropped out of because this Mac lost every teammate (the plaza says so instead of naming a loser).
@@ -485,6 +487,7 @@ struct PlazaGameEngine {
         observeBerry(now: now)
         observeChip(now: now)
         observeAuction(now: now)
+        observeRace(now: now)
         let t = now.timeIntervalSince1970
         if let s = state, s.startsAt == nil, let ended = s.endedAt { cancelled[s.host] = max(cancelled[s.host] ?? ended, ended) }
         cancelled = cancelled.filter { t < $0.value + PlazaGame.reopenDelay }
@@ -592,7 +595,7 @@ struct PlazaGameEngine {
     @discardableResult
     mutating func tick(now: Date, present: Set<String>, joins: Set<String>, connected: Bool = true, heard: Set<String>? = nil,
                        bells: [String: PlazaBerryBell] = [:], choices: [String: PlazaChipChoice] = [:],
-                       bids: [String: PlazaAuctionBid] = [:]) -> Bool {
+                       bids: [String: PlazaAuctionBid] = [:], runs: [String: PlazaRaceRun] = [:]) -> Bool {
         let before = state
         state = PlazaGame.accepted(state, now: now)
         settle(now: now)
@@ -614,6 +617,10 @@ struct PlazaGameEngine {
         }
         if s.kind == PlazaGameKind.auction.rawValue, s.startsAt != nil {
             tickAuction(now: now, joins: joins, connected: connected, heard: heard, bids: bids)
+            return state != before
+        }
+        if s.kind == PlazaGameKind.race.rawValue, s.startsAt != nil {
+            tickRace(now: now, joins: joins, connected: connected, heard: heard, runs: runs)
             return state != before
         }
         if phase == .countdown || phase == .playing, PlazaBomb.alive(s).contains(me) {
@@ -664,6 +671,8 @@ struct PlazaGameEngine {
                     s.chip = chip
                 } else if s.kind == PlazaGameKind.auction.rawValue {
                     s.auction = PlazaAuctionState(players: s.players.count)
+                } else if s.kind == PlazaGameKind.race.rawValue {
+                    s.race = PlazaRaceState()
                 }
                 state = s
             } else if timeUp {
@@ -694,6 +703,7 @@ struct PlazaGameEngine {
         observeBerry(now: now)   // a lock I just wrote is seen now, not a tick later
         observeChip(now: now)
         observeAuction(now: now)
+        observeRace(now: now)
         return state != before
     }
 
@@ -831,7 +841,7 @@ extension PlazaGameEngine {
     /// and remember its id; nothing shared is written. Players who are out do not count, mine or theirs: a bomb player who
     /// left keeps their yes, and two of them would hold a dead game up for each other.
     fileprivate mutating func dropAbandoned(now: Date, joins: Set<String>, hearing: Bool) -> Bool {
-        guard let s = state, s.startsAt != nil, s.endedAt == nil, s.bomb != nil || s.draw != nil || s.berry != nil || s.chip != nil || s.auction != nil || s.legacyChip != nil,
+        guard let s = state, s.startsAt != nil, s.endedAt == nil, s.bomb != nil || s.draw != nil || s.berry != nil || s.chip != nil || s.auction != nil || s.race != nil || s.legacyChip != nil,
               case let alive = PlazaBomb.alive(s), !(joined == s.id && alive.contains(me)), hearing, joins.isDisjoint(with: alive) else {
             abandonedSince = nil
             return false
@@ -1360,5 +1370,114 @@ extension PlazaGameEngine {
             return
         }
         if cur != s { commit(cur) }
+    }
+}
+
+// MARK: - 장애물 달리기
+
+/// The obstacle race's engine, built like the number auction's. The dealer (the host while it plays, else the smallest id playing once the host has
+/// been out for `absenceGrace`) is the only writer. It measures only its own intervals: a round starts after the countdown or the result board,
+/// counted from when this machine first saw that count of scored rounds; the 20 s after the first finish are counted from the dealer's own sight of
+/// it. A run rides its sender's presence with its game and round, and the dealer counts it only in that round.
+extension PlazaGameEngine {
+    private var isRaceGame: Bool { state?.kind == PlazaGameKind.race.rawValue && state?.startsAt != nil && state?.race != nil }
+
+    func racePhase(now: Date) -> PlazaRacePhase? {
+        guard isRaceGame, let s = state, let c = raceLocal, c.game == s.id, PlazaGame.phase(s, now: now) != nil,
+              let seen = c.roundSeen, let start = c.runStart, let scored = c.scored else { return nil }
+        if s.endedAt != nil { return .over }
+        let t = now.timeIntervalSince1970
+        if scored >= 1 {
+            let left = seen + PlazaRace.resultSeconds - t
+            if left > 1e-5 { return .result(round: scored, left: left) }
+        }
+        return t < start - 1e-5 ? .countdown(round: scored + 1, left: start - t) : .running(round: scored + 1)
+    }
+
+    /// The start of the round in play (during a result, of the next one) on my clock; nil when over or not known.
+    func raceRunStart(now: Date) -> Date? {
+        guard let phase = racePhase(now: now), phase != .over, let start = raceLocal?.runStart else { return nil }
+        return Date(timeIntervalSince1970: start)
+    }
+
+    /// Who deals, as this machine saw it at the last tick.
+    var raceDealer: String? { raceLocal?.dealer }
+
+    /// `playing` at the last tick.
+    var racePlaying: Set<String> { raceLocal?.playing ?? [] }
+
+    /// My last run for this game; my presence carries it. Only while I play.
+    var raceRun: PlazaRaceRun? {
+        guard isRaceGame, let s = state, s.endedAt == nil, joined == s.id, s.players.contains(me), raceLocal?.game == s.id else { return nil }
+        return raceLocal?.run
+    }
+
+    /// Keeps my run only for this game and the round in play, and only while I play; anything else clears it.
+    mutating func setRaceRun(_ run: PlazaRaceRun?) {
+        guard isRaceGame, let s = state, s.endedAt == nil, let r = s.race, joined == s.id, s.players.contains(me), raceLocal?.game == s.id,
+              let run, run.game == s.id, run.round == r.marks.count + 1 else {
+            raceLocal?.run = nil
+            return
+        }
+        raceLocal?.run = run
+    }
+
+    /// Remembers when this machine first saw the lock, each count of scored rounds and the end; forgets everything of another game.
+    fileprivate mutating func observeRace(now: Date) {
+        guard isRaceGame, let s = state, let r = s.race else {
+            raceLocal = nil
+            return
+        }
+        var c = raceLocal?.game == s.id ? raceLocal! : PlazaRaceLocal(game: s.id)
+        c.observe(scored: r.marks.count, ended: s.endedAt != nil, at: now.timeIntervalSince1970)
+        raceLocal = c
+    }
+
+    fileprivate mutating func tickRace(now: Date, joins: Set<String>, connected: Bool, heard: Set<String>?, runs: [String: PlazaRaceRun]) {
+        // A state without its `race` (an old app's relay) is passed on and never played or dealt.
+        guard let s = state, let r = s.race, var c = raceLocal, c.game == s.id else { return }
+        let t = now.timeIntervalSince1970
+        let playing = joins.intersection(s.players).union(joined == s.id && s.players.contains(me) ? [me] : [])
+        c.playing = playing
+        raceLocal = c
+        guard s.endedAt == nil, s.players.contains(me), joined == s.id else { return }
+        // Cut off from everyone I cannot tell who is still here: I write nothing, and after a while I step out myself.
+        guard !isolated(s, playing: playing, connected: connected, heard: heard, at: t) else {
+            raceLocal?.lackSince = nil
+            raceLocal?.hostAbsentSince = nil
+            raceLocal?.dealer = nil
+            return
+        }
+        let seats = Dictionary(uniqueKeysWithValues: s.players.enumerated().map { ($1, $0) })
+        let seatSet = Set(playing.compactMap { seats[$0] })
+        let phase = racePhase(now: now)
+        c.hostAbsentSince = playing.contains(s.host) ? nil : (c.hostAbsentSince ?? t)
+        c.lackSince = phase != nil && phase != .over && seatSet.count < 2 ? (c.lackSince ?? t) : nil
+        c.dealer = Self.dealer(host: s.host, playing: playing, hostAbsentSince: c.hostAbsentSince, at: t)
+        raceLocal = c
+        guard c.dealer == me, let phase, phase != .over else { return }
+        func commit(_ next: PlazaGameState) {
+            state = next
+            observeRace(now: now)
+        }
+        if Self.reached(c.lackSince, PlazaBomb.absenceGrace, t) {
+            commit(PlazaRace.ended(s, playing: seatSet, at: t))
+            return
+        }
+        guard case let .running(round) = phase, round == r.marks.count + 1, let start = c.runStart else { return }
+        // Every run I know of for this round of this game: the others' (from their presences) and mine. Only those of players count.
+        var all = runs.filter { $0.key != me && playing.contains($0.key) }
+        if let mine = c.run { all[me] = mine }
+        let byId = all.compactMapValues { PlazaRaceRun.accepted($0) }.filter { $0.value.game == s.id && $0.value.round == round }
+        if raceLocal?.finishSeen == nil, byId.values.contains(where: { $0.finishMs != nil }) { raceLocal?.finishSeen = t }
+        let waited = seatSet
+        let everyone = !waited.isEmpty && waited.allSatisfy { seat in byId[s.players[seat]]?.finishMs != nil }
+        guard everyone || Self.reached(raceLocal?.finishSeen, PlazaRace.afterFirstFinish, t) || Self.reached(start, PlazaRace.roundSeconds, t) else { return }
+        let marks: [PlazaRaceMark?] = s.players.indices.map { seat in
+            guard seatSet.contains(seat) else { return nil }
+            let run = byId[s.players[seat]]
+            return PlazaRaceMark(ms: run?.finishMs, row: run?.tile.y ?? PlazaRace.maxRows - 1)
+        }
+        if let next = PlazaRace.scored(s, marks: marks, playing: seatSet, at: t) { commit(next) }
     }
 }
