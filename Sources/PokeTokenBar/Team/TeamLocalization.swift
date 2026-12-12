@@ -524,6 +524,7 @@ extension L {
         case .berry: "열매 다섯"
         case .chip: plazaChipGameName
         case .auction: plazaAuctionGameName
+        case .race: plazaRaceGameName
         }
     }
     /// Chip pass's name: the one string the game is called by (code and docs say chip).
@@ -594,6 +595,7 @@ extension L {
     /// The count piece of a taken row that is too narrow for every point card: "+4" then "외 3장" (the cards after the first).
     func plazaAuctionTakenMore(_ n: Int) -> String { "외 \(n)장" }
     var plazaAuctionGameName: String { "숫자 경매" }
+    var plazaRaceGameName: String { "장애물 달리기" }
     var plazaAuctionPickGuide: String { "←→ 고르기 · ↑ 내기" }
     var plazaAuctionPicking: String { "고르는 중…" }
     func plazaAuctionDeckLeft(_ n: Int) -> String { "남은 \(n)장" }
@@ -671,6 +673,7 @@ extension L {
         case .berry: ["탁자에 보이는 같은 열매가 딱 5개면 스페이스로 종을 쳐요", "가장 먼저 치면 +1점, 잘못 치면 −1점이고 1초 쉬어요", "먼저 5점을 내면 이겨요 · 한 판 1~2분"]
         case .chip: ["내 차례에 칩 1개를 올리고 넘기거나(←), 가운데 카드를 가져가요(→)", "카드는 숫자만큼 벌점, 칩은 개당 -1점 · 이어진 숫자는 가장 작은 것만 세요", "숨긴 카드 1장도 벌점(끝에 공개) · 점수가 가장 낮으면 이겨요 · 한 판 4~6분"]
         case .auction: ["점수 카드를 걸고 모두 1~15 카드를 몰래 한 장씩 내요", "플러스는 가장 큰 수, 마이너스는 가장 작은 수가 가져가요", "같은 수끼리는 꽝 · 점수가 가장 높으면 이겨요 · 한 판 2~4분"]
+        case .race: ["장애물을 피해 위로 달려요 · 코스는 매번 달라요", "C 밀치기 · V 던지기 · 스페이스 앞지르기", "3라운드 점수 합으로 이겨요 · 마지막 라운드는 두 배 · 한 판 3분"]
         }
     }
     func plazaGameMenuRow(_ kind: PlazaGameKind) -> String { "\(plazaGameName(kind)) 열기" }

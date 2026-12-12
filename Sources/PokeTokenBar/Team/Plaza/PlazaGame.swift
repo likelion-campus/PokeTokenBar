@@ -6,7 +6,7 @@ enum PlazaGameKind: String, CaseIterable, Sendable {
     /// Chip pass is "chip2" since it deals hidden cards (v2.5.650): an app that only knows "chip" would score a game without them, so it
     /// must not join one. To that app "chip2" is a kind it does not know (its invitation says to update), and its own "chip" games are
     /// `legacyChip` here.
-    case bomb, draw, berry, chip = "chip2", auction
+    case bomb, draw, berry, chip = "chip2", auction, race
 
     /// Chip pass as v2.5.649 and older open it, without hidden cards. Never played or joined by this version: kept and passed on whole.
     static let legacyChip = "chip"
@@ -19,6 +19,7 @@ enum PlazaGameKind: String, CaseIterable, Sendable {
         case .berry: PlazaBerry.maxPlayers
         case .chip: PlazaChip.maxPlayers
         case .auction: PlazaAuction.maxPlayers
+        case .race: PlazaRace.maxPlayers
         }
     }
 
@@ -50,12 +51,13 @@ struct PlazaGameState: Codable, Hashable, Sendable {
     var berry: PlazaBerryState?
     var chip: PlazaChipState?
     var auction: PlazaAuctionState?
+    var race: PlazaRaceState?
     /// The payload of a `PlazaGameKind.legacyChip` game, under the key the older versions read. Only carried: a teammate on an older
     /// version who gets the game from me gets it whole.
     var legacyChip: PlazaChipState?
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, host, opensAt, startsAt, players, seed, endedAt, winner, bomb, draw, berry, auction
+        case id, kind, host, opensAt, startsAt, players, seed, endedAt, winner, bomb, draw, berry, auction, race
         case chip = "chip2", legacyChip = "chip"
     }
 }
@@ -139,7 +141,7 @@ enum PlazaGame {
             guard starts.isFinite, starts >= s.opensAt, starts <= s.opensAt + recruitSeconds + hostGrace + countdownSeconds,
                   s.players.count >= minPlayers else { return nil }
         } else {
-            guard s.players.isEmpty, s.bomb == nil, s.draw == nil, s.berry == nil, s.chip == nil, s.auction == nil, s.legacyChip == nil else { return nil }
+            guard s.players.isEmpty, s.bomb == nil, s.draw == nil, s.berry == nil, s.chip == nil, s.auction == nil, s.race == nil, s.legacyChip == nil else { return nil }
         }
         if s.kind == PlazaGameKind.draw.rawValue {
             guard s.bomb == nil else { return nil }   // the count is already held to the kind's cap above
@@ -189,6 +191,17 @@ enum PlazaGame {
             // Same reason: `precedes` reads the auction keys of every kind.
             guard s.auction == nil else { return nil }
         }
+        if s.kind == PlazaGameKind.race.rawValue {
+            if let r = s.race {
+                guard let kept = PlazaRace.accepted(r, players: s.players.count) else { return nil }
+                // The third round's marks and the end go in one write: a running state with every round scored could never be dealt again.
+                guard kept.marks.count < PlazaRace.rounds || s.endedAt != nil else { return nil }
+                s.race = kept
+            }
+        } else {
+            // Same reason: `precedes` reads the race keys of every kind.
+            guard s.race == nil else { return nil }
+        }
         if let ended = s.endedAt { guard okTime(ended, from: s.opensAt) else { return nil } }
         // The 24th take ends the game in its own write: a running state with every card gone could never be dealt again.
         if let c = s.chip, c.takers.count >= PlazaChip.cardsInPlay { guard s.endedAt != nil else { return nil } }
@@ -226,6 +239,8 @@ enum PlazaGame {
         for (p, q) in zip(chipA, chipB) where p != q { return p < q }
         let auctionA = PlazaAuction.keys(a.auction), auctionB = PlazaAuction.keys(b.auction)
         for (p, q) in zip(auctionA, auctionB) where p != q { return p < q }
+        let raceA = PlazaRace.keys(a.race), raceB = PlazaRace.keys(b.race)
+        for (p, q) in zip(raceA, raceB) where p != q { return p < q }
         let legacyA = PlazaChip.keys(a.legacyChip), legacyB = PlazaChip.keys(b.legacyChip)
         for (p, q) in zip(legacyA, legacyB) where p != q { return p < q }
         let x = a.bomb, y = b.bomb
@@ -235,7 +250,7 @@ enum PlazaGame {
         let tieA = [x?.holder ?? "", a.winner ?? "", a.players.joined(separator: ","), String(a.seed)]
         let tieB = [y?.holder ?? "", b.winner ?? "", b.players.joined(separator: ","), String(b.seed)]
         for (p, q) in zip(tieA, tieB) where p != q { return p > q }   // the smaller ID keeps the bomb
-        if a.berry == b.berry && a.chip == b.chip && a.auction == b.auction && a.legacyChip == b.legacyChip { return false }   // equal payloads: no need to encode them
+        if a.berry == b.berry && a.chip == b.chip && a.auction == b.auction && a.race == b.race && a.legacyChip == b.legacyChip { return false }   // equal payloads: no need to encode them
         let berryTieA = PlazaBerry.tie(a.berry), berryTieB = PlazaBerry.tie(b.berry)
         if berryTieA != berryTieB { return berryTieA < berryTieB }
         let chipTieA = PlazaChip.tie(a.chip), chipTieB = PlazaChip.tie(b.chip)
@@ -244,6 +259,8 @@ enum PlazaGame {
         if auctionTieA != auctionTieB { return auctionTieA < auctionTieB }
         let legacyTieA = PlazaChip.tie(a.legacyChip), legacyTieB = PlazaChip.tie(b.legacyChip)
         if legacyTieA != legacyTieB { return legacyTieA < legacyTieB }
+        let raceTieA = PlazaRace.tie(a.race), raceTieB = PlazaRace.tie(b.race)
+        if raceTieA != raceTieB { return raceTieA < raceTieB }
         return false
     }
 }
@@ -409,6 +426,8 @@ struct PlazaGameEngine {
     var drawPlayers: ([String], UInt64) -> [String] = PlazaGame.drawn
     /// A chip pass game I lock as its host deals every seat a hidden card (`PlazaChipState.hidden`). Tests of the rules without them clear it.
     var dealsHiddenCards = true
+    /// The hidden obstacle race can be joined (`--race-unlock`). Without it the race's invitation says to update.
+    var racesUnlocked = false
     /// Draws my word when my turn to draw comes (given the words already used in this game). Tests replace it.
     var drawWord: (_ used: Set<String>) -> String = { PlazaDraw.pickWord(excluding: $0, roll: UInt64.random(in: .min ... .max)) }
 
@@ -417,7 +436,10 @@ struct PlazaGameEngine {
     func phase(now: Date) -> PlazaGame.Phase? { PlazaGame.phase(state, now: now) }
 
     /// The invitation's kind, when this build can be joined in it; nil for a kind it does not know (the invitation says to update).
-    func joinableKind(_ raw: String) -> PlazaGameKind? { PlazaGameKind(rawValue: raw) }
+    func joinableKind(_ raw: String) -> PlazaGameKind? {
+        guard let kind = PlazaGameKind(rawValue: raw), kind != .race || racesUnlocked else { return nil }
+        return kind
+    }
 
     var isHost: Bool { state?.host == me }
 
