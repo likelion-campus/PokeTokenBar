@@ -227,10 +227,16 @@ struct PlazaRaceEffectArt {
         return course.floor(at: from) == .ice ? PlazaRace.iceStep : PlazaRace.step
     }
 
-    /// Follows the told tiles by `dt` seconds and turns the walking pictures.
+    /// Follows the told tiles by `dt` seconds and turns the walking pictures. A land step is taken at the sprint pace while
+    /// a tile waits in the queue: a rival that runs faster than the plain step (a sprint, the rank bonus) is told tiles
+    /// faster than they are drawn, and without this the queue would pass its limit and the drawn rival would jump.
     func advance(by dt: TimeInterval, course: PlazaRaceCourse, clock: TimeInterval) {
         for i in entries.indices {
-            entries[i].motion.advance(by: dt, stepDuration: { from, to, _ in Self.stepDuration(course, from, to) })
+            let behind = entries[i].motion.queuedTiles >= 1
+            entries[i].motion.advance(by: dt, stepDuration: { from, to, _ in
+                let base = Self.stepDuration(course, from, to)
+                return behind && base == PlazaRace.step ? PlazaRace.sprintStep : base
+            })
             let pose = PlazaPose.choice(facing: entries[i].motion.facing, isWalking: entries[i].motion.isWalking, clock: clock)
             entries[i].actor.animate(by: dt, useBack: pose.useBack)
         }
@@ -260,7 +266,7 @@ struct PlazaRaceEffectArt {
                 entry.stars.hide()
             }
             entry.fx.place(clock: clock, foot: foot, shielded: entry.run?.shielded == true, art: effectArt,
-                           plateTop: actor.namePlateTop + context.cameraPosition.y,
+                           plateTop: max(actor.namePlateTop, actor.emoteFrame?.maxY ?? 0) + context.cameraPosition.y,
                            point: { CGPoint(x: (margin + $0.x) * s, y: worldH - $0.y * s) })
         }
     }

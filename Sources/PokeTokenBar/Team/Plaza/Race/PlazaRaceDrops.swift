@@ -87,6 +87,7 @@ extension PlazaRace {
                 continue
             }
             let urgent = age >= PlazaRace.bombFuse - PlazaRace.bombUrgent
+            var swell: CGFloat = 1
             if reduceMotion {
                 sprite.texture = bombFrames[0]
             } else {
@@ -95,11 +96,12 @@ extension PlazaRace {
                 sprite.texture = bombFrames[frame]
                 if urgent {
                     let pulse = abs(sin(seconds * PlazaActor.bombPulseRate))
-                    sprite.setScale(1 + 0.25 * pulse)
+                    swell = 1 + 0.25 * pulse
                     sprite.colorBlendFactor = 0.55 * pulse
                 }
             }
             standBomb(sprite, entry.bomb.tile, nil)
+            sprite.setScale(swell)   // after the size: assigning a size divides by the scale in force
         }
         for sprite in bombSprites[used...] { sprite.isHidden = true }
     }

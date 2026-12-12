@@ -19,6 +19,9 @@ struct PlazaRemoteMotion: Sendable {
     /// 지금 가는 칸에 걸리는 시간. 칸을 출발할 때 정한다.
     private var stepLength: TimeInterval = PlazaWalker.stepDuration
 
+    /// 아직 출발하지 않은 칸 수 (경주가 뒤처짐을 보고 걸음을 줄이는 데 쓴다)
+    var queuedTiles: Int { queue.count }
+
     var isWalking: Bool { stepFrom != nil || !queue.isEmpty || senderIsWalking }
 
     init(tile: TilePoint, facing: PlazaDirection) {

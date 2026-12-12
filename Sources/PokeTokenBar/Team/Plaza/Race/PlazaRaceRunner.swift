@@ -186,7 +186,7 @@ struct PlazaRaceRunner: Sendable {
 
     // MARK: time
 
-    /// `others`: tiles other runners stand on (empty in this plan). `speedUp`: 1 for the leader (always, in this plan).
+    /// `others`: tiles other runners stand on (empty alone). `speedUp`: 1 for the leader. `drops`: the rolled logs and bombs to be judged.
     mutating func advance(from: Int, to: Int, course: PlazaRaceCourse, others: Set<TilePoint> = [], speedUp: Double = 1, drops: PlazaRaceHazards.Drops = .init()) {
         guard to >= 0 else { return }
         started = true

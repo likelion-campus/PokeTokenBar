@@ -537,6 +537,8 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         XCTAssertFalse(next.drops.bombSprites.contains { !$0.isHidden })
     }
 
+    /// Guards "a new scene per round" (a new bag and `asked` set each round), not the round check: that has its own tests
+    /// (`testASignalFromAnotherRoundOrGameOrANonPlayerIsDropped`).
     func testASwapAnswerFromTheLastRoundIsDropped() async throws {
         let w = await world()
         await play(w)

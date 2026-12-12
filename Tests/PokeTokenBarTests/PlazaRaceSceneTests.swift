@@ -739,6 +739,26 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertEqual(r.scene.field.rivals.map(\.tile), [far], "a run of this round and game is believed")
     }
 
+    func testARivalThatRunsFasterThanTheStepIsDrawnKeepingUpWithItsToldTiles() async throws {
+        let r = try teamRig()
+        let x = 10, y0 = r.scene.course.startRow
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: x, y: y0))])
+        var told = y0, lastDrawn = y0, worstGap = 0, biggestJump = 0
+        for ms in stride(from: 0, through: 3000, by: 16) {
+            if ms > 0, ms % 120 < 16 {   // a new tile every 120 ms: the sprint pace
+                told -= 1
+                r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: x, y: told))])
+            }
+            r.frame(ms)
+            let drawn = try XCTUnwrap(r.scene.field.rivals.first).drawn.y
+            worstGap = max(worstGap, drawn - told)
+            biggestJump = max(biggestJump, abs(drawn - lastDrawn))
+            lastDrawn = drawn
+        }
+        XCTAssertLessThanOrEqual(worstGap, 1, "the drawn rival stays within one tile of its told tile")
+        XCTAssertLessThanOrEqual(biggestJump, 1, "and never jumps")
+    }
+
     func testARivalFollowsItsToldTilesOneStepAtATime() async throws {
         let r = try teamRig()
         let y = r.scene.course.startRow, x = 10
@@ -1867,6 +1887,64 @@ final class PlazaRaceSceneTests: XCTestCase {
 
     /// The item or shield name stands over the runner's name plate, not on it (seen in the offscreen render at 600 x 372, where the name plate
     /// reaches higher than the fixed height the tag used to take).
+    func testTheUrgentBombSwellsAndReducedMotionKeepsItItsSize() async throws {
+        try XCTSkipIf(PlazaActor.bombTextures.isEmpty, "bundled plaza-bomb.png missing")
+        func widths(reduce: Bool) throws -> (mid: CGFloat, urgentMax: CGFloat) {
+            let r = try teamRig(reduceMotion: reduce)
+            let me = r.scene.runner.tile
+            r.frame(1000)
+            r.scene.receive(drop(.bomb, at: TilePoint(x: me.x + 6, y: me.y - 4)), from: "r1")
+            let sprite = r.scene.drops.bombSprites[0]
+            func drawn() -> CGFloat { sprite.size.width * sprite.xScale }
+            r.frame(2000)
+            let mid = drawn()
+            var most = mid
+            for ms in stride(from: 2520, to: 2990, by: 16) {
+                r.frame(ms)
+                most = max(most, drawn())
+            }
+            return (mid, most)
+        }
+        let moving = try widths(reduce: false), still = try widths(reduce: true)
+        XCTAssertGreaterThan(moving.urgentMax, moving.mid * 1.1, "the last half second swells")
+        XCTAssertEqual(still.urgentMax, still.mid, accuracy: 0.01, "not with reduced motion")
+    }
+
+    func testMyOwnRunnerBlinksDuringTheSwapHoldAsOthersSeeIt() async throws {
+        let r = try teamRig()
+        let me = r.scene.runner.tile
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: me.x, y: me.y - 1))])
+        r.scene.giveItemForTesting(.swap)
+        r.frame(0)
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
+        XCTAssertTrue(r.scene.runner.isHolding(at: 16))
+        var seen = Set<CGFloat>()
+        for ms in stride(from: 16, to: 900, by: 16) {
+            r.frame(ms)
+            seen.insert(r.scene.runnerActor.concealment)
+        }
+        XCTAssertEqual(seen, [0, 1], "it blinks while it holds")
+    }
+
+    func testAChatBubbleLiftsTheItemTagAboveIt() async throws {
+        let r = try teamRig()
+        r.scene.drawRoll = { 0 }
+        let y = r.scene.course.startRow
+        r.scene.setRivals([shieldedRival("a", seat: 1, at: TilePoint(x: 8, y: y - 3))])
+        let ms = walkOntoBox(r)
+        r.frame(ms + 16)
+        r.scene.showChat(memberID: "a", text: "안녕")
+        r.scene.showChat(memberID: nil, text: "나야")
+        r.frame(ms + 32)
+        let cameraY = r.scene.camera.position.y
+        for (id, actor) in [(String?.none, r.scene.runnerActor), ("a", try XCTUnwrap(r.scene.rivalActor("a")))] {
+            let fx = try XCTUnwrap(r.scene.effects(id))
+            let bubble = try XCTUnwrap(actor.emoteFrame, "a bubble shows")
+            XCTAssertFalse(fx.tag.isHidden)
+            XCTAssertGreaterThanOrEqual(fx.tag.position.y - fx.tag.size.height / 2, bubble.maxY + cameraY, "the tag stands above the bubble: \(id ?? "me")")
+        }
+    }
+
     func testTheItemNameStandsAboveTheNamePlate() async throws {
         for size in [small, big] {
             let r = try teamRig(size: size)

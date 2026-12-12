@@ -45,7 +45,7 @@ extension PlazaRace {
     var onChat: (() -> Void)?
     /// Team: Space or Esc while the final board shows.
     var onCloseResult: (() -> Void)?
-    /// Team: my C, V or Space, once each, for the teammate it hits.
+    /// Team: my C, V, Space and Z (a roll, bomb, blackout or swap), and my answers to a teammate's swap, once each.
     var onSignal: ((PlazaRaceSignal) -> Void)?
     /// The item dice: 0..<100 (S20). Only my PC decides my box, so tests may replace it.
     var drawRoll: () -> Int = { Int.random(in: 0..<100) }
@@ -67,7 +67,7 @@ extension PlazaRace {
     private var rivals: PlazaRaceRivals!
     /// The tiles from which the finish can be reached, computed once (R10); empty alone.
     private let finishable: Set<TilePoint>
-    /// My two effect sprites, and the pictures every runner's effects share.
+    /// My effect sprites (bump, name tag, ball), and the pictures every runner's effects share.
     private var myFx: PlazaRaceEffects!
     private var effectArt = PlazaRaceEffectArt()
     private var bumpScale: CGFloat?, namesScale: CGFloat?, boomScale: CGFloat?
@@ -500,8 +500,8 @@ extension PlazaRace {
     }
 
     /// Team: a teammate's move. One aimed at me (`signal.target == me`) is judged here (a hit when it arrives); one aimed at a known
-    /// rival is only drawn; one aimed at anyone else only makes the sender lunge. Moves of another game or round, and anything heard
-    /// while my window is hidden, do nothing.
+    /// rival is only drawn; one aimed at anyone else only makes the sender lunge. Moves of another game or round do nothing, and so
+    /// does anything heard while my window is hidden, except a swap answer (taken, S5).
     func receive(_ signal: PlazaRaceSignal, from sender: String) {
         guard case .team(let game, let round, _, _, _) = mode, signal.game == game, signal.round == round else { return }
         let ms = raceMilliseconds
@@ -711,8 +711,8 @@ extension PlazaRace {
         let water = swimming ? waterRect(around: runner.bodyTile, s: s, worldH: worldH, margin: margin) : nil
         runnerActor.showsSwimRing = water != nil
         let sink = swimming && runnerActor.fullSpriteHeight > 0 ? PlazaPond.swimSink(spriteHeight: runnerActor.fullSpriteHeight) : 0
-        // Protected: drawn at 40 % for half of every 400 ms (all the time when motion is reduced).
-        let dim = runner.isProtected(at: ms) && (reduceMotion || ms % 400 < 200)
+        // Protected (or holding for a swap, as others see it): drawn at 40 % for half of every 400 ms (all the time when motion is reduced).
+        let dim = (runner.isProtected(at: ms) || runner.isHolding(at: ms)) && (reduceMotion || ms % 400 < 200)
         let context = PlazaActorContext(worldHeight: worldH, cameraPosition: camera.position, zoom: 1, backing: backing, viewport: size)
         runnerActor.place(foot: CGPoint(x: laneX(CGFloat(foot.x)), y: CGFloat(foot.y) * s), pose: pose, in: context,
                           concealment: dim ? 1 : 0, isMe: true, swimSink: sink, waterRect: water)
@@ -727,7 +727,7 @@ extension PlazaRace {
         if case .team = mode {
             refreshEffectArt(unit: s / 32, backing: backing)
             myFx.place(clock: clock, foot: runner.foot, shielded: runner.isShielded(at: ms), art: effectArt,
-                       plateTop: runnerActor.namePlateTop + camera.position.y, point: { CGPoint(x: (margin + $0.x) * s, y: worldH - $0.y * s) })
+                       plateTop: max(runnerActor.namePlateTop, runnerActor.emoteFrame?.maxY ?? 0) + camera.position.y, point: { CGPoint(x: (margin + $0.x) * s, y: worldH - $0.y * s) })
         }
         rivals.place(course: course, side: s, margin: margin, worldH: worldH, ms: ms, clock: clock, reduceMotion: reduceMotion, context: context,
                      box: CGSize(width: Self.runnerBox.width, height: Self.runnerBox.height), starsWidth: Self.starsWidth, effectArt: effectArt,
