@@ -678,7 +678,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         let clock = Clock()
         let scene = PlazaRaceScene(course: course ?? plain(), art: try art(), stage: stage, nickname: "나", color: PlazaColor(hex: 0xFFFFFF),
                                    uptime: { clock.now }, reduceMotion: reduceMotion,
-                                   mode: .team(game: "g", round: round, seat: seat, players: players, stage: 1))
+                                   mode: .team(game: "g", round: round, seat: seat, players: players, stage: 1), me: "me")
         scene.backingOverride = 2
         scene.currentModifiers = { [] }
         scene.setCharacter(frames())
@@ -1280,6 +1280,23 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertEqual(r.scene.field, before)
         XCTAssertEqual(r.scene.runner.tile, me)
         XCTAssertFalse(r.scene.runner.isStunned(at: 500))
+    }
+
+    func testASignalAtAnUnknownTargetIsNotAimedAtMe() async throws {
+        let r = try teamRig()
+        let me = r.scene.runner.tile
+        let from = TilePoint(x: me.x, y: me.y - 1)
+        r.scene.setRivals([rival("a", seat: 1, at: from)])
+        r.frame(100)
+        r.scene.receive(signal(.tackle, at: from, target: "stranger", direction: .down, tiles: 2), from: "a")
+        r.scene.receive(signal(.hit, at: from, target: "stranger", direction: .down, tiles: 2), from: "a")
+        r.scene.receive(signal(.overtake, at: from, target: "stranger"), from: "a")
+        r.frame(160)
+        XCTAssertNotEqual(r.scene.rivalActor("a")!.lungeOffset, .zero, "the sender still lunges")
+        r.run(from: 176, to: 900)
+        XCTAssertEqual(r.scene.runner.tile, me)
+        XCTAssertFalse(r.scene.runner.isStunned(at: 900))
+        XCTAssertTrue(try XCTUnwrap(r.scene.effects(nil)).bump.isHidden)
     }
 
     func testASignalFromAnotherRoundOrGameDoesNothing() async throws {

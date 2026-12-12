@@ -44,6 +44,8 @@ extension PlazaRace {
     /// Team: my C, V or Space, once each, for the teammate it hits.
     var onSignal: ((PlazaRaceSignal) -> Void)?
     private let mode: PlazaRaceMode
+    /// My member id: a signal is aimed at me only when it names it (team; solo has none).
+    private let me: String
     private var rivals: PlazaRaceRivals!
     /// The tiles from which the finish can be reached, computed once (R10); empty alone.
     private let finishable: Set<TilePoint>
@@ -100,8 +102,9 @@ extension PlazaRace {
     private var worldH: CGFloat = 0, backing: CGFloat = 1
 
     init(course: PlazaRaceCourse, art: PlazaRaceArt, stage: any PlazaStage, nickname: String, color: PlazaColor,
-         uptime: @escaping () -> TimeInterval, reduceMotion: Bool, mode: PlazaRaceMode = .solo) {
+         uptime: @escaping () -> TimeInterval, reduceMotion: Bool, mode: PlazaRaceMode = .solo, me: String = "") {
         self.mode = mode
+        self.me = me
         if case .team = mode { finishable = course.finishable() } else { finishable = [] }
         self.course = course
         self.art = art
@@ -391,29 +394,33 @@ extension PlazaRace {
         onSignal?(signal)
     }
 
-    /// Team: a teammate's move. One aimed at me is judged here (a hit when it arrives); one aimed at another runner is only drawn. A
-    /// target that is no rival of mine is me. Moves of another game or round, and anything heard while my window is hidden, do nothing.
+    /// Team: a teammate's move. One aimed at me (`signal.target == me`) is judged here (a hit when it arrives); one aimed at a known
+    /// rival is only drawn; one aimed at anyone else only makes the sender lunge. Moves of another game or round, and anything heard
+    /// while my window is hidden, do nothing.
     func receive(_ signal: PlazaRaceSignal, from sender: String) {
         guard case .team(let game, let round, _, _, _) = mode, shown, signal.game == game, signal.round == round,
               let target = signal.target, target != sender else { return }
         let ms = raceMilliseconds
         let known = field.rivals
         let from = known.first { $0.id == sender }
-        from.flatMap { _ in rivals.actor(sender) }?.lunge(toward: signal.action == .overtake ? .up : signal.direction ?? .up)
+        rivals.actor(sender)?.lunge(toward: signal.action == .overtake ? .up : signal.direction ?? .up)
         let victim = known.first { $0.id == target }
+        guard victim != nil || target == me else { return }
         let flight = PlazaRaceMoves.flightMs(signal, to: victim?.drawn ?? runner.bodyTile)
+        /// A move aimed at me, judged now: whether it took effect.
+        func judged() -> Bool {
+            PlazaRaceMoves.receive(signal, by: &runner, sender: (from.map { [$0.drawn, $0.tile] } ?? []) + [signal.tile],
+                                   course: course, field: field, finishable: finishable, ms: ms) != nil
+        }
         switch signal.action {
         case .tackle, .pull:
             if let victim {
                 rivals.effects(victim.id)?.showBump(from: clock)
-            } else if PlazaRaceMoves.receive(signal, by: &runner, sender: (from.map { [$0.drawn, $0.tile] } ?? []) + [signal.tile],
-                                             course: course, field: field, finishable: finishable, ms: ms) != nil {
+            } else if judged() {
                 myFx.showBump(from: clock)
             }
         case .overtake:
-            guard victim == nil else { return }
-            _ = PlazaRaceMoves.receive(signal, by: &runner, sender: (from.map { [$0.drawn, $0.tile] } ?? []) + [signal.tile],
-                                       course: course, field: field, finishable: finishable, ms: ms)
+            if victim == nil { _ = judged() }
         case .hit:
             let end = victim?.drawn ?? runner.bodyTile
             rivals.effects(sender)?.launch(from: signal.tile, to: end, duration: Double(flight) / 1000, at: clock)
