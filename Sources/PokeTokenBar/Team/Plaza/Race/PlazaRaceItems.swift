@@ -112,7 +112,8 @@ enum PlazaRaceItems {
     }
 
     /// An answer to my swap, taken when `sender` is in `bag.asked` and I have not finished: `sender` leaves `asked`, I am moved to
-    /// `s.tile` without protection, and a held swap is spent. False: ignored, nothing changes.
+    /// `s.tile` without protection, and a held swap is spent. It moves me even while shielded: the answer is to my own request (S5).
+    /// False: ignored, nothing changes.
     static func take(_ s: PlazaRaceSignal, from sender: String, by runner: inout PlazaRaceRunner, bag: inout PlazaRaceBag, ms: Int) -> Bool {
         guard s.action == .swapReply, runner.finishedAt == nil, bag.asked.contains(sender) else { return false }
         bag.asked.remove(sender)

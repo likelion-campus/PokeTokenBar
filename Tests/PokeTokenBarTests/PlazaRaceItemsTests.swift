@@ -285,14 +285,14 @@ final class PlazaRaceItemsTests: XCTestCase {
         init(_ list: [PC]) { pcs = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0) }) }
 
         /// `id` uses `item` at global `g`.
-        func use(_ id: String, _ item: PlazaRaceItem, at g: Int) {
+        func use(_ id: String, _ item: PlazaRaceItem, at g: Int, lag sendLag: Int? = nil) {
             var pc = pcs[id]!
             if case .send(let s) = PlazaRaceItems.use(item, game: "g", round: 1, me: pc.runner.tile, field: pc.field) {
                 if s.action == .swap {
                     pc.bag.asked.insert(s.target!)
                     pc.runner.hold(at: pc.ms(g))
                 }
-                for other in pcs.keys.sorted() where other != id { queue.append(Mail(at: g + lag, to: other, from: id, s: s)) }
+                for other in pcs.keys.sorted() where other != id { queue.append(Mail(at: g + (sendLag ?? lag), to: other, from: id, s: s)) }
             }
             pcs[id] = pc
         }
@@ -474,6 +474,47 @@ final class PlazaRaceItemsTests: XCTestCase {
         XCTAssertNotEqual(bb.runner.tile, start, "B walks again too")
     }
 
+    /// Both hold a swap and each sees the other ahead (a little old views). A at (5, 50), B at (8, 40) on a clock 5 s ahead.
+    private func mutualPair() -> Net {
+        var a = PC("A", at: tile(5, 50)), b = PC("B", at: tile(8, 40), offset: 5000)
+        a.bag.held = .swap
+        b.bag.held = .swap
+        seeing(&a, "B", at: tile(8, 40))
+        seeing(&b, "A", at: tile(5, 38))
+        return Net([a, b])
+    }
+
+    func testMutualSwapsWhereOneHoldHasEndedWhenTheOthersSwapLandsEndSwappedOnce() {
+        // A asks at 0 (holds to 1000); its swap lands on B at 700, inside B's hold (400...1400): refused.
+        // B's swap, sent at 400, lands on A at 1100, after A's hold: A answers and moves; B takes the answer.
+        let net = mutualPair()
+        net.use("A", .swap, at: 0, lag: 700)
+        net.use("B", .swap, at: 400, lag: 700)
+        net.deliver(upTo: 3000)
+        XCTAssertEqual(net.pcs["A"]!.runner.tile, tile(8, 40))
+        XCTAssertEqual(net.pcs["B"]!.runner.tile, tile(5, 50))
+        XCTAssertEqual(net.pcs["A"]!.bag.held, .swap, "A's own swap was never answered")
+        XCTAssertEqual(net.pcs["A"]!.bag.asked, ["B"])
+        XCTAssertNil(net.pcs["B"]!.bag.held, "B's swap was answered")
+        XCTAssertTrue(net.pcs["B"]!.bag.asked.isEmpty)
+        XCTAssertTrue(net.queue.isEmpty)
+    }
+
+    func testMutualSwapsWhereBothHoldsHaveEndedEachEndOnTheOthersTile() {
+        // Each swap lands after both holds (1100 > 1000): both answer, then both answers are taken.
+        let net = mutualPair()
+        net.use("A", .swap, at: 0, lag: 1100)
+        net.use("B", .swap, at: 0, lag: 1100)
+        net.deliver(upTo: 3000)
+        XCTAssertEqual(net.pcs["A"]!.runner.tile, tile(8, 40))
+        XCTAssertEqual(net.pcs["B"]!.runner.tile, tile(5, 50))
+        XCTAssertNil(net.pcs["A"]!.bag.held)
+        XCTAssertNil(net.pcs["B"]!.bag.held)
+        XCTAssertTrue(net.pcs["A"]!.bag.asked.isEmpty)
+        XCTAssertTrue(net.pcs["B"]!.bag.asked.isEmpty)
+        XCTAssertTrue(net.queue.isEmpty)
+    }
+
     func testAnAnswerFromSomeoneINeverAskedIsIgnored() {
         var a = PC("A", at: tile(5, 50))
         a.bag.held = .swap
@@ -527,7 +568,7 @@ final class PlazaRaceItemsTests: XCTestCase {
         net.queue.append(.init(at: 100, to: "beside", from: "T", s: signal(.roll, at: tile(5, 40))))
         net.deliver(upTo: 1000)
         for id in ["early", "late", "beside"] { var pc = net.pcs[id]!; pc.settle(from: 0, to: 1000); net.pcs[id] = pc }
-        // Row 45 is under the log's top 4 to 5 rows after it starts: early 100 + 667..., late 400 + 667...
+        // Row 45 is under the log's top 4 rows after it starts (about 667 ms): early from 767, late from 1067 on the harness clock.
         func knocked(_ id: String, _ g: Int) -> Bool { let pc = net.pcs[id]!; return pc.runner.isStunned(at: pc.ms(g)) }
         XCTAssertTrue(knocked("early", 1000))
         XCTAssertFalse(knocked("late", 1000), "its own clock has not brought the log down yet")
