@@ -511,6 +511,7 @@ extension PlazaRace {
             if item == .bigLog { drops.add(PlazaRaceHazards.bigLog(from: signal.tile, at: ms), mine: true) }
             bag.held = nil
             lastUse = (nil, item, clock)
+            lastUseLook = (myName, myColor)
             drawOnRivals(item, signal)   // I never receive my own broadcast
             onSignal?(signal)
         }
@@ -520,6 +521,7 @@ extension PlazaRace {
     /// my protection (spec §5.3).
     private func receiveItem(_ signal: PlazaRaceSignal, _ item: PlazaRaceItem, from sender: String, ms: Int) {
         lastUse = (sender, item, clock)
+        lastUseLook = rivals.look(sender)
         if item == .bigLog {
             drops.add(PlazaRaceHazards.bigLog(from: signal.tile, at: ms), mine: false)
             return
@@ -912,12 +914,13 @@ extension PlazaRace {
 
     /// How long "who → what" shows; the nobody-left notice shows `noticeShown`. The newer of the two replaces the older.
     static let bannerShown: TimeInterval = 2
+    /// The sender's name and colour, taken when its item arrived, so a rival that goes before the banner ends still shows it.
+    private var lastUseLook: (name: String, color: PlazaColor)?
 
     private func currentBanner() -> PlazaRaceBanner? {
         var shown: (at: TimeInterval, banner: PlazaRaceBanner)?
         if let use = lastUse, clock < use.at + Self.bannerShown {
-            let who = use.by.map { rivals.look($0) } ?? (myName, myColor)
-            if let who { shown = (use.at, .used(name: who.name, color: who.color, item: use.item)) }
+            if let who = lastUseLook { shown = (use.at, .used(name: who.name, color: who.color, item: use.item)) }
         }
         if let notice = lastNotice, clock < notice.until, notice.until - Self.noticeShown >= (shown?.at ?? -.infinity) { shown = (0, .nobody) }
         return shown?.banner

@@ -270,11 +270,11 @@ struct PlazaRaceEffectArt {
             gone.fx.detach()
         }
         entries = kept
-        names = Dictionary(rivals.map { ($0.id, ($0.nickname, $0.color)) }, uniquingKeysWith: { _, last in last })
+        for rival in rivals { names[rival.id] = (rival.nickname, rival.color) }   // never forgotten: a rival that left still has its banner
     }
 
     func setFrames(_ id: String, _ frames: PlazaCharacterFrames) { actor(id)?.setFrames(frames) }
-    /// A rival's nickname and name colour as the last `set` told them (nil: it is not here).
+    /// A rival's nickname and name colour as the last `set` that named it told them, even after it left (nil: never told).
     func look(_ id: String) -> (name: String, color: PlazaColor)? { names[id] }
     func actor(_ id: String) -> PlazaActor? { entries.first { $0.id == id }?.actor }
     func stars(_ id: String) -> PlazaRaceStars? { entries.first { $0.id == id }?.stars }

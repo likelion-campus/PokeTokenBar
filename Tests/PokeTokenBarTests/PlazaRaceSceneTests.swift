@@ -2063,6 +2063,34 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertNotNil(r.scene.hudTexts.banner, "the newer one runs its own two seconds")
     }
 
+    func testARivalThatLeftTheListStillGetsItsBanner() async throws {
+        let r = try bannerRig()
+        r.frame(500)
+        r.scene.setRivals([rival("b", seat: 2, at: TilePoint(x: 9, y: r.scene.runner.tile.y))])   // "a" is no longer listed
+        let me = r.scene.runner.tile
+        r.scene.receive(item(.timeBomb, at: TilePoint(x: 6, y: me.y - 20), naming: ["me"]), from: "a")
+        r.frame(516)
+        XCTAssertNotNil(r.scene.runner.bombFuseEnd, "the effect still lands")
+        XCTAssertEqual(r.scene.hudTexts.banner, .used(name: "a", color: PlazaColor(hex: 0xFFAA00), item: .timeBomb))
+        r.frame(2_400)
+        XCTAssertNotNil(r.scene.hudTexts.banner)
+        r.frame(2_600)
+        XCTAssertNil(r.scene.hudTexts.banner)
+    }
+
+    func testARivalDroppedAfterItsSignalKeepsTheBannerForTheFullTwoSeconds() async throws {
+        let r = try bannerRig()
+        r.frame(500)
+        r.scene.receive(item(.slow, at: TilePoint(x: 6, y: r.scene.runner.tile.y - 20), naming: ["b"]), from: "a")
+        r.scene.setRivals([rival("b", seat: 2, at: TilePoint(x: 9, y: r.scene.runner.tile.y))])
+        r.frame(516)
+        XCTAssertEqual(r.scene.hudTexts.banner, .used(name: "a", color: PlazaColor(hex: 0xFFAA00), item: .slow))
+        r.frame(2_400)
+        XCTAssertNotNil(r.scene.hudTexts.banner)
+        r.frame(2_600)
+        XCTAssertNil(r.scene.hudTexts.banner)
+    }
+
     func testTheNoticeShowsForOneSecond() async throws {
         let r = try bannerRig()
         r.scene.setRivals([])
