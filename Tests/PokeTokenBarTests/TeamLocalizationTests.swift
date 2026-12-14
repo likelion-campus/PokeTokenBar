@@ -33,6 +33,13 @@ final class TeamLocalizationTests: XCTestCase {
         XCTAssertEqual(l.plazaRaceResultMissing(name: "민수", total: 4), "민수 기록 없음 · 합 4")
     }
 
+    func testTheFlagGamesRulesAreTheSpecsThreeLines() {
+        let l = L(.ko)
+        XCTAssertEqual(l.plazaGameRules(.flags), ["마임맨이 든 깃발 순서를 기억해요", "← 청기 · → 백기 · 순서대로 똑같이 눌러요", "틀리거나 늦으면 탈락 · 마지막 한 명이 이겨요"])
+        XCTAssertEqual(l.plazaGameName(.flags), l.plazaFlagGameName)
+        XCTAssertEqual(l.plazaFlagWatching, "청기백기 진행 중")
+    }
+
     func testPlazaStrings() {
         let l = L(.ko)
         XCTAssertEqual(l.plazaOpen, "광장 열기"); XCTAssertEqual(l.plazaWindowTitle, "팀 광장")
