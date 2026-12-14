@@ -224,7 +224,7 @@ final class TeamHostilePeerTests: XCTestCase {
             PlazaRaceSignal(game: "g", round: 1, action: .tackle, target: "me", direction: .up, tiles: 1, tile: TilePoint(x: 1, y: PlazaRace.maxRows)),
             PlazaRaceSignal(game: "g", round: 1, action: .tackle, target: "me", direction: .up, tiles: 1000, tile: tile),
             PlazaRaceSignal(game: "g", round: 1, action: .tackle, target: "me", direction: nil, tiles: 1, tile: tile),
-            PlazaRaceSignal(game: "g", round: 1, action: .overtake, target: "me", direction: nil, tiles: 1000, tile: tile),
+            PlazaRaceSignal(game: "g", round: 1, action: .pull, target: "me", direction: .up, tiles: 1000, tile: tile),
             PlazaRaceSignal(game: "g", round: 1, action: .hit, target: nil, direction: .up, tiles: 1, tile: tile),
             PlazaRaceSignal(game: "", round: 1, action: .hit, target: "me", direction: .up, tiles: 1, tile: tile),
             PlazaRaceSignal(game: big, round: 1, action: .hit, target: "me", direction: .up, tiles: 1, tile: tile),
@@ -263,7 +263,7 @@ final class TeamHostilePeerTests: XCTestCase {
         var got = 0
         session.onRace = { _, _ in got += 1 }
         let peer = join("A")
-        let s = PlazaRaceSignal(game: "g", round: 1, action: .overtake, target: "me", direction: nil, tiles: nil, tile: TilePoint(x: 1, y: 1))
+        let s = PlazaRaceSignal(game: "g", round: 1, action: .tackle, target: "me", direction: .up, tiles: 1, tile: TilePoint(x: 1, y: 1))
         for _ in 0..<100 { say(.race(s), from: peer) }
         XCTAssertEqual(got, TeamSession.raceSignalBurst)
         clock = clock.addingTimeInterval(1)
@@ -271,12 +271,12 @@ final class TeamHostilePeerTests: XCTestCase {
         XCTAssertEqual(got, TeamSession.raceSignalBurst + TeamSession.raceSignalsPerSecond)
     }
 
-    /// C or V every 0.3 s plus Space every 3 s is about 4 a second; none of it may be dropped.
+    /// C or V every 0.3 s plus an item now and then is about 4 a second; none of it may be dropped.
     func testTheHonestMostRaceSignalsAllArrive() async {
         var got = 0
         session.onRace = { _, _ in got += 1 }
         let peer = join("A")
-        let s = PlazaRaceSignal(game: "g", round: 1, action: .overtake, target: "me", direction: nil, tiles: nil, tile: TilePoint(x: 1, y: 1))
+        let s = PlazaRaceSignal(game: "g", round: 1, action: .tackle, target: "me", direction: .up, tiles: 1, tile: TilePoint(x: 1, y: 1))
         for _ in 0..<40 {
             say(.race(s), from: peer)
             clock = clock.addingTimeInterval(0.25)

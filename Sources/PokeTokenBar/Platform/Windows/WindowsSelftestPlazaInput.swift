@@ -357,7 +357,7 @@ extension WindowsSelftest {
               + "plaza-obstacle-race.png written \(written) (FIXTURE colour blocks named Fixture 1..3, me with a big log item)")
 
         guard onCI else {
-            r.add("plaza.raceKeys", true, "skipped: real keys are injected on CI only; the PC checklist has the arrows, C, V, Space and Z on the course")
+            r.add("plaza.raceKeys", true, "skipped: real keys are injected on CI only; the PC checklist has the arrows, C, V, Z and Space on the course")
             return true
         }
         // The arrows, with the rivals ten rows ahead of me.
@@ -379,7 +379,7 @@ extension WindowsSelftest {
             arrowsOK = arrowsOK && ok
             arrowLog.append("\(name) \(tileText(from)) -> \(tileText(moved)), stopped \(tileText(stopped)) -> \(tileText(later)) \(ok ? "ok" : "FAIL")")
         }
-        // C, V, Space and Z, with Fixture 1 on the tile to my right.
+        // C, V, Space (the fixture's big log, then nothing), Z (jump) and Space (a big log again), with Fixture 1 on the tile to my right.
         let me = race.runner.tile
         race.setRivals([rival(1, TilePoint(x: me.x + 1, y: me.y)), rival(2, TilePoint(x: 0, y: me.y - 10)), rival(3, TilePoint(x: 13, y: me.y - 10))])
         await pumpFor(1.5)
@@ -391,15 +391,20 @@ extension WindowsSelftest {
         await pumpFor(0.4)
         await tap(PlazaKeyCode.v)
         await pumpFor(0.4)
+        await tap(PlazaKeyCode.space)   // the big log the screenshot gave me
+        await pumpFor(0.4)
+        await tap(PlazaKeyCode.space)   // no item now: nothing (Space overtook before the rework)
+        await pumpFor(0.4)
+        await tap(PlazaKeyCode.z)
+        let jumped = race.isAirborneForTesting()   // a jump lasts 0.36 s; tap returns 0.04 s after the release
+        await pumpFor(0.8)
+        race.giveItemForTesting(.bigLog)
         await tap(PlazaKeyCode.space)
         await pumpFor(0.4)
-        race.giveItemForTesting(.bigLog)
-        await tap(PlazaKeyCode.z)
-        await pumpFor(0.4)
-        let expected: [PlazaRaceSignal.Action] = [.tackle, .tackle, .hit, .overtake, .bigLog]
-        r.add("plaza.raceKeys", arrowsOK && actions == expected && race.heldItem == nil,
+        let expected: [PlazaRaceSignal.Action] = [.tackle, .tackle, .hit, .bigLog, .bigLog]
+        r.add("plaza.raceKeys", arrowsOK && jumped && actions == expected && race.heldItem == nil,
               "arrows (0.3 s hold, tiles before -> after, then while stopped): " + arrowLog.joined(separator: "; ")
-              + "; recorded actions \(actions.map(\.rawValue)) (expected \(expected.map(\.rawValue))), item left \(String(describing: race.heldItem)) (expected nil), "
+              + "; Z left the ground \(jumped) (expected true); recorded actions \(actions.map(\.rawValue)) (expected \(expected.map(\.rawValue))), item left \(String(describing: race.heldItem)) (expected nil), "
               + "Fixture 1 beside me at \(tileText(me))")
         return true
     }

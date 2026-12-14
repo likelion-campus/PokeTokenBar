@@ -174,6 +174,7 @@ struct PlazaRaceEffectArt {
             if var entry = entries.first(where: { $0.id == rival.id }) {
                 entry.actor.setName(rival.nickname, color: rival.color)
                 entry.told = told
+                if run?.jumping == true, entry.run?.jumping != true { entry.actor.jump() }
                 entry.run = run
                 entry.motion.moveTo(told)
                 if !entry.motion.isWalking { entry.motion.facing = run?.facing ?? entry.motion.facing }

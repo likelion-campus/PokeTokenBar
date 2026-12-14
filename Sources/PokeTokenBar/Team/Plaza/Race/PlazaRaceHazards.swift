@@ -10,7 +10,9 @@ extension PlazaRace {
 /// Where the moving hazards are, as functions of the time since the start (ms) alone, so every PC agrees.
 enum PlazaRaceHazards {
     struct LogRow: Equatable { var y: Double; var gap: Int }
-    enum Hit: Equatable { case log, ball(PlazaDirection) }
+    /// A wave of a hill: the hill's index in `course.logHills` and the wave's number.
+    struct LogWave: Hashable, Sendable { var hill: Int; var wave: Int }
+    enum Hit: Equatable { case log(hill: Int, wave: Int), ball(PlazaDirection) }
     /// A big log rolled by a runner: its top is on `row` at `start` (ms on my own clock).
     struct Roll: Equatable, Sendable { var start: Int; var row: Int; var columns: ClosedRange<Int> }
 
@@ -65,18 +67,25 @@ enum PlazaRaceHazards {
 
     // MARK: what they hit
 
-    /// What reached `tile` after `from` and up to `to`. Swept, so a slow frame lets nothing pass through a runner.
-    static func hit(_ course: PlazaRaceCourse, tile: TilePoint, from: Int, to: Int) -> Hit? {
+    /// Whether wave `w` has rolled off its hill by `ms`.
+    static func hasLeft(_ w: LogWave, course: PlazaRaceCourse, at ms: Int) -> Bool {
+        let hill = course.logHills[w.hill]
+        return ms >= hill.phase + PlazaRace.logEvery * w.wave + Int(ceil(Double(hill.rows.count) / PlazaRace.logSpeed * 1000))
+    }
+
+    /// What reached `tile` after `from` and up to `to`, apart from the waves in `skipping` (those a runner in the air cleared). Swept, so a
+    /// slow frame lets nothing pass through a runner.
+    static func hit(_ course: PlazaRaceCourse, tile: TilePoint, from: Int, to: Int, skipping: Set<LogWave> = []) -> Hit? {
         let lo = max(from + 1, 0)           // nothing moves before the start
         guard lo <= to else { return nil }
-        for hill in course.logHills where hill.rows.contains(tile.y) {
+        for (index, hill) in course.logHills.enumerated() where hill.rows.contains(tile.y) {
             let ages = ageSpan(from: Double(tile.y - hill.rows.lowerBound), to: Double(tile.y + 1 - hill.rows.lowerBound), speed: PlazaRace.logSpeed)
             let waves = waveRange(every: PlazaRace.logEvery, phase: hill.phase, ages: ages, lo: lo, hi: to)
-            let hitByAWave = waves.contains { w in
+            let byWave = waves.first { w in
                 let gap = hill.gaps[floorMod(w, hill.gaps.count)]
-                return !(gap..<gap + PlazaRace.logGap).contains(tile.x)
+                return !(gap..<gap + PlazaRace.logGap).contains(tile.x) && !skipping.contains(LogWave(hill: index, wave: w))
             }
-            if hitByAWave { return .log }
+            if let w = byWave { return .log(hill: index, wave: w) }
         }
         for cannon in course.cannons where cannon.tile.y == tile.y && cannon.tile != tile && (0..<PlazaRace.columns).contains(tile.x) {
             // The ball is in column `tile.x` while its centre is in [x, x + 1).

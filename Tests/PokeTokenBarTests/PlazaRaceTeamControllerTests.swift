@@ -453,7 +453,7 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         let race = try XCTUnwrap(w.c.raceScene)
         _ = await putBInFrontOfMe(w, race)
         race.giveItemForTesting(.slow)
-        race.stageKeyDown(key(PlazaKeyCode.z))
+        race.stageKeyDown(key(PlazaKeyCode.space))
         await settle()
         XCTAssertEqual(got.map(\.action), [.slow])
         let named = try XCTUnwrap(got.first?.targets)

@@ -4,6 +4,11 @@ import XCTest
 final class PlazaRaceHazardsTests: XCTestCase {
     private typealias H = PlazaRaceHazards
 
+    private func isLog(_ hit: H.Hit?) -> Bool {
+        if case .log? = hit { return true }
+        return false
+    }
+
     private func course(hills: [PlazaRaceCourse.LogHill] = [], cannons: [PlazaRaceCourse.Cannon] = [],
                         gates: [PlazaRaceCourse.Gate] = []) -> PlazaRaceCourse {
         var c = PlazaRaceCourse.bare(floors: [.grass, .dirt, .stone, .brick, .ice])
@@ -39,7 +44,7 @@ final class PlazaRaceHazardsTests: XCTestCase {
         let c = course(hills: [hill()])
         for x in 0..<PlazaRace.columns {
             let hit = H.hit(c, tile: TilePoint(x: x, y: 10), from: -1, to: 0)
-            XCTAssertEqual(hit, (3...7).contains(x) ? nil : .log, "column \(x)")
+            XCTAssertEqual(isLog(hit), !(3...7).contains(x), "column \(x)")
         }
     }
 
@@ -48,7 +53,7 @@ final class PlazaRaceHazardsTests: XCTestCase {
             let c = course(hills: [hill(gaps: Array(repeating: gap, count: 8))])
             let covered = Set(PlazaRaceCourse.logColumns(gap: gap).flatMap { $0..<$0 + PlazaRace.logWidth })
             for x in 0..<PlazaRace.columns {
-                let hit = H.hit(c, tile: TilePoint(x: x, y: 10), from: -1, to: 0) == .log
+                let hit = isLog(H.hit(c, tile: TilePoint(x: x, y: 10), from: -1, to: 0))
                 XCTAssertEqual(hit, covered.contains(x), "gap \(gap), column \(x)")
             }
         }
@@ -57,13 +62,27 @@ final class PlazaRaceHazardsTests: XCTestCase {
     func testALogAtTheExactEdgeOfARowHitsOnlyFromThatMillisecond() {
         let c = course(hills: [hill()])
         let tile = TilePoint(x: 0, y: 17)                               // the wave reaches row 17 at 7 / 3.5 s = 2000 ms
-        XCTAssertEqual(H.hit(c, tile: tile, from: 1999, to: 2000), .log)
+        XCTAssertTrue(isLog(H.hit(c, tile: tile, from: 1999, to: 2000)))
         XCTAssertNil(H.hit(c, tile: tile, from: 1998, to: 1999))
+    }
+
+    func testALogHitNamesItsHillAndWaveAndAClearedWaveIsSkipped() {
+        let c = course(hills: [hill(), hill(phase: 1500)])
+        let tile = TilePoint(x: 0, y: 17)
+        XCTAssertEqual(H.hit(c, tile: tile, from: 1999, to: 2000), .log(hill: 0, wave: 0))
+        XCTAssertEqual(H.hit(c, tile: tile, from: 3499, to: 3500), .log(hill: 1, wave: 0), "the second hill, entered 1500 ms later")
+        XCTAssertEqual(H.hit(c, tile: tile, from: 4999, to: 5000), .log(hill: 0, wave: 1))
+        let first = H.LogWave(hill: 0, wave: 0)
+        XCTAssertNil(H.hit(c, tile: tile, from: 1999, to: 2000, skipping: [first]), "a cleared wave hits no more")
+        XCTAssertEqual(H.hit(c, tile: tile, from: 1999, to: 3500, skipping: [first]), .log(hill: 1, wave: 0), "others still do")
+        XCTAssertTrue(H.hasLeft(first, course: c, at: 3715), "wave 0 of a 10..<23 hill has gone by 3715 ms")
+        XCTAssertFalse(H.hasLeft(first, course: c, at: 3714))
+        XCTAssertFalse(H.hasLeft(.init(hill: 0, wave: 1), course: c, at: 3715))
     }
 
     func testASlowFrameLetsNoLogThrough() {
         let c = course(hills: [hill()])
-        XCTAssertEqual(H.hit(c, tile: TilePoint(x: 0, y: 14), from: 0, to: 2000), .log)
+        XCTAssertTrue(isLog(H.hit(c, tile: TilePoint(x: 0, y: 14), from: 0, to: 2000)))
         XCTAssertNil(H.hit(c, tile: TilePoint(x: 0, y: 14), from: 1500, to: 2000))     // it was past by 1429 ms
         XCTAssertNil(H.hit(c, tile: TilePoint(x: 0, y: 9), from: 0, to: 9000))         // above the hill
         XCTAssertNil(H.hit(c, tile: TilePoint(x: 0, y: 23), from: 0, to: 9000))        // below it
@@ -72,21 +91,21 @@ final class PlazaRaceHazardsTests: XCTestCase {
     func testAWaveLeavingTheHillMidIntervalStillHitsItsLastRow() {
         let c = course(hills: [hill()])
         // Row 22 is entered at 3429 ms and left at 3715 ms.
-        XCTAssertEqual(H.hit(c, tile: TilePoint(x: 0, y: 22), from: 3500, to: 3800), .log)
+        XCTAssertTrue(isLog(H.hit(c, tile: TilePoint(x: 0, y: 22), from: 3500, to: 3800)))
         XCTAssertNil(H.hit(c, tile: TilePoint(x: 0, y: 22), from: 3714, to: 3800))
     }
 
     func testAnIntervalSpanningTwoWavesSeesTheSecond() {
         // Wave 0 left row 10 long ago; wave 1 is on it from 3000 to 3286 ms.
         let c = course(hills: [hill()])
-        XCTAssertEqual(H.hit(c, tile: TilePoint(x: 0, y: 10), from: 1000, to: 3100), .log)
+        XCTAssertTrue(isLog(H.hit(c, tile: TilePoint(x: 0, y: 10), from: 1000, to: 3100)))
         XCTAssertNil(H.hit(c, tile: TilePoint(x: 0, y: 10), from: 1000, to: 2999))
         XCTAssertNil(H.hit(c, tile: TilePoint(x: 0, y: 10), from: 3286, to: 5000))
     }
 
     func testAnIntervalStartingBeforeZeroCountsOnlyItsPartAfterZero() {
         let c = course(hills: [hill(phase: 1500)])                       // wave -1 is on row 15 from -71 to 214 ms
-        XCTAssertEqual(H.hit(c, tile: TilePoint(x: 0, y: 15), from: -5000, to: 10), .log)
+        XCTAssertTrue(isLog(H.hit(c, tile: TilePoint(x: 0, y: 15), from: -5000, to: 10)))
         // Wave -1 was on row 12 from -928 to -643 ms: before the start, so it must not count.
         XCTAssertNil(H.hit(c, tile: TilePoint(x: 0, y: 12), from: -5000, to: 10))
     }
@@ -124,7 +143,7 @@ final class PlazaRaceHazardsTests: XCTestCase {
 
     func testALogBeatsABall() {
         let c = course(hills: [hill()], cannons: [.init(tile: TilePoint(x: 0, y: 10), direction: .right, phase: 0)])
-        XCTAssertEqual(H.hit(c, tile: TilePoint(x: 8, y: 10), from: -1, to: 1100), .log)
+        XCTAssertTrue(isLog(H.hit(c, tile: TilePoint(x: 8, y: 10), from: -1, to: 1100)))
     }
 
     func testDoorsFollowTheirCycleAndWarn() {

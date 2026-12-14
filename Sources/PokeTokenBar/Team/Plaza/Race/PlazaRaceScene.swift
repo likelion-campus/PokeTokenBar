@@ -41,13 +41,13 @@ extension PlazaRace {
     var onAgain: ((_ newCourse: Bool) -> Void)?
     var onExit: (() -> Void)?                  // Esc
     var onCloseRequest: (() -> Void)?          // Cmd+W
-    /// Team: my run, at the first frame and whenever tile, facing, stunned, protected, away or finish change.
+    /// Team: my run, at the first frame and whenever tile, facing, stunned, jumping, protected, away or finish change.
     var onRun: ((PlazaRaceRun) -> Void)?
     /// Team: Enter or keypad Enter.
     var onChat: (() -> Void)?
     /// Team: Space or Esc while the final board shows.
     var onCloseResult: (() -> Void)?
-    /// Team: my C, V, Space and Z (an item), once each.
+    /// Team: my C, V and Space (an item), once each.
     var onSignal: ((PlazaRaceSignal) -> Void)?
     /// The item dice: 0..<100 (S20). Only my PC decides my box, so tests may replace it.
     var drawRoll: () -> Int = { Int.random(in: 0..<100) }
@@ -61,6 +61,7 @@ extension PlazaRace {
     var lastNotice: (text: String, until: TimeInterval)?
     static let noticeShown: TimeInterval = 1
     func giveItemForTesting(_ item: PlazaRaceItem) { bag.held = item }
+    func isAirborneForTesting() -> Bool { runner.isAirborne(at: raceMilliseconds) }
     private let mode: PlazaRaceMode
     /// My member id: a signal is aimed at me only when it names it (team; solo has none).
     private let me: String
@@ -300,6 +301,7 @@ extension PlazaRace {
         guard case .team(let game, let round, _, _, _) = mode, let onRun else { return }
         let run = PlazaRaceRun(game: game, round: round, tile: runner.tile, facing: runner.facing,
                                stunned: runner.isStunned(at: ms) ? true : nil,
+                               jumping: runner.isAirborne(at: ms) ? true : nil,
                                protected: runner.isProtected(at: ms) ? true : nil,
                                away: shown ? nil : true, finishMs: runner.finishedAt)
         guard run != lastReported else { return }
@@ -368,11 +370,12 @@ extension PlazaRace {
             else if e.keyCode == PlazaKeyCode.returnKey || e.keyCode == PlazaKeyCode.keypadEnter { onChat?() }
             else if e.keyCode == PlazaKeyCode.c { pressC() }
             else if e.keyCode == PlazaKeyCode.v { pressV() }
-            else if e.keyCode == PlazaKeyCode.space { pressSpace() }
-            else if e.keyCode == PlazaKeyCode.z { pressItem() }
+            else if e.keyCode == PlazaKeyCode.space { pressItem() }
+            else if e.keyCode == PlazaKeyCode.z { pressJump() }
             return
         }
         switch e.keyCode {
+        case PlazaKeyCode.z where !command: pressJump()
         case PlazaKeyCode.w where command: onCloseRequest?()
         case PlazaKeyCode.space where !command: onAgain?(false)
         case PlazaKeyCode.n where !command: onAgain?(true)
@@ -468,14 +471,11 @@ extension PlazaRace {
         }
     }
 
-    private func pressSpace() {
+    /// Z: jump (the plaza's key). Works from my start to my finish, in the water or not; a board or a hidden window stops it.
+    private func pressJump() {
         let ms = raceMilliseconds
-        guard mayAct(ms), runner.canOvertake(at: ms), !inSoftGround, case .team(let game, let round, _, _, _) = mode,
-              let signal = PlazaRaceMoves.overtake(game: game, round: round, me: runner.bodyTile, facing: runner.facing, field: field, course: course, ms: ms)
-        else { return }
-        runnerActor.lunge(toward: .up)
-        runner.overtake(at: ms)
-        onSignal?(signal)
+        guard shown, board == nil, ms >= 0, runner.jump(at: ms) else { return }
+        runnerActor.jump()
     }
 
     /// A box under my body opens while I hold nothing (S14): the row's crates dim and the item's name shows.
@@ -492,7 +492,7 @@ extension PlazaRace {
         myFx.showPicked(item, from: clock)
     }
 
-    /// The item key (Z for now) uses the held item, always: it goes to every rival still running, or says nobody is left and keeps the
+    /// The item key (Space) uses the held item, always: it goes to every rival still running, or says nobody is left and keeps the
     /// item. The big log always goes (rework spec §5.4).
     func pressItem() {
         let ms = raceMilliseconds
@@ -557,7 +557,7 @@ extension PlazaRace {
         guard let target = signal.target, target != sender else { return }
         let known = field.rivals
         let from = known.first { $0.id == sender }
-        rivals.actor(sender)?.lunge(toward: signal.action == .overtake ? .up : signal.direction ?? .up)
+        rivals.actor(sender)?.lunge(toward: signal.direction ?? .up)
         let victim = known.first { $0.id == target }
         guard victim != nil || target == me else { return }
         let flight = PlazaRaceMoves.flightMs(signal, to: victim?.drawn ?? runner.bodyTile)
@@ -573,8 +573,6 @@ extension PlazaRace {
             } else if judged() {
                 myFx.showBump(from: clock)
             }
-        case .overtake:
-            if victim == nil { _ = judged() }
         case .bigLog, .timeBomb, .gather, .slow, .blackout:
             break   // handled above
         case .hit:

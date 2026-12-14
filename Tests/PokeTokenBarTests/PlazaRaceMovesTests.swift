@@ -65,34 +65,6 @@ final class PlazaRaceMovesTests: XCTestCase {
         XCTAssertEqual(door?.shot.endTile, tile(2, 38))
     }
 
-    func testAnOvertakePicksAheadThenFacingThenLeftThenRight() {
-        let c = bare()
-        func pick(_ f: PlazaRaceField, facing: PlazaDirection = .up) -> String? {
-            PlazaRaceMoves.overtake(game: "g", round: 1, me: tile(5, 40), facing: facing, field: f, course: c, ms: 0)?.target
-        }
-        let ahead = rival("ahead", 5, 39), left = rival("left", 4, 40), right = rival("right", 6, 40)
-        XCTAssertEqual(pick(field(right, left, ahead), facing: .right), "ahead")
-        XCTAssertEqual(pick(field(right, left), facing: .right), "right")
-        XCTAssertEqual(pick(field(right, left), facing: .left), "left")
-        XCTAssertEqual(pick(field(right, left), facing: .up), "left")
-        XCTAssertEqual(pick(field(right), facing: .up), "right")
-        XCTAssertNil(pick(field(), facing: .up))
-    }
-
-    func testNoOvertakeWhenAheadIsBlockedClosedOrTakenBySomeoneElse() {
-        var c = bare()
-        let side = field(rival("r", 6, 40))
-        XCTAssertNotNil(PlazaRaceMoves.overtake(game: "g", round: 1, me: tile(5, 40), facing: .up, field: side, course: c, ms: 0))
-        c.rocks = [tile(5, 39)]
-        XCTAssertNil(PlazaRaceMoves.overtake(game: "g", round: 1, me: tile(5, 40), facing: .up, field: side, course: c, ms: 0))
-        var d = bare()
-        closedGate(&d, row: 39)
-        XCTAssertNil(PlazaRaceMoves.overtake(game: "g", round: 1, me: tile(2, 40), facing: .up, field: field(rival("r", 3, 40)), course: d, ms: 0))
-        // someone else on the tile ahead (protected, so not a target)
-        let taken = field(rival("r", 6, 40), rival("p", 5, 39, protected: true))
-        XCTAssertNil(PlazaRaceMoves.overtake(game: "g", round: 1, me: tile(5, 40), facing: .up, field: taken, course: bare(), ms: 0))
-    }
-
     func testASignalOutOfBoundsIsDropped() {
         let ok = PlazaRaceSignal(game: "g", round: 1, action: .tackle, target: "a", direction: .up, tiles: 2, tile: tile(5, 40))
         XCTAssertEqual(PlazaRaceSignal.accepted(ok), ok)
@@ -109,11 +81,15 @@ final class PlazaRaceMovesTests: XCTestCase {
             bad.append(s)
         }
         for s in bad { XCTAssertNil(PlazaRaceSignal.accepted(s), "\(s)") }
-        let over = PlazaRaceSignal(game: "g", round: 1, action: .overtake, target: "a", direction: nil, tiles: nil, tile: tile(13, 93))
-        XCTAssertEqual(PlazaRaceSignal.accepted(over), over)
-        var noTarget = over
-        noTarget.target = nil
-        XCTAssertNil(PlazaRaceSignal.accepted(noTarget))
+        let far = PlazaRaceSignal(game: "g", round: 1, action: .tackle, target: "a", direction: .up, tiles: 1, tile: tile(13, PlazaRace.maxRows - 1))
+        XCTAssertEqual(PlazaRaceSignal.accepted(far), far, "the longest course's last row")
+    }
+
+    /// Space is the item key now: an "overtake" from an older app is no action here, so the wire skips the frame like any unknown value.
+    func testNoOvertakeActionExistsAndAnOldOvertakeFrameDoesNotDecode() {
+        XCTAssertNil(PlazaRaceSignal.Action(rawValue: "overtake"))
+        let json = #"{"game":"g","round":1,"action":"overtake","target":"a","tile":{"x":5,"y":40}}"#
+        XCTAssertThrowsError(try JSONDecoder().decode(PlazaRaceSignal.self, from: Data(json.utf8)))
     }
 
     func testAnItemSignalNeedsWhatItsActionNeeds() {
@@ -131,27 +107,6 @@ final class PlazaRaceMovesTests: XCTestCase {
             + aimed.flatMap({ [item($0), item($0, targets: []), item($0, targets: ids(PlazaRace.maxPlayers)),
                                item($0, targets: ["a", ""]), item($0, targets: ["a", long]), item($0, targets: ids(1), tiles: 0)] }) {
             XCTAssertNil(PlazaRaceSignal.accepted(bad), "\(bad)")
-        }
-    }
-
-    func testAFinishedOrAwayRivalAheadDoesNotStopAnOvertake() {
-        let beside = rival("r", 6, 40)
-        var away = rival("w", 5, 39)
-        away.away = true
-        for other in [rival("f", 5, 39, finishMs: 9000), away] {
-            let s = PlazaRaceMoves.overtake(game: "g", round: 1, me: tile(5, 40), facing: .up, field: field(beside, other), course: bare(), ms: 0)
-            XCTAssertEqual(s?.target, "r", other.id)
-        }
-    }
-
-    func testARivalToldOrDrawnOnTheTileAheadStopsAnOvertake() {
-        let beside = rival("r", 6, 40)
-        var toldAhead = rival("t", 5, 39)
-        toldAhead.drawn = tile(2, 30)
-        var drawnAhead = rival("d", 5, 30, protected: true)   // an unprotected one drawn ahead would itself be the target
-        drawnAhead.drawn = tile(5, 39)
-        for other in [toldAhead, drawnAhead] {
-            XCTAssertNil(PlazaRaceMoves.overtake(game: "g", round: 1, me: tile(5, 40), facing: .up, field: field(beside, other), course: bare(), ms: 0), other.id)
         }
     }
 
@@ -304,89 +259,6 @@ final class PlazaRaceMovesTests: XCTestCase {
         XCTAssertEqual(PlazaRaceMoves.land(hit, on: &pc.runner, course: c, ms: 1500), .bump(.down, tiles: 2))
     }
 
-    func testAnOvertakePullsTheTargetBehindTheOldTileOrOntoItWhenBehindIsTaken() {
-        let old = tile(5, 41), behind = tile(5, 42)
-        for target in [tile(5, 40), tile(4, 41), tile(6, 41)] {   // ahead, left, right of the overtaker
-            var free = PC("me", at: target, course: bare())
-            free.seen["a"] = old
-            XCTAssertEqual(free.receive(sig(.overtake, at: old), from: "a", ms: 1000), .overtaken(to: behind), "\(target)")
-            XCTAssertEqual(free.runner.tile, behind)
-            var taken = PC("me", at: target, course: bare())
-            taken.seen = ["a": old, "b": behind]
-            XCTAssertEqual(taken.receive(sig(.overtake, at: old), from: "a", ms: 1000), .overtaken(to: old), "\(target)")
-            XCTAssertEqual(taken.runner.tile, old)
-            var rock = bare()
-            rock.rocks = [behind]
-            var walled = PC("me", at: target, course: rock)
-            walled.seen["a"] = old
-            XCTAssertEqual(walled.receive(sig(.overtake, at: old), from: "a", ms: 1000), .overtaken(to: old), "\(target)")
-            var shut = bare()
-            closedGate(&shut, row: 42)
-            var door = PC("me", at: target, course: shut)
-            door.seen["a"] = old
-            XCTAssertEqual(door.receive(sig(.overtake, at: old), from: "a", ms: 1000), .overtaken(to: old), "\(target)")
-        }
-        // Too far: the overtaker is 4 tiles from me on my screen and in its own signal.
-        var far = PC("me", at: tile(5, 40), course: bare())
-        far.seen["a"] = tile(5, 44)
-        XCTAssertNil(far.receive(sig(.overtake, at: tile(5, 44)), from: "a", ms: 1000))
-        var edge = PC("me", at: tile(5, 40), course: bare())
-        edge.seen["a"] = tile(5, 43)   // 3 = 1 + slack
-        XCTAssertNotNil(edge.receive(sig(.overtake, at: tile(5, 43)), from: "a", ms: 1000))
-    }
-
-    func testAnOvertakeNeverPutsTheTargetOnATileThatCannotReachTheFinish() {
-        let c = PlazaRaceTestCourses.iceTrap(), y = PlazaRaceTestCourses.iceTrapRow(c)
-        // The overtaker's old tile sits on a rock only to put the tile behind it inside the pocket.
-        let pocket = tile(0, y), old = tile(0, y - 1)
-        var pc = PC("me", at: tile(1, y - 1), course: c)
-        XCTAssertFalse(pc.finishable.contains(pocket))
-        pc.seen["a"] = old
-        XCTAssertEqual(pc.receive(sig(.overtake, at: old), from: "a", ms: 1000), .overtaken(to: old))
-        XCTAssertEqual(pc.runner.tile, old)
-    }
-
-    func testARefusedOvertakeLeavesTheOvertakerOneTileAhead() {
-        let c = bare()
-        var a = PC("a", at: tile(5, 41), course: c)
-        a.runner.overtake(at: 1000)
-        // b is protected (just knocked), so b's PC ignores the signal
-        var b = PC("b", at: tile(5, 40), course: c)
-        _ = b.receive(sig(.tackle, at: tile(5, 40), dir: .up, tiles: 1), from: "a", ms: 900)   // seen["a"] is empty: only the signal's tile counts
-        b.seen["a"] = tile(5, 41)
-        XCTAssertNil(b.receive(sig(.overtake, at: tile(5, 41)), from: "a", ms: 1000))
-        a.settle(from: 1000, to: 1500)
-        XCTAssertEqual(a.runner.tile, tile(5, 40))
-        XCTAssertFalse(a.runner.isProtected(at: 1500))
-    }
-
-    func testTheOvertakenCannotPayBackForOneAndAHalfSeconds() {
-        var pc = PC("me", at: tile(5, 40), course: bare())
-        pc.seen["a"] = tile(5, 41)
-        XCTAssertNotNil(pc.receive(sig(.overtake, at: tile(5, 41)), from: "a", ms: 1000))
-        XCTAssertFalse(pc.runner.canOvertake(at: 1200))    // stopped
-        XCTAssertFalse(pc.runner.canOvertake(at: 2499))    // locked
-        XCTAssertTrue(pc.runner.canOvertake(at: 2500))
-    }
-
-    func testTwoRunnersOvertakingEachOtherAtOnceBothEndBehindAndProtected() {
-        let c = bare()
-        var a = PC("a", at: tile(4, 41), course: c), b = PC("b", at: tile(5, 41), course: c)
-        a.seen["b"] = tile(5, 41)
-        b.seen["a"] = tile(4, 41)
-        let toB = sig(.overtake, at: tile(4, 41)), toA = sig(.overtake, at: tile(5, 41))
-        a.runner.overtake(at: 1000)
-        b.runner.overtake(at: 1000)
-        XCTAssertNotNil(a.receive(toA, from: "b", ms: 1010))
-        XCTAssertNotNil(b.receive(toB, from: "a", ms: 1010))
-        a.settle(from: 1010, to: 1500)
-        b.settle(from: 1010, to: 1500)
-        XCTAssertEqual(a.runner.tile, tile(5, 42))   // columns swapped, one row behind the start
-        XCTAssertEqual(b.runner.tile, tile(4, 42))
-        XCTAssertTrue(a.runner.isProtected(at: 3009))
-        XCTAssertTrue(b.runner.isProtected(at: 3009))
-    }
-
     func testTwoTacklesAtOnceKnockBothAndTheNextTwoSecondsAreProtected() {
         let c = bare()
         var a = PC("a", at: tile(4, 40), course: c), b = PC("b", at: tile(5, 40), course: c)
@@ -406,8 +278,7 @@ final class PlazaRaceMovesTests: XCTestCase {
 
     func testNothingLandsOnAProtectedOrFinishedRunnerOrBeforeTheStart() {
         let c = bare()
-        let all = [sig(.tackle, at: tile(5, 40), dir: .up, tiles: 1), sig(.pull, at: tile(5, 38), dir: .up, tiles: 1),
-                   sig(.overtake, at: tile(5, 41))]
+        let all = [sig(.tackle, at: tile(5, 40), dir: .up, tiles: 1), sig(.pull, at: tile(5, 38), dir: .up, tiles: 1)]
         var water = bare()
         water.pits = [tile(5, 39)]
         // protected: just knocked

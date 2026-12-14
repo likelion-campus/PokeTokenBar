@@ -2,7 +2,7 @@ import Foundation
 
 /// A teammate's move in the race, as it travels. The victim's PC judges it.
 struct PlazaRaceSignal: Codable, Equatable, Sendable {
-    enum Action: String, Codable, Sendable { case tackle, pull, hit, overtake, bigLog, timeBomb, gather, slow, blackout }
+    enum Action: String, Codable, Sendable { case tackle, pull, hit, bigLog, timeBomb, gather, slow, blackout }
     var game: String
     var round: Int
     var action: Action
@@ -27,8 +27,6 @@ struct PlazaRaceSignal: Codable, Equatable, Sendable {
         switch s.action {
         case .tackle, .pull, .hit:
             guard s.target != nil, s.direction != nil, let n = s.tiles, TeamEmote.pushTileRange.contains(n) else { return nil }
-        case .overtake:
-            guard s.target != nil else { return nil }
         case .timeBomb, .gather, .slow, .blackout:
             guard s.targets != nil else { return nil }
         case .bigLog:
@@ -39,7 +37,7 @@ struct PlazaRaceSignal: Codable, Equatable, Sendable {
     }
 }
 
-/// The sender's side of C, V and Space, built on the plaza's own targeting so the plaza and the race agree.
+/// The sender's side of C and V, built on the plaza's own targeting so the plaza and the race agree.
 enum PlazaRaceMoves {
     private static func signal(_ game: String, _ round: Int, _ action: PlazaRaceSignal.Action, me: TilePoint, target: String,
                                direction: PlazaDirection?, tiles: Int?) -> PlazaRaceSignal {
@@ -73,29 +71,14 @@ enum PlazaRaceMoves {
         guard case .actor(let id?, _) = shot.end else { return (nil, shot) }
         return (signal(game, round, .hit, me: me, target: id, direction: shot.direction, tiles: TeamEmote.pushTiles(stage)), shot)
     }
-
-    /// Space: step past the runner ahead (or beside me), who is pulled behind.
-    static func overtake(game: String, round: Int, me: TilePoint, facing: PlazaDirection, field: PlazaRaceField, course: PlazaRaceCourse, ms: Int)
-        -> PlazaRaceSignal? {
-        let ahead = PlazaWalker.offset(me, .up)
-        var order: [PlazaDirection] = [.up]
-        if facing == .left || facing == .right { order.append(facing) }
-        order += [.left, .right].filter { !order.contains($0) }
-        let targets = field.targets
-        guard let id = order.lazy.compactMap({ d in targets.first { $0.value.foot == PlazaWalker.offset(me, d) }?.key }).first,
-              !course.blocks(ahead), !PlazaRaceHazards.isClosedDoor(course, ahead, at: ms),
-              !field.rivals.contains(where: { $0.id != id && $0.finishMs == nil && !$0.away && ($0.tile == ahead || $0.drawn == ahead) })
-        else { return nil }
-        return signal(game, round, .overtake, me: me, target: id, direction: nil, tiles: nil)
-    }
 }
 
 // MARK: the victim's PC judges (spec §4)
 
 extension PlazaRaceMoves {
-    enum Effect: Equatable { case bump(PlazaDirection, tiles: Int), overtaken(to: TilePoint) }
+    enum Effect: Equatable { case bump(PlazaDirection, tiles: Int) }
 
-    /// Applies a tackle, pull or overtake aimed at me, or returns nil (ignored, or a hit, which lands later). `sender`: the sender's tiles on my
+    /// Applies a tackle or pull aimed at me, or returns nil (ignored, or a hit, which lands later). `sender`: the sender's tiles on my
     /// screen (drawn, last told) plus `signal.tile`. Ignored when I am finished or immune (protected), or before ms 0.
     static func receive(_ s: PlazaRaceSignal, by runner: inout PlazaRaceRunner, sender: [TilePoint], course: PlazaRaceCourse,
                         field: PlazaRaceField, finishable: Set<TilePoint>, ms: Int) -> Effect? {
@@ -120,15 +103,6 @@ extension PlazaRaceMoves {
                 }
             }
             return nil
-        case .overtake:
-            guard sender.contains(where: { abs($0.x - me.x) + abs($0.y - me.y) <= 1 + PlazaBomb.passSlack }) else { return nil }
-            // R10: behind the overtaker's old tile if it is free and can still reach the finish, otherwise onto the old tile.
-            let behind = PlazaWalker.offset(s.tile, .down)
-            let taken = field.blocking.subtracting(sender)
-            let free = !course.blocks(behind) && !PlazaRaceHazards.isClosedDoor(course, behind, at: ms) && !taken.contains(behind)
-            let to = free && finishable.contains(behind) ? behind : s.tile
-            runner.overtaken(to: to, at: ms)
-            return .overtaken(to: to)
         case .hit, .bigLog, .timeBomb, .gather, .slow, .blackout:
             return nil
         }

@@ -167,7 +167,7 @@ final class PlazaRaceItemsTests: XCTestCase {
         XCTAssertEqual(PlazaRaceSignal.Action.gather.item, .gather)
         XCTAssertEqual(PlazaRaceSignal.Action.slow.item, .slow)
         XCTAssertEqual(PlazaRaceSignal.Action.blackout.item, .blackout)
-        for a in [PlazaRaceSignal.Action.tackle, .pull, .hit, .overtake] { XCTAssertNil(a.item) }
+        for a in [PlazaRaceSignal.Action.tackle, .pull, .hit] { XCTAssertNil(a.item) }
     }
 
     // MARK: where a gather lands

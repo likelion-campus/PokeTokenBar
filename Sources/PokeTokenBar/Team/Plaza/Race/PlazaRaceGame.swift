@@ -37,6 +37,8 @@ struct PlazaRaceRun: Codable, Hashable, Sendable {
     var tile: TilePoint
     var facing: PlazaDirection
     var stunned: Bool?
+    /// In the air (a jump lasts `jumpTime`): rivals draw it too.
+    var jumping: Bool?
     var protected: Bool?
     /// My window is hidden: others neither bump into me nor target me.
     var away: Bool?

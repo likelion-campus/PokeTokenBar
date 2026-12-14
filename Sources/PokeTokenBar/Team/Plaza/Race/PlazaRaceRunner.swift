@@ -6,7 +6,8 @@ extension PlazaRace {
     static let maxFrame = 50, longGap = 1000                                                       // ms
     static let slowTime = 4000, timeBombFuse = 3000, timeBombUrgent = 1000, timeBombStun = 1500, gatherMin = 500, gatherMax = 1500   // ms
     static let slowFactor = 2.0, gatherSpeed = 60.0                                       // times as long a step; tiles a second
-    static let bumpStun = 1000, overtakeStun = 500, overtakeCooldown = 3000, overtakeLock = 1500, actionInterval = 300   // ms
+    static let bumpStun = 1000, actionInterval = 300   // ms
+    static let jumpTime = 360, jumpRest = 300           // ms: in the air (the plaza's jump, `PlazaActor.jumpDuration`), then before the next
 }
 
 /// One character on the course: walks, swims, slides on ice, is knocked about and finishes. Values only; the time is
@@ -26,10 +27,12 @@ struct PlazaRaceRunner: Sendable {
     private var knockLeft = 0
     /// The step under way ends on ice, so a slide follows it.
     private var stepsOntoIce = false
-    /// No overtake before this time: the cooldown after one's own, the lock after being overtaken.
-    private var overtakeFrom = PlazaRaceRunner.never
-    /// The tile an overtake steps onto though a runner stands on it, until that push ends.
-    private var passThrough: TilePoint?
+    /// The jump in the air from `jumpStart` for `jumpTime`; the next one may start `jumpRest` after the landing.
+    private var jumpStart = PlazaRaceRunner.never
+    /// Hill waves that reached me in the air: they never hit me, until they have left their hill.
+    private var cleared: Set<PlazaRaceHazards.LogWave> = []
+    /// Whether the body was in soft ground at the last `advance` (a swimmer does not jump).
+    private var swimming = false
     /// Slow ends at `slowedUntil`. A time bomb ticks until `bombEnd`; `blastedAt` is the fuse end of the last one that went off.
     private var slowedUntil = PlazaRaceRunner.never
     private var bombEnd: Int?
@@ -81,7 +84,17 @@ struct PlazaRaceRunner: Sendable {
     /// C and V (and the hazards) pass a protected runner by; items do not (rework spec §5.3).
     func isImmune(at ms: Int) -> Bool { ms < protectedUntil }
 
-    func canOvertake(at ms: Int) -> Bool { started && finishedAt == nil && !isStunned(at: ms) && ms >= overtakeFrom }
+    func isAirborne(at ms: Int) -> Bool { ms >= jumpStart && ms < jumpStart + PlazaRace.jumpTime }
+
+    /// A jump from `ms`: false, and nothing changes, while airborne, within `jumpRest` of the last landing, swimming, stunned, knocked,
+    /// gathered or finished. The walk goes on; only the logs of the hills and the big logs are cleared (see `advance`).
+    @discardableResult
+    mutating func jump(at ms: Int) -> Bool {
+        guard finishedAt == nil, !swimming, !isStunned(at: ms), !isGathering(at: ms), knockLeft == 0,
+              ms >= jumpStart + PlazaRace.jumpTime + PlazaRace.jumpRest else { return false }
+        jumpStart = ms
+        return true
+    }
 
     // MARK: teammates
 
@@ -96,29 +109,6 @@ struct PlazaRaceRunner: Sendable {
         guard finishedAt == nil else { return }
         knockLeft = 1
         walker.push(d, tiles: Self.pushTiles)
-    }
-
-    /// One tile up at `knockStep`, through whoever stands there.
-    mutating func overtake(at ms: Int) {
-        guard canOvertake(at: ms) else { return }
-        overtakeFrom = ms + PlazaRace.overtakeCooldown
-        passThrough = TilePoint(x: tile.x, y: tile.y - 1)
-        knockLeft = 1
-        walker.push(.up, tiles: Self.pushTiles)
-    }
-
-    /// Pulled behind an overtaker: stands on `t`, stops, is protected, and may not overtake for a while.
-    mutating func overtaken(to t: TilePoint, at ms: Int) {
-        guard finishedAt == nil else { return }
-        walker = PlazaWalker(tile: t, facing: walker.facing)
-        sent.removeAll()
-        inputCleared = true
-        knockLeft = 0
-        stepsOntoIce = false
-        passThrough = nil
-        stunnedUntil = ms + PlazaRace.overtakeStun
-        protectedUntil = ms + PlazaRace.protection
-        overtakeFrom = max(overtakeFrom, ms + PlazaRace.overtakeLock)
     }
 
     // MARK: items
@@ -148,7 +138,6 @@ struct PlazaRaceRunner: Sendable {
         inputCleared = true
         knockLeft = 0
         stepsOntoIce = false
-        passThrough = nil
     }
 
     static func gatherMs(from: TilePoint, to: TilePoint) -> Int {
@@ -210,6 +199,7 @@ struct PlazaRaceRunner: Sendable {
             t = end
         }
         if t == first { resume(at: first) }
+        swimming = isSwimming(course)
         guard finishedAt == nil else { return nil }
         guard !isGathering(at: to) else { return nil }   // nothing judges a runner on its slide, and it does not finish on it
         if bodyTile.y <= PlazaRace.finishLine {
@@ -220,12 +210,22 @@ struct PlazaRaceRunner: Sendable {
             return nil
         }
         explodeIfDue(at: to)
+        cleared = cleared.filter { !PlazaRaceHazards.hasLeft($0, course: course, at: to) }
         let lo = max(to - from > PlazaRace.longGap ? to - 1 : from, gatherEnd - 1)
+        // Contact is found as ever (no runner slips through a wave); what changes is that one in the air is cleared: no knock, and the
+        // wave or big log never hits me afterwards (rework spec §5.7). A ball is not jumpable.
+        let airborne = isAirborne(at: to)
         if let roll = PlazaRaceHazards.rollHit(course, tile: bodyTile, from: lo, to: to, rolls: rolls) {
-            knock(.down, tiles: PlazaRace.logKnock, stun: PlazaRace.logStun, at: to)
+            if !airborne { knock(.down, tiles: PlazaRace.logKnock, stun: PlazaRace.logStun, at: to) }
             return roll
         }
-        if let hit = PlazaRaceHazards.hit(course, tile: bodyTile, from: max(lo, protectedUntil - 1), to: to) {
+        let hitFrom = max(lo, protectedUntil - 1)
+        var hit = PlazaRaceHazards.hit(course, tile: bodyTile, from: hitFrom, to: to, skipping: cleared)
+        while airborne, case .log(let hill, let wave)? = hit {
+            cleared.insert(PlazaRaceHazards.LogWave(hill: hill, wave: wave))
+            hit = PlazaRaceHazards.hit(course, tile: bodyTile, from: hitFrom, to: to, skipping: cleared)
+        }
+        if let hit {
             switch hit {
             case .log: knock(.down, tiles: PlazaRace.logKnock, stun: PlazaRace.logStun, at: to)
             case .ball(let d): knock(d, tiles: PlazaRace.ballKnock, stun: PlazaRace.ballStun, at: to)
@@ -271,15 +271,15 @@ struct PlazaRaceRunner: Sendable {
         if mayWalk, !inSlide { for d in keys where !sent.contains(d) { sent.insert(d); walker.press(d) } }
         let done = finishedAt != nil
         var left = knockLeft, knocking = false
-        let pass = passThrough, slow = b < slowedUntil
-        func may(_ t: TilePoint, pushed: Bool = false) -> Bool {
-            !course.blocks(t) && (!others.contains(t) || (pushed && t == pass)) && !PlazaRaceHazards.isClosedDoor(course, t, at: b)
+        let slow = b < slowedUntil
+        func may(_ t: TilePoint) -> Bool {
+            !course.blocks(t) && !others.contains(t) && !PlazaRaceHazards.isClosedDoor(course, t, at: b)
         }
         walker.advance(by: Double(b - a) / 1000, canEnterFrom: { _, to in
             knocking = false
             return !done && may(to)
         }, canPushInto: { from, to in
-            guard !done, may(to, pushed: true) else { left = 0; return false }
+            guard !done, may(to) else { left = 0; return false }
             if left > 0 {
                 knocking = true
                 left = course.isSoft(to) ? 0 : left - 1   // a knock ends in the first soft tile
@@ -292,7 +292,6 @@ struct PlazaRaceRunner: Sendable {
             return Self.plainStep(from, to, course, speedUp) * (slow ? PlazaRace.slowFactor : 1)
         })
         knockLeft = left
-        if left == 0 { passThrough = nil }
         stepsOntoIce = false
         // A step onto ice goes on sliding the way it went; the push is asked again at each tile.
         if !done, let s = walker.currentStep, !walker.isSliding, course.floor(at: s.to) == .ice, !course.isSoft(s.to) {

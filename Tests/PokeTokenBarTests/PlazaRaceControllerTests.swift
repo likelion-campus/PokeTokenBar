@@ -585,10 +585,14 @@ final class PlazaRaceControllerTests: XCTestCase {
         hold(c, PlazaKeyCode.c, 0.05); pumpRace(c, 0.4)
         hold(c, PlazaKeyCode.c, 0.9, repeats: true); pumpRace(c, 0.4)
         hold(c, PlazaKeyCode.v, 0.05); pumpRace(c, 0.4)
-        hold(c, PlazaKeyCode.space, 0.05); pumpRace(c, 0.4)
+        hold(c, PlazaKeyCode.space, 0.05); pumpRace(c, 0.4)   // the fixture's big log
+        hold(c, PlazaKeyCode.space, 0.05); pumpRace(c, 0.4)   // no item now: nothing (Space overtook before the rework)
+        hold(c, PlazaKeyCode.z, 0.05)
+        XCTAssertTrue(race.isAirborneForTesting(), "Z jumps")
+        pumpRace(c, 0.8)
         race.giveItemForTesting(.bigLog)
-        hold(c, PlazaKeyCode.z, 0.05); pumpRace(c, 0.4)
-        XCTAssertEqual(actions, [.tackle, .tackle, .hit, .overtake, .bigLog], log.joined(separator: "; "))
+        hold(c, PlazaKeyCode.space, 0.05); pumpRace(c, 0.4)
+        XCTAssertEqual(actions, [.tackle, .tackle, .hit, .bigLog, .bigLog], log.joined(separator: "; "))
         XCTAssertNil(race.heldItem)
     }
 }

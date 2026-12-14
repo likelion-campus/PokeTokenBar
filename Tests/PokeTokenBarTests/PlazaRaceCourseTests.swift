@@ -59,7 +59,7 @@ final class PlazaRaceCourseTests: XCTestCase {
                 checkedLogs = true
                 for h in hills { XCTAssertEqual(c.logHills.filter { $0.rows == h.rows }.count, 1, "seed \(s): one log hill per section") }
                 XCTAssertEqual(c.logHills.count, 2, "seed \(s)")
-                for h in hills { XCTAssertTrue(tiles(h.rows).contains { H.hit(c, tile: $0, from: -1, to: 24_000) == .log }, "seed \(s): this hill's own logs") }
+                for h in hills { XCTAssertTrue(tiles(h.rows).contains { t in if case .log? = H.hit(c, tile: t, from: -1, to: 24_000) { return true } else { return false } }, "seed \(s): this hill's own logs") }
             }
             let cannonSections = c.sections.filter { $0.obstacles.contains(.cannon) }
             if cannonSections.count == 2 {

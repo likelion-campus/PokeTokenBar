@@ -53,7 +53,7 @@ struct PlazaRaceBag: Equatable, Sendable {
 }
 
 extension PlazaRaceSignal.Action {
-    /// The item an action uses; nil for C, V and Space.
+    /// The item an action uses; nil for C and V.
     var item: PlazaRaceItem? {
         switch self {
         case .bigLog: .bigLog
@@ -61,7 +61,7 @@ extension PlazaRaceSignal.Action {
         case .gather: .gather
         case .slow: .slow
         case .blackout: .blackout
-        case .tackle, .pull, .hit, .overtake: nil
+        case .tackle, .pull, .hit: nil
         }
     }
 }
