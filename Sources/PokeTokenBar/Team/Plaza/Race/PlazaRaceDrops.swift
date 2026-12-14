@@ -1,108 +1,66 @@
 import Foundation
 
-extension PlazaRace {
-    /// How long "펑!" shows after a bomb explodes (ms).
-    static let boomShown = 400
-    /// A bomb's fuse turns faster and pulses red in this last stretch (ms).
-    static let bombUrgent = 500
-}
-
-/// The rolled logs and bombs on my screen (S18): the values the runner is judged by and the fixed pools of sprites that show them.
-/// My own drops are drawn but never judged (S7); `dodged` is what the others dropped. Nothing here makes a node after `init`.
+/// The big logs on my screen (rework spec §5.2): the values the runner is judged by and the fixed pool of sprites that shows them.
+/// My own logs are drawn but never judged; `unspent` is what the others rolled and has not yet hit me (a log hits a runner once).
+/// Nothing here makes a node after `init`.
 @MainActor final class PlazaRaceDrops {
-    static let most = 16   // per kind: a 17th replaces the oldest, value and sprite
+    static let most = 16   // a 17th replaces the oldest, value and sprites
+    /// A big log is this many log pictures side by side, three columns each, the last one pulled back inside the lane.
+    static let piecesPerLog = 5
 
     private(set) var logSprites: [PlazaSprite]
-    private(set) var bombSprites: [PlazaSprite]
-    private let bombFrames: [PlazaTexture]
-    private var rolls: [(roll: PlazaRaceHazards.Roll, mine: Bool)] = []
-    private var bombs: [(bomb: PlazaRaceHazards.Bomb, mine: Bool)] = []
+    private var rolls: [(roll: PlazaRaceHazards.Roll, mine: Bool, spent: Bool)] = []
 
-    init(world: PlazaNode, log: PlazaTexture, bomb: [PlazaTexture]) {
-        bombFrames = bomb
-        func pool(_ texture: PlazaTexture?) -> [PlazaSprite] {
-            (0..<Self.most).map { _ in
-                let sprite = PlazaSprite()
-                sprite.texture = texture
-                sprite.anchorPoint = CGPoint(x: 0.5, y: 0)
-                sprite.isHidden = true
-                world.addChild(sprite)
-                return sprite
-            }
+    init(world: PlazaNode, log: PlazaTexture) {
+        logSprites = (0..<Self.most * Self.piecesPerLog).map { _ in
+            let sprite = PlazaSprite()
+            sprite.texture = log
+            sprite.anchorPoint = CGPoint(x: 0.5, y: 0)
+            sprite.isHidden = true
+            world.addChild(sprite)
+            return sprite
         }
-        logSprites = pool(log)
-        bombSprites = pool(bomb.first)
-        for sprite in bombSprites { sprite.color = PlazaColor(hex: 0xE8402A) }
     }
 
     func add(_ r: PlazaRaceHazards.Roll, mine: Bool) {
         if rolls.count == Self.most { rolls.removeFirst() }
-        rolls.append((r, mine))
+        rolls.append((r, mine, false))
     }
 
-    func add(_ b: PlazaRaceHazards.Bomb, mine: Bool) {
-        if bombs.count == Self.most { bombs.removeFirst() }
-        bombs.append((b, mine))
+    /// `r` has hit me: it does not hit me again. Only the first unspent copy of a roll that is not mine is spent.
+    func spend(_ r: PlazaRaceHazards.Roll) {
+        if let i = rolls.firstIndex(where: { !$0.mine && !$0.spent && $0.roll == r }) { rolls[i].spent = true }
     }
 
-    /// What others dropped: the only drops that judge me.
-    var dodged: PlazaRaceHazards.Drops {
-        PlazaRaceHazards.Drops(rolls: rolls.filter { !$0.mine }.map(\.roll), bombs: bombs.filter { !$0.mine }.map(\.bomb))
-    }
+    /// What others rolled and has not yet hit me: the only logs that judge me.
+    var unspent: [PlazaRaceHazards.Roll] { rolls.filter { !$0.mine && !$0.spent }.map(\.roll) }
 
-    /// Rolls past their end, bombs past the explosion and its "펑!".
+    /// Rolls past their end.
     func prune(at ms: Int, rows: Int) {
         rolls.removeAll { ms >= $0.roll.start && PlazaRaceHazards.rollY($0.roll, at: ms, rows: rows) == nil }
-        bombs.removeAll { ms >= $0.bomb.start + PlazaRace.bombFuse + PlazaRace.boomShown }
     }
 
     func clear() {
         rolls.removeAll()
-        bombs.removeAll()
-        for sprite in logSprites + bombSprites { sprite.isHidden = true }
+        for sprite in logSprites { sprite.isHidden = true }
     }
 
-    /// Puts each live drop on its sprite and hides the rest. `standLog` stands a log whose top is on a row (first column, row);
-    /// `standBomb` stands a sprite on a tile: one tile wide for the bomb, `boomSize` (points) for the word.
-    func place(at ms: Int, rows: Int, reduceMotion: Bool, boom: PlazaTexture?, boomSize: CGSize,
-               standLog: (PlazaSprite, Int, Double) -> Void, standBomb: (PlazaSprite, TilePoint, CGSize?) -> Void) {
+    /// The first columns of the pictures of one big log: 0, 3, 6, 9 and then 11 so the last picture stays inside the 14 columns.
+    static func pieceColumns(of roll: PlazaRaceHazards.Roll) -> [Int] {
+        let last = roll.columns.upperBound - PlazaRace.logWidth + 1
+        return (0..<piecesPerLog).map { min(roll.columns.lowerBound + $0 * PlazaRace.logWidth, last) }
+    }
+
+    /// Puts each live roll on its sprites and hides the rest. `standLog` stands one log picture whose top is on a row (first column, row).
+    func place(at ms: Int, rows: Int, standLog: (PlazaSprite, Int, Double) -> Void) {
         var used = 0
-        for entry in rolls where used < logSprites.count {
+        for entry in rolls where used + Self.piecesPerLog <= logSprites.count {
             guard let y = PlazaRaceHazards.rollY(entry.roll, at: ms, rows: rows) else { continue }
-            standLog(logSprites[used], entry.roll.columns.lowerBound, y)
-            used += 1
+            for column in Self.pieceColumns(of: entry.roll) {
+                standLog(logSprites[used], column, y)
+                used += 1
+            }
         }
         for sprite in logSprites[used...] { sprite.isHidden = true }
-        used = 0
-        for entry in bombs where used < bombSprites.count && !bombFrames.isEmpty {
-            let sprite = bombSprites[used], age = ms - entry.bomb.start
-            guard age >= 0, age < PlazaRace.bombFuse + PlazaRace.boomShown else { continue }
-            used += 1
-            sprite.setScale(1)
-            sprite.colorBlendFactor = 0
-            if age >= PlazaRace.bombFuse {
-                guard let boom else { used -= 1; continue }
-                sprite.texture = boom
-                standBomb(sprite, entry.bomb.tile, boomSize)
-                continue
-            }
-            let urgent = age >= PlazaRace.bombFuse - PlazaRace.bombUrgent
-            var swell: CGFloat = 1
-            if reduceMotion {
-                sprite.texture = bombFrames[0]
-            } else {
-                let seconds = Double(age) / 1000
-                let frame = Int(seconds / (urgent ? PlazaActor.bombUrgentFrameDuration : PlazaActor.bombFrameDuration)) % bombFrames.count
-                sprite.texture = bombFrames[frame]
-                if urgent {
-                    let pulse = abs(sin(seconds * PlazaActor.bombPulseRate))
-                    swell = 1 + 0.25 * pulse
-                    sprite.colorBlendFactor = 0.55 * pulse
-                }
-            }
-            standBomb(sprite, entry.bomb.tile, nil)
-            sprite.setScale(swell)   // after the size: assigning a size divides by the scale in force
-        }
-        for sprite in bombSprites[used...] { sprite.isHidden = true }
     }
 }

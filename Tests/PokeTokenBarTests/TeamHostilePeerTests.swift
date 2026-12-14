@@ -178,6 +178,8 @@ final class TeamHostilePeerTests: XCTestCase {
         let big = String(repeating: "x", count: TeamWire.maxFieldBytes + 1)
         for bad in [#"{"game":"g","round":0,"tile":{"x":1,"y":1},"facing":"up"}"#,
                     #"{"game":"g","round":\#(PlazaRace.rounds + 1),"tile":{"x":1,"y":1},"facing":"up"}"#,
+                    #"{"game":"g","round":2,"tile":{"x":1,"y":1},"facing":"up"}"#,
+                    #"{"game":"g","round":1,"tile":{"x":1,"y":1},"facing":"up","finishMs":180001}"#,
                     #"{"game":"g","round":1,"tile":{"x":-1,"y":1},"facing":"up"}"#,
                     #"{"game":"g","round":1,"tile":{"x":\#(PlazaRace.columns),"y":1},"facing":"up"}"#,
                     #"{"game":"g","round":1,"tile":{"x":1,"y":-1},"facing":"up"}"#,
@@ -196,6 +198,17 @@ final class TeamHostilePeerTests: XCTestCase {
         let ok = #"{"presence":{"_0":{"nickname":"x","character":{"speciesID":25,"isShiny":false,"speciesName":"P"},"inPlaza":true,"tile":{"x":7,"y":8},"facing":"left","isWalking":true,"gameRun":{"game":"g","round":1,"tile":{"x":1,"y":1},"facing":"up"}}}}"#
         say(try JSONDecoder().decode(TeamMessage.self, from: Data(ok.utf8)), from: peer)
         XCTAssertEqual(session.members["hostile"]?.gameRun?.round, 1)
+        let last = #"{"presence":{"_0":{"nickname":"x","character":{"speciesID":25,"isShiny":false,"speciesName":"P"},"inPlaza":true,"tile":{"x":7,"y":8},"facing":"left","isWalking":true,"gameRun":{"game":"g","round":1,"tile":{"x":1,"y":1},"facing":"up","finishMs":180000}}}}"#
+        say(try JSONDecoder().decode(TeamMessage.self, from: Data(last.utf8)), from: peer)
+        XCTAssertEqual(session.members["hostile"]?.gameRun?.finishMs, 180_000, "the full 150 s limit plus its slack is accepted")
+        XCTAssertEqual(PlazaRace.maxRows, 142, "8 + 8 x (13 + 3) + 6")
+        func run(y: Int) -> String {
+            #"{"presence":{"_0":{"nickname":"x","character":{"speciesID":25,"isShiny":false,"speciesName":"P"},"inPlaza":true,"tile":{"x":7,"y":8},"facing":"left","isWalking":true,"gameRun":{"game":"g","round":1,"tile":{"x":1,"y":\#(y)},"facing":"up"}}}}"#
+        }
+        say(try JSONDecoder().decode(TeamMessage.self, from: Data(run(y: 141).utf8)), from: peer)
+        XCTAssertEqual(session.members["hostile"]?.gameRun?.tile.y, 141, "the longest course's last row is accepted")
+        say(try JSONDecoder().decode(TeamMessage.self, from: Data(run(y: 142).utf8)), from: peer)
+        XCTAssertNil(session.members["hostile"]?.gameRun, "row 142 is dropped")
     }
 
     func testAnAbsurdRaceSignalIsDropped() async {
@@ -211,7 +224,7 @@ final class TeamHostilePeerTests: XCTestCase {
             PlazaRaceSignal(game: "g", round: 1, action: .tackle, target: "me", direction: .up, tiles: 1, tile: TilePoint(x: 1, y: PlazaRace.maxRows)),
             PlazaRaceSignal(game: "g", round: 1, action: .tackle, target: "me", direction: .up, tiles: 1000, tile: tile),
             PlazaRaceSignal(game: "g", round: 1, action: .tackle, target: "me", direction: nil, tiles: 1, tile: tile),
-            PlazaRaceSignal(game: "g", round: 1, action: .overtake, target: "me", direction: nil, tiles: 1000, tile: tile),
+            PlazaRaceSignal(game: "g", round: 1, action: .pull, target: "me", direction: .up, tiles: 1000, tile: tile),
             PlazaRaceSignal(game: "g", round: 1, action: .hit, target: nil, direction: .up, tiles: 1, tile: tile),
             PlazaRaceSignal(game: "", round: 1, action: .hit, target: "me", direction: .up, tiles: 1, tile: tile),
             PlazaRaceSignal(game: big, round: 1, action: .hit, target: "me", direction: .up, tiles: 1, tile: tile),
@@ -232,22 +245,25 @@ final class TeamHostilePeerTests: XCTestCase {
             PlazaRaceSignal(game: "g", round: 1, action: a, target: target, direction: nil, tiles: tiles, tile: TilePoint(x: 1, y: 1), targets: targets)
         }
         let big = String(repeating: "x", count: TeamWire.maxFieldBytes + 1)
-        let bad = [item(.blackout), item(.blackout, targets: []),
-                   item(.blackout, targets: (0..<PlazaRace.maxPlayers).map { "m\($0)" }),
-                   item(.blackout, targets: [""]), item(.blackout, targets: [big]),
-                   item(.swap), item(.swapReply), item(.roll, tiles: 4)]
+        let everyone = (0..<PlazaRace.maxPlayers).map { "m\($0)" }
+        var bad = [item(.bigLog, targets: ["me"]), item(.bigLog, tiles: 4)]
+        for action in [PlazaRaceSignal.Action.timeBomb, .gather, .slow, .blackout] {
+            bad += [item(action), item(action, targets: []), item(action, targets: everyone), item(action, targets: [""]),
+                    item(action, targets: [big])]
+        }
         for s in bad { say(.race(s), from: peer) }
         XCTAssertTrue(got.isEmpty)
-        let ok = item(.blackout, targets: ["me", "other"])
-        say(.race(ok), from: peer)
-        XCTAssertEqual(got, [ok])
+        clock = clock.addingTimeInterval(5)   // the bad ones used up the peer's signal bucket
+        let oks = [item(.bigLog)] + [PlazaRaceSignal.Action.timeBomb, .gather, .slow, .blackout].map { item($0, targets: ["me", "other"]) }
+        for ok in oks { say(.race(ok), from: peer) }
+        XCTAssertEqual(got, oks)
     }
 
     func testRaceSignalsOverTheRateAreDropped() async {
         var got = 0
         session.onRace = { _, _ in got += 1 }
         let peer = join("A")
-        let s = PlazaRaceSignal(game: "g", round: 1, action: .overtake, target: "me", direction: nil, tiles: nil, tile: TilePoint(x: 1, y: 1))
+        let s = PlazaRaceSignal(game: "g", round: 1, action: .tackle, target: "me", direction: .up, tiles: 1, tile: TilePoint(x: 1, y: 1))
         for _ in 0..<100 { say(.race(s), from: peer) }
         XCTAssertEqual(got, TeamSession.raceSignalBurst)
         clock = clock.addingTimeInterval(1)
@@ -255,12 +271,12 @@ final class TeamHostilePeerTests: XCTestCase {
         XCTAssertEqual(got, TeamSession.raceSignalBurst + TeamSession.raceSignalsPerSecond)
     }
 
-    /// C or V every 0.3 s plus Space every 3 s is about 4 a second; none of it may be dropped.
+    /// C or V every 0.3 s plus an item now and then is about 4 a second; none of it may be dropped.
     func testTheHonestMostRaceSignalsAllArrive() async {
         var got = 0
         session.onRace = { _, _ in got += 1 }
         let peer = join("A")
-        let s = PlazaRaceSignal(game: "g", round: 1, action: .overtake, target: "me", direction: nil, tiles: nil, tile: TilePoint(x: 1, y: 1))
+        let s = PlazaRaceSignal(game: "g", round: 1, action: .tackle, target: "me", direction: .up, tiles: 1, tile: TilePoint(x: 1, y: 1))
         for _ in 0..<40 {
             say(.race(s), from: peer)
             clock = clock.addingTimeInterval(0.25)

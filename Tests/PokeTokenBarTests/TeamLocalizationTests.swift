@@ -25,12 +25,17 @@ final class TeamLocalizationTests: XCTestCase {
 
     func testRaceItemStrings() {
         let l = L(.ko)
-        XCTAssertEqual(PlazaRaceItem.allCases.map { l.plazaRaceItemName($0) }, ["방패", "통나무 굴리기", "질주", "깜깜이", "폭탄", "자리 바꾸기"])
-        XCTAssertEqual(l.plazaRaceTeamHint, "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 아이템")
-        XCTAssertEqual(l.plazaRaceItemHint("폭탄"), "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 폭탄")
-        XCTAssertEqual(l.plazaGameRules(.race)[1], "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 아이템")
-        XCTAssertEqual(l.plazaRaceBoom, "펑!")
-        XCTAssertEqual(l.plazaRaceResultMissing(name: "민수", total: 4), "민수 기록 없음 · 합 4")
+        XCTAssertEqual(PlazaRaceItem.allCases.map { l.plazaRaceItemName($0) }, ["큰 통나무", "시한폭탄", "끌어당기기", "느림보", "깜깜이"])
+        XCTAssertEqual(l.plazaRaceNobodyLeft, "남은 사람이 없어요")
+        XCTAssertEqual(l.plazaRaceTeamHint, "Z 점프 · 상자를 밟으면 아이템")
+        XCTAssertEqual(l.plazaRaceItemHint("시한폭탄"), "Z 점프 · 스페이스 시한폭탄")
+        XCTAssertEqual(l.plazaRaceBannerTail("끌어당기기"), "→ 끌어당기기!")
+        XCTAssertEqual(l.plazaGameRules(.race), ["장애물을 피해 위로 달려요 · 코스는 매번 달라요", "Z로 통나무를 뛰어넘고, 상자의 아이템은 스페이스로 써요", "한 판 2분 · 먼저 도착하면 이겨요"])
+        XCTAssertEqual(l.plazaRaceStatus, "장애물 달리기 진행 중")
+        XCTAssertEqual(l.plazaRaceClock(time: "0:23"), "0:23")
+        XCTAssertEqual(l.plazaRaceLeft(seconds: 15), "15초 남음")
+        XCTAssertEqual(l.plazaRaceFinalLine(rank: 1, name: "민수", time: "1:01.0"), "1등 민수 1:01.0")
+        XCTAssertEqual(l.plazaRaceFinalLine(rank: 3, name: "민수", time: nil), "3등 민수 기록 없음")
     }
 
     func testPlazaStrings() {

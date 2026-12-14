@@ -3995,3 +3995,30 @@ Found before release by three independent read-only reviews (correctness, policy
 - **부류 스윕:** `Tests` 의 `sha256Hex(` 사용처를 훑었다. 연못 지도(`PlazaPondMapTests`)는 생성기가 아니라 고정된 지도 전체의 해시, 프리멀티플라이 표(`PlazaPremultiplyTests`)는 65,536쌍 전수, 나머지는 파일·이미지·설치 파일의 해시라 같은 부류의 얇은 고정값은 없었다.
 - **고침:** 캐시한 2,000개 코스의 글자 표현 해시를 이어 붙인 하나의 해시를 고정했다.
 - **영구 캡처:** `PlazaRaceCourseTests.testPinnedCourseDigest`. `draw(4)` → `draw(3)` 와 `>` → `>=` 를 각각 주입하면 실패하고 `testPinnedCourses` 는 통과한다. 시도 한도는 20·5 로 줄이면 실패하지만 40 은 이 2,000개에서 통과한다(그 한도에 닿는 코스가 없다).
+
+## 레이스 아이템이 조용히 안 써졌다: 테스트가 "대상이 없으면 남긴다"를 정답으로 고정했다 (2026-12-14, race-rework)
+- **증상:** v2.5.651 장애물 달리기에서 아이템 키를 눌러도 아무 일도 없고 아이템이 그대로 남는 경우가 잦았다. 써도 쓴 사람과 맞은 사람 모두 누가 무엇을 썼는지 볼 수 없어 오류처럼 보였다(팀의 첫날 피드백).
+- **직접 원인:** `PlazaRaceScene.pressZ` 가 `PlazaRaceItems.use` 의 `.keep` 이나 `mayAct` 거짓에서 아무 표시 없이 돌아갔다. 자리 바꾸기·폭탄·깜깜이는 앞선 사람이 없으면(같은 줄, 앞사람 도착, 앞사람 보호 중) `.keep` 이었고, 꼴찌가 70% 로 받는 아이템이라 받은 뒤 따라잡으면 쓸 수 없었다. 통나무·포탄에 맞아 멈춘 0.6~1.5초 동안은 키가 무시됐다. 폭탄은 1등이 달리면 맞을 수 없는 자리에 떨어졌다.
+- **왜 못 걸렀나 (테스트·리뷰 공백):** 테스트가 결함 자체를 정답으로 고정했다. `testZSendsRollBombAndBlackoutAndSpendsThemOrKeepsThemWithNoTarget` 는 "앞에 아무도 없으면 조용히 남긴다"를, `testABombStopsThoseWithinTwoTilesButTheShieldedAndTheLeaderCanRunAway` 는 "1등은 달아나면 피한다"를 확인했다. 상대는 `setRivals` 한 번으로 세워 둔 채였고(`pair()` 도 멈춰 세운다), 움직이는 경기에서 그 조건이 얼마나 자주 오는지, 쓴 사람과 맞은 사람이 무엇을 보는지는 어떤 테스트도 묻지 않았다. 원래 설계 3.6 과 아이템 계획이 "남는다"를 규칙으로 적어 리뷰도 그 규칙을 기준으로 삼았고, 사람이 해 보기 전(배포 당일)까지 빈도를 아무도 몰랐다.
+- **부류:** 받아들인 키를 규칙이 조용히 거절함(안내에 보이는 키가 아무 표시 없이 무시됨).
+- **부류 스윕:** `Team/Plaza/**` 의 키 처리(`PlazaWindowController` 의 `handle*Key`·`handleOverlayKey`·`gameAction`·표 조작, `PlazaGame.swift` 의 엔진 `.ignored` 길)에서 규칙이 거절하고 아무것도 보여 주지 않는 `return` 을 훑었다. 이 명세의 범위 밖은 고치지 않고 기록만 한다.
+
+  | 위치 | 거절하는 규칙 | 닿을 수 있나 | 사용자가 보는 것 |
+  |---|---|---|---|
+  | `PlazaGame.swift:1186-1189` `chooseChip` | 카운트다운, 내 쉼, 한 걸음에 두 번, 내 차례 아님, 칩 없이 넘기기 | 예 | 보임: 키는 내 차례에만 단추로 안내되고, 칩이 없으면 "칩이 없어요 · 곧 자동으로 가져가요" 줄이 뜬다(`PlazaChipView.swift:66-68`). 내 선택이 나간 뒤에는 단추가 사라진다 |
+  | `PlazaGame.swift:1017-1027` `ringBerry` | 잠금 1초(잘못 친 뒤), 같은 판의 오른 종 중복 | 예 | 보임: 잘못 친 뒤 잠금은 `wrong: berryLocked` 로 그려진다. 중복 종은 안 보이나 같은 소리의 되풀이다 |
+  | `PlazaGame.swift:1322-1325` `bidAuction` | 고르는 때 아님, 이미 낸 카드, 손에 없는 카드 | 예 | 보임: 낸 카드는 판에 놓이고 고를 수 없는 때에는 `canPlay` 가 거짓이라 선택 표시가 없다 |
+  | `PlazaWindowController.swift:3897` `moveAuctionSelection` | 내가 이미 냈거나 자리를 비움 | 예 | 안 보임: 화살표가 조용히 무시된다. 대신 선택 표시가 없고 비운 자리는 키가 복귀로 바뀐다 |
+  | `PlazaRaceRunner.swift:94` `jump(at:)`(레이스 Z, `PlazaRaceScene.pressJump` 이 부름) | 착지 뒤 0.3초 쉼, 헤엄, 멈춤, 밀려나는 중, 끌려오는 중, 도착 | 예 | 부분: 안내가 "Z 점프"를 보이는데, 헤엄·멈춤(별)·밀림·끌려옴·도착은 화면에 그대로 보여 이유가 읽히지만 착지 뒤 0.3초 쉼은 아무 표시 없이 키가 무시된다. **기록만** |
+  | `PlazaWindowController.swift:1563` `gameAction("join")` | 알은 참가하지 못함 | 카드가 알에게는 참가 단추 없이 "알은 걸을 수 없어 구경만 해요"와 닫기만 있어, Y 키만 닿는다 | 안 보임(키만): 단추가 없어 안내하는 키가 아니다 |
+  | `PlazaWindowController.swift:1558` `gameAction("join")` | 정원이 차면 참가 단추가 꺼짐 | 예 | 보임: 단추가 꺼져 있다. Y 키는 조용히 무시된다 |
+  | `PlazaWindowController.swift:1670` `tackle`(C) | 집중 중이거나 잠수한 상대, 내가 집중·잠수 중 | 예 | 부분: 멤버 메뉴는 그 줄을 빼 두고 "집중 중" 상태를 보이지만 C 키 길은 아무 표시 없이 돌아간다. **기록만** |
+  | `PlazaWindowController.swift:826` `handleJumpKey`(광장 Z) | 떠 있는 동안 다시 뜀 | 예 | 보임: 캐릭터가 공중에 있다 |
+  | `PlazaWindowController.swift:826` 곁의 `.dive` 길 | 미니게임 중 잠수 | 예 | 보임: `plazaGameNoDive` 배너가 뜬다(고쳐진 모양의 예) |
+  | `PlazaWindowController.swift:1187-1195` `handleInteractKey` | 겨눈 대상 없음 | 예 | 보임: 안내 줄이 대상을 따라 바뀐다(`onInteractionTargetChange`) |
+  | `PlazaWindowController.swift:617, 1673, 1730, 1819, 2020` 연타 제한(`emoteInterval`) | 너무 빠른 두 번째 | 예 | 안 보임: 말풍선 연타가 무시된다. 제한이 목적이라 의도된 거절이다 |
+
+  경기 안의 같은 모양(C·V·스페이스가 대상 없이 무시됨)은 이 개편에서 안내에서 빠졌고 키만 남았다(스펙 §4). 그 길은 레이스의 일이라 규칙으로 고쳤다. 나머지 표의 "안 보임"은 대부분 안내하지 않는 키이거나 의도된 거절이라 이번에는 고치지 않았다. 안내하는 키가 조용히 거절되는 곳은 둘이다: `moveAuctionSelection`(화살표를 "←→ 고르기"로 안내하지만 이미 냈거나 자리를 비웠으면 무시되고, 대신 선택 표시가 없어 이유는 읽힌다)과 레이스 Z 의 착지 뒤 0.3초 쉼(0.3초라 되풀이해 눌러도 곧 먹힌다). 둘 다 **기록만** 하고, C 키 길(위 표)과 함께 후속 검토 대상이다.
+- **고침:** 아이템 키는 언제나 무언가를 한다(스펙 §5.4): 멈춤·헤엄·뜀·끌려옴 중에도 쓰이고, 대상이 정말 없을 때만 "남은 사람이 없어요"가 1초 뜨고 아이템이 남는다. 큰 통나무는 대상이 없어도 굴러간다. 아이템은 나를 뺀 모두에게 닿고 맞은 지 2초의 보호를 무시한다. 누가 무엇을 썼는지 모두의 화면에 2초 뜬다.
+- **영구 캡처:** `PlazaRaceItemsTests.testTheBigLogAlwaysGoes`(대상이 없어도 큰 통나무는 간다), `PlazaRaceItemsTests.testNobodyOnlyWhenNoRivalIsLeft`(`.nobody` 는 나를 뺀 모두가 도착했거나 창을 가렸을 때만). 장면 쪽은 `PlazaRaceSceneTests.testTheItemKeyUsesTheItemWhenLevelWithTheLeader`, `…WhenTheRunnerAheadIsProtected`, `…WhileIAmStunned`, `…WhileISwim`, `…WhileIAmBeingGathered`, `…InTheAirMidJump`(옛 `mayAct` 길이 조용히 거절하던 자리마다 모든 아이템으로 시험), `testTheItemKeyKeepsTheItemAndSaysNobodyIsLeftWhenEveryRivalFinished`, 상대가 계속 달리는 두 장면(`movingPair`)의 `testTheItemKeyWorksBetweenTwoRunnersWhoBothKeepRunning`, `testATimeBombStopsARunnerWhoNeverStopsRunning`.
+- **규칙:** 안내에 나오는 키는 늘 답한다: 하거나, 왜 안 되는지 말한다. 규칙이 거절하는 길에는 거절을 보여 주는 표시가 있어야 하고, 테스트는 "거절한다"가 아니라 "그 조건이 얼마나 자주 오고 사용자가 무엇을 보는가"를 묻는다. 새 규칙이 거절하는 분기를 만들면 사용자가 보는 것을 먼저 정한다.

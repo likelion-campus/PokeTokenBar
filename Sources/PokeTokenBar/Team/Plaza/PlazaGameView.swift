@@ -106,9 +106,9 @@ struct PlazaGameView: Equatable {
         if kind == .race, phase != .recruiting {
             // A player sees the race itself; the plaza view holds the rings and the roster line a teammate who is not racing reads.
             var view = PlazaGameView()
-            guard s.endedAt == nil, let race = s.race else { return view }
+            guard s.endedAt == nil, s.race != nil else { return view }
             view.alive = playing.map { p in s.players.filter(p.contains) } ?? s.players
-            view.status = l.plazaRaceStatus(round: min(PlazaRace.rounds, race.marks.count + 1))
+            view.status = l.plazaRaceStatus
             return view
         }
         switch phase {
@@ -117,7 +117,7 @@ struct PlazaGameView: Equatable {
             let left = max(0, Int((s.opensAt + PlazaGame.recruitSeconds - t).rounded(.up)))
             var card = Card(title: l.plazaGameCardTitle(host: s.host == me ? nil : nick(s.host), game: game), lines: [])
             guard let kind, engine.joinableKind(s.kind) != nil else {
-                card.lines = [s.kind == PlazaGameKind.legacyChip ? l.plazaGameHostOutdatedNote : l.plazaGameUpdateNote]
+                card.lines = [s.kind == PlazaGameKind.legacyChip || s.kind == PlazaGameKind.legacyRace ? l.plazaGameHostOutdatedNote : l.plazaGameUpdateNote]
                 card.buttons = [Button(label: l.plazaGameButtonClose, action: "decline")]
                 view.card = card
                 break

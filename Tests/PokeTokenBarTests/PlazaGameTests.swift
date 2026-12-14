@@ -831,8 +831,8 @@ extension PlazaGameTests {
 
     func testEveryBuildJoinsARace() {
         var e = PlazaGameEngine(me: "b")
-        XCTAssertEqual(e.joinableKind("race"), .race)
-        let s = PlazaGameState(id: "a@1", kind: "race", host: "a", opensAt: t0.timeIntervalSince1970)
+        XCTAssertEqual(e.joinableKind("race2"), .race)   // the wire name since the rework, spec §8
+        let s = PlazaGameState(id: "a@1", kind: "race2", host: "a", opensAt: t0.timeIntervalSince1970)
         XCTAssertTrue(e.learn(s, now: at(1)))
         e.answer(join: true, now: at(2))
         XCTAssertEqual(e.joined, s.id)
@@ -843,13 +843,15 @@ extension PlazaGameTests {
         // The pre-launch rule, frozen: 5b8ea8f4 PlazaGame.swift:441-443 (a race is joinable only when unlocked, and nothing unlocks it
         // in a shipped build). Spec §8 and §10: the kind stays "race" on the wire; any later change to the course or movement numbers
         // needs a new kind (race2), because builds that read "race" must not be handed a course they cannot play.
+        // The rework did that (spec §8): the kind is now "race2", so v2.5.651 cannot join it either (it shows its update card).
         func preLaunchJoinable(_ raw: String) -> Bool { PlazaGameKind(rawValue: raw).map { $0 != .race } ?? false }
         var e = PlazaGameEngine(me: "a")
         XCTAssertTrue(e.open(.race, now: t0))
         let data = try? JSONEncoder().encode(e.state)
         let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
-        XCTAssertEqual(object?["kind"] as? String, "race")
+        XCTAssertEqual(object?["kind"] as? String, "race2")
         XCTAssertFalse(preLaunchJoinable("race"), "a pre-launch build shows the update card")
+        XCTAssertFalse(preLaunchJoinable("race2"), "so does v2.5.651, which does not know race2")
         XCTAssertTrue(preLaunchJoinable(PlazaGameKind.chip.rawValue), "the frozen rule still joins the other kinds")
     }
 
@@ -1009,7 +1011,7 @@ extension PlazaGameTests {
     // MARK: - Obstacle race payload
 
     private func raceState(players: Int = 3, _ edit: (inout PlazaRaceState) -> Void = { _ in }) -> PlazaGameState {
-        var s = PlazaGameState(id: "a@1", kind: "race", host: "p0", opensAt: 1_800_000_000)
+        var s = PlazaGameState(id: "a@1", kind: "race2", host: "p0", opensAt: 1_800_000_000)
         s.startsAt = 1_800_000_030
         s.players = (0..<players).map { "p\($0)" }
         var r = PlazaRaceState()
@@ -1043,7 +1045,7 @@ extension PlazaGameTests {
 
     func testARecruitingGameCarriesNoRacePayload() {
         let now = Date(timeIntervalSince1970: 1_800_000_010)
-        var s = PlazaGameState(id: "a@1", kind: "race", host: "p0", opensAt: 1_800_000_000)
+        var s = PlazaGameState(id: "a@1", kind: "race2", host: "p0", opensAt: 1_800_000_000)
         XCTAssertNotNil(PlazaGame.accepted(s, now: now))
         s.race = PlazaRaceState()
         XCTAssertNil(PlazaGame.accepted(s, now: now))
@@ -1066,10 +1068,10 @@ extension PlazaGameTests {
         XCTAssertNil(PlazaGame.accepted(onRace, now: now), "a berry payload on a race")
     }
 
-    func testThreeScoredRoundsWithoutTheEndAreRefused() {
+    func testTheScoredRoundWithoutTheEndIsRefused() {
         let now = Date(timeIntervalSince1970: 1_800_000_031)
         let row: [PlazaRaceMark?] = [PlazaRaceMark(ms: 1000, row: 7), nil]
-        var s = raceState(players: 2) { $0.marks = [row, row, row]; $0.step = 3 }
+        var s = raceState(players: 2) { $0.marks = [row]; $0.step = 1 }
         XCTAssertNil(PlazaGame.accepted(s, now: now))
         s.endedAt = 1_800_000_031
         XCTAssertNotNil(PlazaGame.accepted(s, now: now))

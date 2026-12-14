@@ -45,15 +45,6 @@ final class PlazaRaceFieldTests: XCTestCase {
         XCTAssertEqual(f.blocking.count, 2)   // protected runners still block
     }
 
-    func testShieldedRivalsAreNotTargets() {
-        var shield = rival("a", row: 40)
-        shield.shielded = true
-        let f = PlazaRaceField(rivals: [shield, rival("b", row: 41)])
-        XCTAssertEqual(Set(f.targets.keys), ["b"])
-        XCTAssertEqual(f.blocking.count, 2)   // a shield still blocks
-        XCTAssertEqual(f.rank(row: 41), 2)    // and still counts in rank
-    }
-
     func testFinishRankCountsKnownFasterTimes() {
         let f = PlazaRaceField(rivals: [rival("a", row: 3, finishMs: 30_000), rival("b", row: 3, finishMs: 50_000), rival("c", row: 40)])
         XCTAssertEqual(f.finishRank(ms: 40_000), 2)

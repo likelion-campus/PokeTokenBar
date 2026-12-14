@@ -4,23 +4,21 @@ extension PlazaRace {
     static let logEvery = 3000, logSpeed = 3.5, logGap = 5, logWidth = 3   // ms, tiles a second, columns, columns
     static let ballEvery = 2000, ballSpeed = 8.0
     static let doorEvery = 2500, doorWarning = 500
-    static let rollSpeed = 6.0, rollRows = 12, bombFuse = 2000, bombReach = 2   // tiles a second, rows, ms, tiles (Chebyshev)
+    static let rollSpeed = 6.0, rollRows = 12   // tiles a second, rows
 }
 
 /// Where the moving hazards are, as functions of the time since the start (ms) alone, so every PC agrees.
 enum PlazaRaceHazards {
     struct LogRow: Equatable { var y: Double; var gap: Int }
-    enum Hit: Equatable { case log, ball(PlazaDirection), bomb }
-    /// A log rolled by a runner: its top is on `row` at `start` (ms on my own clock).
+    /// A wave of a hill: the hill's index in `course.logHills` and the wave's number.
+    struct LogWave: Hashable, Sendable { var hill: Int; var wave: Int }
+    enum Hit: Equatable { case log(hill: Int, wave: Int), ball(PlazaDirection) }
+    /// A big log rolled by a runner: its top is on `row` at `start` (ms on my own clock).
     struct Roll: Equatable, Sendable { var start: Int; var row: Int; var columns: ClosedRange<Int> }
-    /// A bomb dropped on `tile` at `start`; it explodes at `start + bombFuse`.
-    struct Bomb: Equatable, Sendable { var start: Int; var tile: TilePoint }
-    struct Drops: Equatable, Sendable { var rolls: [Roll] = []; var bombs: [Bomb] = [] }
 
-    /// The log a runner on `tile` rolls at `ms`: the row below, three columns centred on its column, kept inside the lane.
-    static func roll(from tile: TilePoint, at ms: Int) -> Roll {
-        let low = min(max(tile.x - 1, 0), PlazaRace.columns - PlazaRace.logWidth)
-        return Roll(start: ms, row: tile.y + 1, columns: low...low + PlazaRace.logWidth - 1)
+    /// The big log a runner on `tile` rolls at `ms`: it leaves the row right behind free and covers the whole lane from two rows below.
+    static func bigLog(from tile: TilePoint, at ms: Int) -> Roll {
+        Roll(start: ms, row: tile.y + 2, columns: 0...PlazaRace.columns - 1)
     }
 
     /// A roll's top in rows, or nil before it starts, `rollRows` rows on, or past the course's `rows`.
@@ -69,22 +67,25 @@ enum PlazaRaceHazards {
 
     // MARK: what they hit
 
-    /// What reached `tile` after `from` and up to `to`. Swept, so a slow frame lets nothing pass through a runner.
-    static func hit(_ course: PlazaRaceCourse, tile: TilePoint, from: Int, to: Int, drops: Drops = .init()) -> Hit? {
+    /// Whether wave `w` has rolled off its hill by `ms`.
+    static func hasLeft(_ w: LogWave, course: PlazaRaceCourse, at ms: Int) -> Bool {
+        let hill = course.logHills[w.hill]
+        return ms >= hill.phase + PlazaRace.logEvery * w.wave + Int(ceil(Double(hill.rows.count) / PlazaRace.logSpeed * 1000))
+    }
+
+    /// What reached `tile` after `from` and up to `to`, apart from the waves in `skipping` (those a runner in the air cleared). Swept, so a
+    /// slow frame lets nothing pass through a runner.
+    static func hit(_ course: PlazaRaceCourse, tile: TilePoint, from: Int, to: Int, skipping: Set<LogWave> = []) -> Hit? {
         let lo = max(from + 1, 0)           // nothing moves before the start
         guard lo <= to else { return nil }
-        for hill in course.logHills where hill.rows.contains(tile.y) {
+        for (index, hill) in course.logHills.enumerated() where hill.rows.contains(tile.y) {
             let ages = ageSpan(from: Double(tile.y - hill.rows.lowerBound), to: Double(tile.y + 1 - hill.rows.lowerBound), speed: PlazaRace.logSpeed)
             let waves = waveRange(every: PlazaRace.logEvery, phase: hill.phase, ages: ages, lo: lo, hi: to)
-            let hitByAWave = waves.contains { w in
+            let byWave = waves.first { w in
                 let gap = hill.gaps[floorMod(w, hill.gaps.count)]
-                return !(gap..<gap + PlazaRace.logGap).contains(tile.x)
+                return !(gap..<gap + PlazaRace.logGap).contains(tile.x) && !skipping.contains(LogWave(hill: index, wave: w))
             }
-            if hitByAWave { return .log }
-        }
-        for r in drops.rolls where r.columns.contains(tile.x) && (0..<PlazaRace.rollRows).contains(tile.y - r.row) && tile.y < course.rows {
-            let ages = ageSpan(from: Double(tile.y - r.row), to: Double(tile.y + 1 - r.row), speed: PlazaRace.rollSpeed)
-            if ages.upperBound + r.start >= lo && ages.lowerBound + r.start <= to { return .log }
+            if let w = byWave { return .log(hill: index, wave: w) }
         }
         for cannon in course.cannons where cannon.tile.y == tile.y && cannon.tile != tile && (0..<PlazaRace.columns).contains(tile.x) {
             // The ball is in column `tile.x` while its centre is in [x, x + 1).
@@ -104,9 +105,31 @@ enum PlazaRaceHazards {
                 }
             }
         }
-        for b in drops.bombs where (lo...to).contains(b.start + PlazaRace.bombFuse)
-            && max(abs(b.tile.x - tile.x), abs(b.tile.y - tile.y)) <= PlazaRace.bombReach { return .bomb }
         return nil
+    }
+
+    /// The first ms after `from` at which wave `w` of hill `hill` overlaps `tile` (the contact), for a wave `hit` found in that window.
+    static func logContact(_ course: PlazaRaceCourse, hill: Int, wave w: Int, tile: TilePoint, from: Int) -> Int {
+        let h = course.logHills[hill]
+        let ages = ageSpan(from: Double(tile.y - h.rows.lowerBound), to: Double(tile.y + 1 - h.rows.lowerBound), speed: PlazaRace.logSpeed)
+        return max(max(from + 1, 0), h.phase + PlazaRace.logEvery * w + ages.lowerBound)
+    }
+
+    /// The first ms after `from` at which `roll` overlaps `tile`, for a roll `rollHit` found in that window.
+    static func rollContact(_ roll: Roll, tile: TilePoint, from: Int) -> Int {
+        let ages = ageSpan(from: Double(tile.y - roll.row), to: Double(tile.y + 1 - roll.row), speed: PlazaRace.rollSpeed)
+        return max(max(from + 1, 0), roll.start + ages.lowerBound)
+    }
+
+    /// The big log that reached `tile` after `from` and up to `to` (the first of `rolls` that did), or nil.
+    static func rollHit(_ course: PlazaRaceCourse, tile: TilePoint, from: Int, to: Int, rolls: [Roll]) -> Roll? {
+        let lo = max(from + 1, 0)
+        guard lo <= to else { return nil }
+        return rolls.first { r in
+            guard r.columns.contains(tile.x), (0..<PlazaRace.rollRows).contains(tile.y - r.row), tile.y < course.rows else { return false }
+            let ages = ageSpan(from: Double(tile.y - r.row), to: Double(tile.y + 1 - r.row), speed: PlazaRace.rollSpeed)
+            return ages.upperBound + r.start >= lo && ages.lowerBound + r.start <= to
+        }
     }
 
     // MARK: helpers

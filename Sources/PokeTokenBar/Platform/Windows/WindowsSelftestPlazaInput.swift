@@ -283,10 +283,11 @@ extension WindowsSelftest {
     /// Holds the fixture race weakly, so `plaza.raceEnd` can ask whether its scene was released.
     private final class WeakRace { weak var race: PlazaRaceScene? }
 
-    /// plaza.raceShot / plaza.raceKeys / plaza.raceEnd: a FIXTURE team race on the real plaza window's stage (`startRaceFixtureForTesting`: no game behind it,
+    /// plaza.raceShot / plaza.raceKeys / plaza.raceItemShot / plaza.raceEnd: a FIXTURE team race on the real plaza window's stage (`startRaceFixtureForTesting`: no game behind it,
     /// nothing sent; every runner a FIXTURE colour block). `raceShot` draws and writes the course (CI and PC). `raceKeys` (CI only: real input) holds the four
     /// arrows (each moves at least a tile and stops when released), then C (a tap and a 0.9 s hold), V, Space and Z with an item, and the race's own signals are
-    /// recorded. `raceEnd` ends the race and asks whether its scene is released and the plaza has its stage back and draws. The race is ended on every way out.
+    /// recorded. `raceItemShot` (CI and PC, after `raceKeys`) has a fixture rival use a time bomb on another one, so the banner and the bomb show on my screen, and
+    /// writes `plaza-race-item.png`. `raceEnd` ends the race and asks whether its scene is released and the plaza has its stage back and draws. The race is ended on every way out.
     @MainActor static func plazaRaceChecks(_ r: Recorder, _ c: PlazaWindowController, _ shell: WinPlazaWindow, _ hwnd: HWND) async {
         guard let router = shell.input else {
             r.add("plaza.raceShot", false, "the window has no input router")
@@ -313,7 +314,7 @@ extension WindowsSelftest {
         }
     }
 
-    /// The race on the stage for `plaza.raceShot` and `plaza.raceKeys`; false when it never started. Its strong references end with this call.
+    /// The race on the stage for `plaza.raceShot`, `plaza.raceKeys` and `plaza.raceItemShot`; false when it never started. Its strong references end with this call.
     @MainActor private static func plazaRaceCourseChecks(_ r: Recorder, _ c: PlazaWindowController, _ shell: WinPlazaWindow, _ held: WeakRace) async -> Bool {
         func blockFrames(_ colour: PlazaRGBA) -> PlazaCharacterFrames {   // FIXTURE: as `shoot`'s
             var block = PlazaBitmap(width: 28, height: 32)
@@ -339,7 +340,7 @@ extension WindowsSelftest {
             return false
         }
         held.race = race
-        race.giveItemForTesting(.sprint)
+        race.giveItemForTesting(.bigLog)
         race.setCharacter(blockFrames(PlazaRGBA(r: 200, g: 80, b: 80, a: 255)))
         let colours = [PlazaRGBA(r: 90, g: 130, b: 220, a: 255), PlazaRGBA(r: 90, g: 190, b: 120, a: 255), PlazaRGBA(r: 220, g: 190, b: 80, a: 255)]
         for i in 1...3 { race.setRivalFrames("fixture-\(i)", blockFrames(colours[i - 1])) }
@@ -354,10 +355,32 @@ extension WindowsSelftest {
         let atStage = c.scene?.stage.delegate === race
         r.add("plaza.raceShot", c.isRacing && atStage && presents > 0 && updates > 0 && written,
               "racing \(c.isRacing), the stage's delegate is the race \(atStage), presents +\(presents) and race updates +\(updates) in 0.6 s, "
-              + "plaza-obstacle-race.png written \(written) (FIXTURE colour blocks named Fixture 1..3, me with a sprint item)")
+              + "plaza-obstacle-race.png written \(written) (FIXTURE colour blocks named Fixture 1..3, me with a big log item)")
 
+        /// A fixture rival uses a time bomb on another one (not on me, so I am not moved); the banner and the bomb show on my screen. After
+        /// `raceKeys`, so its expected tiles and actions are untouched.
+        func itemShot() async {
+            let me = race.runner.tile
+            let user = TilePoint(x: me.x + 2, y: me.y - 1)
+            race.setRivals([rival(1, user), rival(2, TilePoint(x: me.x - 3, y: me.y - 2)), rival(3, TilePoint(x: me.x + 5, y: me.y - 2))])
+            await pumpFor(0.2)
+            race.receive(PlazaRaceSignal(game: PlazaWindowController.raceFixtureGame, round: 1, action: .timeBomb, target: nil, direction: nil, tiles: nil,
+                                         tile: user, targets: ["fixture-3"]), from: "fixture-1")
+            await pumpFor(0.4)
+            shell.drawForTesting()
+            var written = false
+            if let rgba = shell.frameRGBAForTesting(), let ws = shell.surfaceForTesting?.windowStats {
+                written = writeFrame(rgba, Int(ws.bufferWidth), Int(ws.bufferHeight), "plaza-race-item.png") == 0
+            }
+            let banner = race.hudTexts.banner
+            let named = banner == .used(name: "Fixture 1", color: PlazaColor(hex: 0xFF8A80), item: .timeBomb)
+            r.add("plaza.raceItemShot", written && named,
+                  "plaza-race-item.png written \(written), the banner is Fixture 1's time bomb \(named) (\(String(describing: banner))), "
+                  + "the bomb over Fixture 3 \(race.rivals.hasBomb("fixture-3")) (FIXTURE colour blocks)")
+        }
         guard onCI else {
-            r.add("plaza.raceKeys", true, "skipped: real keys are injected on CI only; the PC checklist has the arrows, C, V, Space and Z on the course")
+            r.add("plaza.raceKeys", true, "skipped: real keys are injected on CI only; the PC checklist has the arrows, C, V, Z and Space on the course")
+            await itemShot()
             return true
         }
         // The arrows, with the rivals ten rows ahead of me.
@@ -379,7 +402,7 @@ extension WindowsSelftest {
             arrowsOK = arrowsOK && ok
             arrowLog.append("\(name) \(tileText(from)) -> \(tileText(moved)), stopped \(tileText(stopped)) -> \(tileText(later)) \(ok ? "ok" : "FAIL")")
         }
-        // C, V, Space and Z, with Fixture 1 on the tile to my right.
+        // C, V, Space (the fixture's big log, then nothing), Z (jump) and Space (a big log again), with Fixture 1 on the tile to my right.
         let me = race.runner.tile
         race.setRivals([rival(1, TilePoint(x: me.x + 1, y: me.y)), rival(2, TilePoint(x: 0, y: me.y - 10)), rival(3, TilePoint(x: 13, y: me.y - 10))])
         await pumpFor(1.5)
@@ -391,16 +414,22 @@ extension WindowsSelftest {
         await pumpFor(0.4)
         await tap(PlazaKeyCode.v)
         await pumpFor(0.4)
+        await tap(PlazaKeyCode.space)   // the big log the screenshot gave me
+        await pumpFor(0.4)
+        await tap(PlazaKeyCode.space)   // no item now: nothing (Space overtook before the rework)
+        await pumpFor(0.4)
+        await tap(PlazaKeyCode.z)
+        let jumped = race.isAirborneForTesting()   // a jump lasts 0.36 s; tap returns 0.04 s after the release
+        await pumpFor(0.8)
+        race.giveItemForTesting(.bigLog)
         await tap(PlazaKeyCode.space)
         await pumpFor(0.4)
-        race.giveItemForTesting(.roll)
-        await tap(PlazaKeyCode.z)
-        await pumpFor(0.4)
-        let expected: [PlazaRaceSignal.Action] = [.tackle, .tackle, .hit, .overtake, .roll]
-        r.add("plaza.raceKeys", arrowsOK && actions == expected && race.heldItem == nil,
+        let expected: [PlazaRaceSignal.Action] = [.tackle, .tackle, .hit, .bigLog, .bigLog]
+        r.add("plaza.raceKeys", arrowsOK && jumped && actions == expected && race.heldItem == nil,
               "arrows (0.3 s hold, tiles before -> after, then while stopped): " + arrowLog.joined(separator: "; ")
-              + "; recorded actions \(actions.map(\.rawValue)) (expected \(expected.map(\.rawValue))), item left \(String(describing: race.heldItem)) (expected nil), "
+              + "; Z left the ground \(jumped) (expected true); recorded actions \(actions.map(\.rawValue)) (expected \(expected.map(\.rawValue))), item left \(String(describing: race.heldItem)) (expected nil), "
               + "Fixture 1 beside me at \(tileText(me))")
+        await itemShot()
         return true
     }
 
