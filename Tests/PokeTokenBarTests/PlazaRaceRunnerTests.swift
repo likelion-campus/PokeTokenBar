@@ -975,21 +975,21 @@ final class PlazaRaceRunnerTests: XCTestCase {
 
     func testAGatherSlidesInAStraightLineAndLands() {
         let c = logCourse()
-        let from = TilePoint(x: 3, y: 100), to = TilePoint(x: 7, y: 20)
-        XCTAssertEqual(R.gatherMs(from: from, to: to), 1333)
+        let from = TilePoint(x: 3, y: 100), to = TilePoint(x: 7, y: 60)
+        XCTAssertEqual(R.gatherMs(from: from, to: to), 1000)
         var r = R(start: from)
         r.gathered(to: to, at: 1000)
         XCTAssertTrue(r.isGathering(at: 1000))
-        XCTAssertTrue(r.isGathering(at: 2332))
-        XCTAssertFalse(r.isGathering(at: 2333))
-        run(&r, c, 1000, 1000 + 1333 / 2)                                              // 666 of 1333 ms
-        let p = Double(1333 / 2) / 1333
+        XCTAssertTrue(r.isGathering(at: 1999))
+        XCTAssertFalse(r.isGathering(at: 2000))
+        run(&r, c, 1000, 1000 + 1000 / 2)                                              // 500 of 1000 ms
+        let p = Double(1000 / 2) / 1000
         XCTAssertEqual(r.tile, to)
         XCTAssertEqual(r.bodyTile, to)
         XCTAssertEqual(r.foot.x, 3.5 + 4 * p, accuracy: 0.001)
-        XCTAssertEqual(r.foot.y, 100.875 - 80 * p, accuracy: 0.001)
-        run(&r, c, 1000 + 1333 / 2, 2333 + 300)
-        XCTAssertEqual(r.foot, CGPoint(x: 7.5, y: 20.875))
+        XCTAssertEqual(r.foot.y, 100.875 - 40 * p, accuracy: 0.001)
+        run(&r, c, 1000 + 1000 / 2, 2000 + 300)
+        XCTAssertEqual(r.foot, CGPoint(x: 7.5, y: 60.875))
         XCTAssertEqual(r.tile, to)
         XCTAssertFalse(r.isMoving)
         var again = R(start: from)
@@ -1019,18 +1019,25 @@ final class PlazaRaceRunnerTests: XCTestCase {
         var r = R(start: TilePoint(x: 5, y: 40))
         run(&r, grass(), 0, 1000)
         let land = TilePoint(x: 5, y: PlazaRace.finishLine)
-        r.gathered(to: land, at: 1000)                                                  // 33 tiles: 550 ms, till 1550
-        run(&r, grass(), 1000, 1500)
-        XCTAssertTrue(r.isGathering(at: 1500))
+        r.gathered(to: land, at: 1000)                                                  // 33 tiles: 825 ms, till 1825
+        run(&r, grass(), 1000, 1700)
+        XCTAssertTrue(r.isGathering(at: 1700))
         XCTAssertNil(r.finishedAt, "no finish check while gathering")
-        run(&r, grass(), 1500, 1700)
-        XCTAssertFalse(r.isGathering(at: 1700))
+        run(&r, grass(), 1700, 2000)
+        XCTAssertFalse(r.isGathering(at: 2000))
         XCTAssertNotNil(r.finishedAt)
-        XCTAssertGreaterThanOrEqual(r.finishedAt ?? 0, 1550)
+        XCTAssertGreaterThanOrEqual(r.finishedAt ?? 0, 1825)
+    }
+
+    /// Owner, 2026-12-15: the slide takes a little longer: 40 tiles a second, 0.8 s at least, 1.5 s at most.
+    func testGatherTimeIsLongerAndStillCapped() {
+        XCTAssertEqual(R.gatherMs(from: TilePoint(x: 3, y: 30), to: TilePoint(x: 3, y: 24)), 800)
+        XCTAssertEqual(R.gatherMs(from: TilePoint(x: 3, y: 50), to: TilePoint(x: 3, y: 10)), 1000)
+        XCTAssertEqual(R.gatherMs(from: TilePoint(x: 3, y: 130), to: TilePoint(x: 3, y: 30)), 1500)
     }
 
     func testGatherDurationIsClamped() {
-        XCTAssertEqual(R.gatherMs(from: TilePoint(x: 3, y: 30), to: TilePoint(x: 3, y: 25)), 500)
+        XCTAssertEqual(R.gatherMs(from: TilePoint(x: 3, y: 30), to: TilePoint(x: 3, y: 25)), 800)
         XCTAssertEqual(R.gatherMs(from: TilePoint(x: 3, y: 230), to: TilePoint(x: 3, y: 30)), 1500)
     }
 
@@ -1094,9 +1101,9 @@ final class PlazaRaceRunnerTests: XCTestCase {
         w.press(.up)
         run(&w, water(), 0, 100)
         w.gathered(to: TilePoint(x: 0, y: 17), at: 100)
-        run(&w, water(), 100, 600)
+        run(&w, water(), 100, 900)                                                    // 7 tiles: the 800 ms floor
         XCTAssertEqual(w.tile, TilePoint(x: 0, y: 17))
-        run(&w, water(), 600, 900)
+        run(&w, water(), 900, 1200)
         XCTAssertLessThan(w.tile.y, 17)
         // stunned: the stun runs on and walking follows it
         var u = R(start: TilePoint(x: 5, y: 32))

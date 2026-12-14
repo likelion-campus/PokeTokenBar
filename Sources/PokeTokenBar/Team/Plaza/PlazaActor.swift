@@ -670,6 +670,12 @@ struct PlazaActorContext {
     var characterX: CGFloat { characterNode.position.x }
     var characterY: CGFloat { characterNode.position.y }
     var characterZ: CGFloat { characterNode.zPosition }
+    /// The character's picture as drawn now (texture, size, which way it faces and where it stands, scene points); nil while it has none or is hidden.
+    /// The race's afterimages copy it.
+    var characterLook: (texture: PlazaTexture, size: CGSize, flipped: Bool, position: CGPoint, z: CGFloat)? {
+        guard !characterNode.isHidden, let texture = characterNode.texture else { return nil }
+        return (texture, characterNode.size, characterNode.xScale < 0, characterNode.position, characterNode.zPosition)
+    }
     /// 테스트용: 풀숲에서 흐려진 그림과 둥지 앞 테두리의 투명도.
     var characterOpacity: CGFloat { characterNode.alpha }
     var nestFrontOpacity: CGFloat { nestFrontNode.alpha }

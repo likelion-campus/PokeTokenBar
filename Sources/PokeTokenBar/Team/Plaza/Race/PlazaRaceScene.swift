@@ -113,6 +113,8 @@ extension PlazaRace {
     private let fireworkLayer = PlazaFireworkLayer()
     /// The dust a gathered runner (mine or a rival's) leaves.
     private(set) var dust: PlazaRaceDust!
+    /// The afterimages that go with the dust.
+    private(set) var ghosts: PlazaRaceGhosts!
     /// The burst's sprites showing now (test hook).
     var blastSpritesShown: Int { fireworkLayer.shownCount }
     private var shownBlast: Int?
@@ -208,6 +210,7 @@ extension PlazaRace {
         fireworkLayer.prewarm()   // no node is made when a bomb goes off
         root.addChild(fireworkLayer.root)
         dust = PlazaRaceDust(world: root, enabled: !reduceMotion)
+        ghosts = PlazaRaceGhosts(world: root, enabled: !reduceMotion)
         root.addChild(stars.root)
         root.addChild(camera)
         rivals = PlazaRaceRivals(world: root, camera: camera)
@@ -837,6 +840,10 @@ extension PlazaRace {
         if runner.isGathering(at: ms) && ms >= 0 { sliding[""] = runner.foot }
         dust.update(feet: sliding, clock: clock)
         dust.place(clock: clock, side: s, rows: rows, point: { CGPoint(x: (margin + $0.x) * s, y: worldH - $0.y * s) })
+        ghosts.update(feet: sliding, clock: clock)
+        var looks: [String: (texture: PlazaTexture, size: CGSize, flipped: Bool, position: CGPoint, z: CGFloat)] = [:]
+        for id in sliding.keys { if let look = (id.isEmpty ? runnerActor : rivals.actor(id))?.characterLook { looks[id] = look } }
+        ghosts.place(clock: clock, looks: looks, point: { CGPoint(x: (margin + $0.x) * s, y: worldH - $0.y * s) })
 
         placeDarkness(ms: ms, s: s, margin: margin)
         placeTexts(ms: ms, s: s, backing: backing, size: size)

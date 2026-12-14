@@ -202,6 +202,90 @@ struct PlazaRaceEffectArt {
     var poolCount: Int { sprites.count }
 }
 
+/// The afterimages a gathered runner (mine or a rival's) leaves on its slide: the runner's own picture, translucent, standing where the runner
+/// was `lags` seconds earlier. One pool made with the scene, no node made while the race runs; each runner on a slide takes `count` of its
+/// sprites. Dust plus three afterimages was the owner's pick (2026-12-15), so every knob is a named constant. Under reduce motion there is none.
+@MainActor final class PlazaRaceGhosts {
+    static let count = 3
+    /// Seconds behind the runner, and how opaque, for the 1st, 2nd and 3rd afterimage.
+    static let lags: [TimeInterval] = [0.06, 0.12, 0.18]
+    static let alphas: [CGFloat] = [0.45, 0.28, 0.14]
+    static let poolSize = count * PlazaRace.maxPlayers
+    /// Behind the runner it copies.
+    private static let depthBehind: CGFloat = 0.0003
+
+    private let sprites: [PlazaSprite]
+    private var history: [String: [(clock: TimeInterval, foot: CGPoint)]] = [:]
+    private var slots: [String: Int] = [:]
+
+    init(world: PlazaNode, enabled: Bool) {
+        sprites = enabled ? (0..<Self.poolSize).map { _ in
+            let sprite = PlazaSprite()
+            sprite.anchorPoint = CGPoint(x: 0.5, y: 0)
+            sprite.isHidden = true
+            world.addChild(sprite)
+            return sprite
+        } : []
+    }
+
+    /// `feet` (tile units) are the runners on a slide now, by id. A runner that is not in it has stopped: its history is dropped.
+    func update(feet: [String: CGPoint], clock: TimeInterval) {
+        guard !sprites.isEmpty else { return }
+        history = history.filter { feet[$0.key] != nil }
+        slots = slots.filter { feet[$0.key] != nil }
+        for (id, foot) in feet {
+            if slots[id] == nil {
+                let used = Set(slots.values)
+                guard let free = (0..<PlazaRace.maxPlayers).first(where: { !used.contains($0) }) else { continue }
+                slots[id] = free
+            }
+            var h = history[id] ?? []
+            h.append((clock, foot))
+            while h.count > 2, h[1].clock <= clock - Self.lags[Self.count - 1] - 0.02 { h.removeFirst() }
+            history[id] = h
+        }
+    }
+
+    /// `looks` is each runner's picture now (`PlazaActor.characterLook`); `point` turns tile units into scene points.
+    func place(clock: TimeInterval, looks: [String: (texture: PlazaTexture, size: CGSize, flipped: Bool, position: CGPoint, z: CGFloat)],
+               point: (CGPoint) -> CGPoint) {
+        for sprite in sprites { sprite.isHidden = true }
+        for (id, slot) in slots {
+            guard let h = history[id], let now = h.last, let look = looks[id] else { continue }
+            let here = point(now.foot)
+            for k in 0..<Self.count {
+                let t = clock - Self.lags[k]
+                guard let first = h.first, t >= first.clock - 1e-9, let foot = Self.foot(at: t, in: h) else { continue }
+                let there = point(foot)
+                let sprite = sprites[slot * Self.count + k]
+                sprite.texture = look.texture
+                sprite.size = look.size
+                sprite.xScale = look.flipped ? -1 : 1
+                sprite.position = CGPoint(x: look.position.x + there.x - here.x, y: look.position.y + there.y - here.y)
+                sprite.alpha = Self.alphas[k]
+                sprite.zPosition = look.z - Self.depthBehind
+                sprite.isHidden = false
+            }
+        }
+    }
+
+    private static func foot(at t: TimeInterval, in h: [(clock: TimeInterval, foot: CGPoint)]) -> CGPoint? {
+        guard let last = h.last else { return nil }
+        if t >= last.clock { return last.foot }
+        for i in 1..<h.count where h[i].clock >= t {
+            let a = h[i - 1], b = h[i]
+            let f = CGFloat((t - a.clock) / max(b.clock - a.clock, 1e-9))
+            return CGPoint(x: a.foot.x + (b.foot.x - a.foot.x) * f, y: a.foot.y + (b.foot.y - a.foot.y) * f)
+        }
+        return h.first?.foot
+    }
+
+    /// Afterimages showing now and sprites in the pool (test hooks), and the shown ones' alpha / vertical position / z.
+    var visibleCount: Int { sprites.filter { !$0.isHidden }.count }
+    var poolCount: Int { sprites.count }
+    var shown: [(alpha: CGFloat, position: CGPoint, z: CGFloat)] { sprites.filter { !$0.isHidden }.map { ($0.alpha, $0.position, $0.zPosition) } }
+}
+
 /// The other runners on the course: each has one actor, one remote motion and one set of stars, made when it appears and
 /// removed when it is gone. Nothing is made per frame.
 @MainActor final class PlazaRaceRivals {

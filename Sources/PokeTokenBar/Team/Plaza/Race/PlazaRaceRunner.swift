@@ -4,8 +4,8 @@ extension PlazaRace {
     static let step = 0.2, plungeStep = 0.36, swimStep = 0.33, iceStep = 0.12, knockStep = 0.07   // seconds a tile
     static let logKnock = 3, logStun = 800, ballKnock = 2, ballStun = 600, protection = 2000      // tiles, ms
     static let maxFrame = 50, longGap = 1000                                                       // ms
-    static let slowTime = 4000, timeBombFuse = 3000, timeBombUrgent = 1000, timeBombStun = 1500, gatherMin = 500, gatherMax = 1500   // ms
-    static let slowFactor = 2.0, gatherSpeed = 60.0                                       // times as long a step; tiles a second
+    static let slowTime = 4000, timeBombFuse = 3000, timeBombUrgent = 1000, timeBombStun = 1500, gatherMin = 800, gatherMax = 1500   // ms
+    static let slowFactor = 2.0, gatherSpeed = 40.0                                       // times as long a step; tiles a second
     static let bumpStun = 1000, actionInterval = 300   // ms
     static let jumpTime = 360, jumpRest = 300           // ms: in the air (the plaza's jump, `PlazaActor.jumpDuration`), then before the next
 }

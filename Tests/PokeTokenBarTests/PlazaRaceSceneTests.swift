@@ -2967,6 +2967,66 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertEqual(calm.scene.dust.poolCount, 0, "no dust under reduce motion")
     }
 
+    /// Dust plus three afterimages (owner's pick, 2026-12-15): a rival on a slide leaves three translucent copies of itself behind it.
+    func testARivalOnAGatherSlideLeavesThreeFadingGhostsBehindIt() async throws {
+        let (r, step) = try threeRacers()
+        let user = TilePoint(x: 6, y: r.scene.runner.tile.y - 6)
+        step(100, nil)
+        for id in ["a", "b"] { r.scene.setRivalFrames(id, frames()) }
+        XCTAssertEqual(r.scene.ghosts.poolCount, 3 * PlazaRace.maxPlayers)
+        XCTAssertEqual(r.scene.ghosts.visibleCount, 0)
+        r.scene.receive(item(.gather, at: user, naming: ["b"]), from: "a")
+        let actor = try XCTUnwrap(r.scene.rivalActor("b"))
+        var seen: [(alpha: CGFloat, position: CGPoint, z: CGFloat)] = [], at = CGPoint.zero, atZ = CGFloat(0), ms = 116, startShown = -1
+        while ms < 1500 {
+            step(ms, nil)
+            if startShown < 0 { startShown = r.scene.ghosts.visibleCount }
+            if ms >= 116 + 500, seen.isEmpty, r.scene.rivals.isGathering("b") { seen = r.scene.ghosts.shown; at = CGPoint(x: actor.characterX, y: actor.characterY); atZ = actor.characterZ }
+            ms += 16
+        }
+        XCTAssertEqual(startShown, 0, "no ghost stacked on the runner at the start")
+        XCTAssertEqual(seen.count, 3, "three")
+        guard seen.count == 3 else { return }
+        let ordered = seen.sorted { $0.alpha > $1.alpha }
+        for (k, ghost) in ordered.enumerated() { XCTAssertEqual(ghost.alpha, PlazaRaceGhosts.alphas[k], accuracy: 0.001, "0.45 / 0.28 / 0.14") }
+        func away(_ p: CGPoint) -> CGFloat { hypot(p.x - at.x, p.y - at.y) }
+        XCTAssertGreaterThan(away(ordered[0].position), 1, "the first stands off the rival")
+        XCTAssertGreaterThan(away(ordered[1].position), away(ordered[0].position) + 1, "each farther back along the slide than the one before")
+        XCTAssertGreaterThan(away(ordered[2].position), away(ordered[1].position) + 1)
+        XCTAssertTrue(ordered.allSatisfy { $0.z < atZ }, "behind the rival")
+        XCTAssertEqual(r.scene.ghosts.visibleCount, 0, "none once the slide is over")
+    }
+
+    func testMyOwnGatherSlideLeavesGhostsToo() async throws {
+        let (r, step) = try threeRacers()
+        step(100, nil)
+        for id in ["a", "b"] { r.scene.setRivalFrames(id, frames()) }
+        let user = TilePoint(x: 6, y: r.scene.runner.tile.y - 6)
+        r.scene.receive(item(.gather, at: user, naming: ["me"]), from: "a")
+        var most = 0, ms = 116
+        while ms < 1600 { step(ms, nil); most = max(most, r.scene.ghosts.visibleCount); ms += 16 }
+        XCTAssertEqual(most, 3, "my own slide leaves three")
+        XCTAssertEqual(r.scene.ghosts.visibleCount, 0)
+    }
+
+    func testNoGhostsUnderReduceMotion() async throws {
+        let calm = try teamRig(reduceMotion: true)
+        XCTAssertEqual(calm.scene.ghosts.poolCount, 0)
+        XCTAssertEqual(calm.scene.ghosts.visibleCount, 0)
+    }
+
+    func testGhostsMakeNoNodesDuringTheRace() async throws {
+        let (r, step) = try threeRacers()
+        let user = TilePoint(x: 6, y: r.scene.runner.tile.y - 6)
+        step(100, nil)
+        for id in ["a", "b"] { r.scene.setRivalFrames(id, frames()) }
+        let before = nodeCount(r.scene.root)
+        r.scene.receive(item(.gather, at: user, naming: ["b", "me"]), from: "a")
+        var most = 0, ms = 116
+        while ms < 1700 { step(ms, nil); most = max(most, r.scene.ghosts.visibleCount); XCTAssertEqual(nodeCount(r.scene.root), before, "at \(ms)"); ms += 16 }
+        XCTAssertEqual(most, 6, "both slides draw their three")
+    }
+
     /// A blast, mine and a rival's, makes no node: the burst's sprites were made with the scene.
     func testBlastsOfMineAndOfARivalMakeNoNodes() async throws {
         let (r, step) = try threeRacers()
