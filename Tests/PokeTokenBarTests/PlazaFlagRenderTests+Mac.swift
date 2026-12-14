@@ -4,27 +4,31 @@ import ImageIO
 import UniformTypeIdentifiers
 @testable import PokeTokenBar
 
-/// The pictures the owner checks the flag game's look on, drawn offscreen by `SKRenderer` with no window (backing 2, the campfire lit):
-/// `flag-game.png` (600×372 and 960×640, four moments), `seat-candidates.png` (the final layout, mid-game, two fallen) and
-/// `lowered-flags.png` (the same mid-game moment with the players' lowered flags hidden, then faint at 40 %).
+/// The picture the owner checks the flag game's look on, drawn offscreen by `SKRenderer` with no window (backing 2, the campfire lit):
+/// `flag-game.png` (600×372 and 960×640, four moments of the follow-the-sequence rounds).
 /// Written to `PTB_RENDER_OUT`. Sample names; the top line and the banner are HUD pills and are not drawn here.
 @MainActor
 final class PlazaFlagRenderTests: XCTestCase {
     private struct Moment { let label: String; let ms: Int }
     private let sizes = [CGSize(width: 600, height: 372), CGSize(width: 960, height: 640)]
 
-    /// The first seed in 1…200 where exactly two bots are out by 20 s (me never out).
+    /// The first seed in 1…200 where exactly two bots are out by the end of round 3's input (me never out).
     private func seed() -> UInt64? {
         (1...200).map { UInt64($0) }.first { seed in
-            let calls = PlazaFlagCalls.make(seed: seed)
-            let out = (0..<7).filter { PlazaFlagRun(presses: PlazaFlagBots.presses(seed: seed, bot: $0, calls: calls)).out(calls: calls, at: 20_000) != nil }
+            let rounds = PlazaFlagRounds.make(seed: seed)
+            let out = (0..<7).filter { PlazaFlagRun(presses: PlazaFlagBots.presses(seed: seed, bot: $0, rounds: rounds)).out(rounds: rounds, at: rounds[3].deadline) != nil }
             return out.count == 2
         }
     }
 
+    /// Me, perfect: flag j of every round at `inputAt + 400 + j·450`, as one flat schedule.
+    private func myPresses(_ rounds: [PlazaFlagRound]) -> [(at: Int, side: PlazaFlagSide)] {
+        rounds.flatMap { r in r.flags.enumerated().map { (at: r.inputAt + 400 + $0 * 450, side: $1) } }
+    }
+
     /// The solo game at one size, rendered at each moment (ascending). Me presses perfectly.
     private func render(size: CGSize, moments: [Moment], seed: UInt64, art: PlazaFlagArt, renderer: PlazaOffscreenRenderer,
-                        real: [PlazaCharacterFrames?], playerLowered: CGFloat? = nil) throws -> [CGImage] {
+                        real: [PlazaCharacterFrames?]) throws -> [CGImage] {
         renderer.startFresh()
         let pin = PlazaFixtureTime.pin()
         defer { pin.restore() }
@@ -38,7 +42,7 @@ final class PlazaFlagRenderTests: XCTestCase {
         let usingReal = real.allSatisfy { $0 != nil }
         if usingReal { scene.setCharacter(real[species.count + 1]!) }
 
-        let calls = PlazaFlagCalls.make(seed: seed)
+        let mine = myPresses(PlazaFlagRounds.make(seed: seed))
         let zero = 100.0
         var now = zero
         let play = PlazaFlagPlay.solo(seed: seed, me: (id: "me", name: "Me"), scene: scene, art: art, uptime: { now }, reduceMotion: true)
@@ -54,17 +58,13 @@ final class PlazaFlagRenderTests: XCTestCase {
         var pressed = 0, frameT = 0.0, ms = -PlazaFlag.countdown, next = 0
         while next < moments.count {
             now = zero + Double(ms + PlazaFlag.countdown) / 1000
-            if pressed < calls.count, ms >= calls[pressed].answerAt + 50 {
-                scene.handleKeyDown(keyCode: calls[pressed].answer == .blue ? PlazaKeyCode.left : PlazaKeyCode.right, characters: nil, isRepeat: false)
+            while pressed < mine.count, ms >= mine[pressed].at {
+                scene.handleKeyDown(keyCode: mine[pressed].side == .blue ? PlazaKeyCode.left : PlazaKeyCode.right, characters: nil, isRepeat: false)
                 pressed += 1
             }
             frameT += 0.016
             scene.update(PlazaOffscreenRenderer.clockBase + frameT)
             if ms >= moments[next].ms {
-                // The "B" look of the lowered-flags sheet: the players' hidden flags faint instead (preview only; production hides them).
-                if let faint = playerLowered {
-                    for pair in play.show.flagSprites { for sprite in [pair.blue, pair.white] where sprite.alpha == 0 { sprite.alpha = faint } }
-                }
                 let sk = PlazaRenderHarness.skScene(of: scene)
                 for _ in 0..<PlazaRenderRun.warmUpPasses { renderer.pass(sk, points: size, pixels: pixels, time: frameT) }
                 let png = try XCTUnwrap(PlazaRenderRun.png(bgra: renderer.bytes(), width: pixels.width, height: pixels.height))
@@ -123,30 +123,22 @@ final class PlazaFlagRenderTests: XCTestCase {
         guard let dir = ProcessInfo.processInfo.environment["PTB_RENDER_OUT"] else { throw XCTSkip("PTB_RENDER_OUT not set") }
         let art = try XCTUnwrap(PlazaFlagArt(sheet: XCTUnwrap(PlatformPlaza.tileSheet(), "bundled plaza-tiles.png missing")))
         let renderer = try XCTUnwrap(PlazaOffscreenRenderer(), "no Metal device")
-        let seed = try XCTUnwrap(seed(), "no seed with exactly two bots out by 20 s")
-        let calls = PlazaFlagCalls.make(seed: seed)
+        let seed = try XCTUnwrap(seed(), "no seed with exactly two bots out by round 3's deadline")
+        let rounds = PlazaFlagRounds.make(seed: seed)
+        let mine = myPresses(rounds)
+        let first = rounds[0..<2].reduce(0) { $0 + $1.flags.count }   // index of round 2's first press in my schedule
+        let falls = (0..<7).compactMap { PlazaFlagRun(presses: PlazaFlagBots.presses(seed: seed, bot: $0, rounds: rounds)).out(rounds: rounds, at: rounds[3].deadline)?.at }
         let real = (PlazaFlagBots.species + [122, 25]).map { PlazaRenderScenes.realFrames($0) }
         print("flag render: seed \(seed); \(real.allSatisfy { $0 != nil } ? "real sprites from PTB_PLAZA_RENDER_SPRITES" : "fixture sprite blocks, no caller")")
         let url = URL(fileURLWithPath: dir)
 
-        let plain = calls.indices.first { $0 >= 2 && calls[$0].kind == .plain }!
-        let trick = calls.indices.first { calls[$0].kind != .plain }!
-        let moments = [Moment(label: "plain call, call \(plain)", ms: calls[plain].answerAt + calls[plain].limit * 6 / 10 + 20),
-                       Moment(label: "a trick's first motion, call \(trick)", ms: calls[trick].start + 200),
-                       Moment(label: "two fallen, 20 s", ms: 20_000),
-                       Moment(label: "countdown, 45 s", ms: 45_000)].sorted { $0.ms < $1.ms }
+        let moments = [Moment(label: "the caller shows flag 2 of round 2", ms: rounds[1].showAt + rounds[1].step + rounds[1].up / 2),
+                       Moment(label: "input, round 3: my dots 2 of 5", ms: mine[first + 1].at + 100),
+                       Moment(label: "탈락 over a bot", ms: falls.max()! + 100),
+                       Moment(label: "좋아! over me", ms: mine[first + rounds[2].flags.count - 1].at + 100)].sorted { $0.ms < $1.ms }
         let today = try sizes.map { try render(size: $0, moments: moments, seed: seed, art: art, renderer: renderer, real: real) }
         try sheet(today, title: "Sample names and sprites; the top line and the banner are HUD pills and are not drawn. seed \(seed)",
                   columns: moments.map(\.label), to: url.appendingPathComponent("flag-game.png"))
-
-        let mid = [Moment(label: "two fallen, 20 s", ms: 20_000)]
-        let final = try sizes.map { try render(size: $0, moments: mid, seed: seed, art: art, renderer: renderer, real: real) }
-        try sheet(final, title: "Mid-game (20 s), two bots fallen, campfire lit. Sample names and sprites. seed \(seed)",
-                  columns: ["최종: 모닥불 둘레 반원 · 진행자는 모닥불 뒤"], to: url.appendingPathComponent("seat-candidates.png"))
-
-        let hidden = final, faint = try sizes.map { try render(size: $0, moments: mid, seed: seed, art: art, renderer: renderer, real: real, playerLowered: 0.4) }
-        try sheet(zip(hidden, faint).map { $0 + $1 }, title: "Mid-game (20 s), two bots fallen. Sample names and sprites. seed \(seed)",
-                  columns: ["A 내린 깃발 숨김(적용)", "B 내린 깃발 반투명 40%"], to: url.appendingPathComponent("lowered-flags.png"))
         print("flag render: ring tiles \(PlazaFlagLayout.seats(8).map { "(\($0.x),\($0.y)) \(PlazaFlagLayout.facing(of: $0))" })")
     }
 }

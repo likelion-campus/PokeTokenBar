@@ -71,7 +71,7 @@ final class PlazaFlagShowTests: XCTestCase {
         r.show.setCallerFrames(frames())
         r.show.show(frame(), clock: 1, dt: 0.016)
         XCTAssertEqual(r.show.caller.characterX, 768, accuracy: 0.5)
-        XCTAssertEqual(r.show.shown(seat: nil), PlazaFlagCall.Shown(blue: false, white: false))
+        XCTAssertNil(r.show.shown(seat: nil))
         let flags = r.show.callerFlags
         XCTAssertEqual(flags.blue.size, CGSize(width: 52, height: 110))
         XCTAssertEqual(flags.white.size, CGSize(width: 52, height: 110))
@@ -83,11 +83,11 @@ final class PlazaFlagShowTests: XCTestCase {
     func testFlagsFollowTheFrame() async throws {
         let r = try await rig()
         r.show.setCallerFrames(frames())
-        r.show.show(frame { $0.caller = .init(blue: true, white: false); $0.raised[3] = .white; $0.raised[0] = .blue }, clock: 1, dt: 0.016)
-        XCTAssertEqual(r.show.shown(seat: nil), PlazaFlagCall.Shown(blue: true, white: false))
-        XCTAssertEqual(r.show.shown(seat: 3), PlazaFlagCall.Shown(blue: false, white: true))
-        XCTAssertEqual(r.show.shown(seat: 0), PlazaFlagCall.Shown(blue: true, white: false))
-        for i in [1, 2, 4, 5, 6, 7] { XCTAssertEqual(r.show.shown(seat: i), PlazaFlagCall.Shown(blue: false, white: false)) }
+        r.show.show(frame { $0.caller = .blue; $0.raised[3] = .white; $0.raised[0] = .blue }, clock: 1, dt: 0.016)
+        XCTAssertEqual(r.show.shown(seat: nil), .blue)
+        XCTAssertEqual(r.show.shown(seat: 3), .white)
+        XCTAssertEqual(r.show.shown(seat: 0), .blue)
+        for i in [1, 2, 4, 5, 6, 7] { XCTAssertNil(r.show.shown(seat: i)) }
         for (i, pair) in r.show.flagSprites.enumerated() {
             XCTAssertEqual(pair.blue.size, CGSize(width: 26, height: 55))
             XCTAssertEqual(pair.white.zPosition, r.seats[i].actor.characterZ - 0.0001, accuracy: 0.00001)
@@ -97,7 +97,7 @@ final class PlazaFlagShowTests: XCTestCase {
     func testALoweredPlayerFlagIsHiddenAndTheCallersIsFaint() async throws {
         let r = try await rig()
         r.show.setCallerFrames(frames())
-        r.show.show(frame { $0.caller = .init(blue: true, white: false); $0.raised[0] = .blue; $0.out[5] = true; $0.raised[5] = .white }, clock: 1, dt: 0.016)
+        r.show.show(frame { $0.caller = .blue; $0.raised[0] = .blue; $0.out[5] = true; $0.raised[5] = .white }, clock: 1, dt: 0.016)
         let c = r.show.callerFlags
         XCTAssertEqual(c.blue.alpha, 1, "raised")
         XCTAssertEqual(c.white.alpha, 0.4, accuracy: 0.001, "the caller's lowered flag")
@@ -117,7 +117,7 @@ final class PlazaFlagShowTests: XCTestCase {
         XCTAssertTrue(r.seats[5].actor.greyed)
         XCTAssertFalse(r.show.stars[5].root.isHidden)
         XCTAssertTrue(r.show.stars[4].root.isHidden)
-        XCTAssertEqual(r.show.shown(seat: 5), PlazaFlagCall.Shown(blue: false, white: false))
+        XCTAssertNil(r.show.shown(seat: 5))
         let head = r.seats[5].actor.characterY + r.seats[5].actor.characterSize.height
         XCTAssertGreaterThan(r.show.stars[5].root.children[0].position.y, head - 10)
         r.show.show(frame(), clock: 1.1, dt: 0.016)

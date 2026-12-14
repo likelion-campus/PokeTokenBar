@@ -8,9 +8,9 @@ import Foundation
     /// Eight seats: me at `soloSeat`, bots `flag-bot-1`… named `plazaFlagBot(n)`, their presses from `PlazaFlagBots`.
     static func solo(seed: UInt64, me: (id: String, name: String), scene: PlazaScene, art: PlazaFlagArt,
                      uptime: @escaping () -> TimeInterval, reduceMotion: Bool) -> PlazaFlagPlay {
-        let calls = PlazaFlagCalls.make(seed: seed)
+        let rounds = PlazaFlagRounds.make(seed: seed)
         let tiles = PlazaFlagLayout.seats(PlazaFlag.maxPlayers)
-        var presses: [[PlazaFlagPress?]?] = []
+        var presses: [[[PlazaFlagPress]]?] = []
         var seats: [PlazaFlagSeat] = []
         for i in tiles.indices {
             if i == soloSeat {
@@ -23,30 +23,30 @@ import Foundation
                 seats.append(PlazaFlagSeat(id: id, name: name, tile: tiles[i],
                                            actor: PlazaActor(name: name, color: PlazaNameColor.color(forMemberID: id)), ownsActor: true,
                                            facing: PlazaFlagLayout.facing(of: tiles[i])))
-                presses.append(PlazaFlagBots.presses(seed: seed, bot: b, calls: calls))
+                presses.append(PlazaFlagBots.presses(seed: seed, bot: b, rounds: rounds))
             }
         }
         return PlazaFlagPlay(seed: seed, seats: seats, me: soloSeat, presses: presses, scene: scene, art: art, uptime: uptime, reduceMotion: reduceMotion)
     }
 
-    /// `presses[i]`: seat i's presses known in advance; nil for me.
-    init(seed: UInt64, seats: [PlazaFlagSeat], me: Int, presses: [[PlazaFlagPress?]?], scene: PlazaScene, art: PlazaFlagArt,
+    /// `presses[i]`: seat i's presses per round known in advance; nil for me.
+    init(seed: UInt64, seats: [PlazaFlagSeat], me: Int, presses: [[[PlazaFlagPress]]?], scene: PlazaScene, art: PlazaFlagArt,
          uptime: @escaping () -> TimeInterval, reduceMotion: Bool) {
-        let calls = PlazaFlagCalls.make(seed: seed)
-        self.calls = calls
+        let rounds = PlazaFlagRounds.make(seed: seed)
+        self.rounds = rounds
         self.seats = seats
         self.me = me
         self.scene = scene
         self.uptime = uptime
         runs = seats.indices.map { i in
             if i != me, i < presses.count, let known = presses[i] { return PlazaFlagRun(presses: known) }
-            return PlazaFlagRun(calls: calls.count)
+            return PlazaFlagRun(roundCount: rounds.count)
         }
         show = PlazaFlagShow(scene: scene, art: art, seats: seats, reduceMotion: reduceMotion)
         remaining = seats.count
     }
 
-    let calls: [PlazaFlagCall]
+    let rounds: [PlazaFlagRound]
     let seats: [PlazaFlagSeat]
     let show: PlazaFlagShow
     private(set) var runs: [PlazaFlagRun]
@@ -61,10 +61,9 @@ import Foundation
     private var zero: TimeInterval = 0
     private var started = false, stopped = false
     private var savedZoom = 1
-    private var checked = 0
     private var remaining: Int
     private var lastTime: TimeInterval?
-    private var endMs = 0                        // the ending call's moment: the picture stays there
+    private var endMs = 0                        // the moment the deciding round's last result came in: the picture stays there
     private var finishAt: Int?                   // game ms at which the 5 s of result are over
     private var finished = false
 
@@ -104,7 +103,7 @@ import Foundation
         if keyCode == PlazaKeyCode.returnKey || keyCode == PlazaKeyCode.keypadEnter { return false }
         guard keyCode == PlazaKeyCode.left || keyCode == PlazaKeyCode.right, !isRepeat,
               modifiers.isDisjoint(with: [.command, .control, .option]), started, !stopped, outcome == nil else { return true }
-        _ = runs[me].press(keyCode == PlazaKeyCode.left ? .blue : .white, at: gameMilliseconds, calls: calls)
+        _ = runs[me].press(keyCode == PlazaKeyCode.left ? .blue : .white, at: gameMilliseconds, rounds: rounds)
         return true
     }
 
@@ -115,37 +114,29 @@ import Foundation
         holdView()
         let ms = gameMilliseconds
         var ending = false
-        if outcome == nil {
-            while checked < calls.count, ms >= PlazaFlagEnd.endsAt(checked, calls: calls) {
-                let k = checked
-                checked += 1
-                let outCalls = runs.map { $0.out(calls: calls, at: calls[k].deadline)?.call }
-                if let found = PlazaFlagEnd.outcome(ids: seats.map(\.id), outCalls: outCalls, through: k, lastCall: calls.count - 1) {
-                    outcome = found
-                    endMs = PlazaFlagEnd.endsAt(k, calls: calls)
-                    finishAt = ms + PlazaFlag.endShow
-                    ending = true
-                    break
-                }
-            }
+        if outcome == nil,
+           let found = PlazaFlagEnd.ending(ids: seats.map(\.id), standings: runs.map { $0.standing(rounds: rounds, at: ms) }, lastRound: rounds.count - 1) {
+            outcome = found.outcome
+            endMs = runs.flatMap { $0.events(rounds: rounds, at: ms) }.filter { $0.round == found.round }.map(\.at).max() ?? ms
+            finishAt = ms + PlazaFlag.endShow
+            ending = true
         }
         let over = outcome != nil
         let at = over ? endMs : ms
         var frame = PlazaFlagFrame()
-        frame.raised = runs.map { over ? nil : $0.raised(calls: calls, at: at) }
-        frame.out = runs.map { $0.out(calls: calls, at: at) != nil }
+        frame.raised = runs.map { over ? nil : $0.raised(rounds: rounds, at: at) }
+        frame.out = runs.map { $0.out(rounds: rounds, at: at) != nil }
         // "좋아!" only over me; a bot's pass would clutter eight plates. "탈락" shows over anyone who falls.
         frame.verdicts = runs.enumerated().map { i, run in
-            let verdict = over ? nil : run.showing(calls: calls, at: at)
+            let verdict = over ? nil : run.showing(rounds: rounds, at: at)
             return verdict == .pass && i != me ? nil : verdict
         }
         if !over {
-            if let k = PlazaFlagCalls.index(at: at, in: calls) { frame.caller = calls[k].shown(at: at) }
-            if let k = PlazaFlagCalls.index(answering: at, in: calls), at >= calls[k].answerAt {
-                frame.timer = 1 - Double(at - calls[k].answerAt) / Double(calls[k].limit)
+            frame.caller = rounds[PlazaFlagRounds.current(at: at, in: rounds)].shown(at: at)
+            if let k = PlazaFlagRounds.index(answering: at, in: rounds) {
+                frame.timer = 1 - Double(at - rounds[k].inputAt) / Double(rounds[k].limit)
             }
             if at < 0 { frame.big = String((-at + 999) / 1000) }
-            else if at >= PlazaFlag.countdownStart { frame.big = String(max(0, (PlazaFlag.countdownEnd - at + 999) / 1000)) }
             frame.keysLine = !frame.out[me]
         }
         show.show(frame, clock: time, dt: dt)

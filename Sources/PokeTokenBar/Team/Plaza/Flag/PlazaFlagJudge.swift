@@ -2,35 +2,41 @@ import Foundation
 
 struct PlazaFlagPress: Equatable, Sendable { let side: PlazaFlagSide; let at: Int }
 
-/// One player's first press per call, judged on the call list.
+struct PlazaFlagProgress: Equatable, Sendable { let done: Int; let total: Int }
+
+/// One player's counted presses per round, judged against the round list.
 struct PlazaFlagRun: Equatable, Sendable {
     enum Verdict: Equatable, Sendable { case pass, wrong, late }
-    struct Event: Equatable, Sendable { let call: Int; let verdict: Verdict; let at: Int }   // `at`: when it shows
+    struct Event: Equatable, Sendable { let round: Int; let verdict: Verdict; let at: Int }   // `at`: when it shows
 
-    private(set) var presses: [PlazaFlagPress?]                         // one slot per call
+    private(set) var presses: [[PlazaFlagPress]]                        // one array per round, in order
 
     /// Nothing pressed (me).
-    init(calls: Int) { presses = Array(repeating: nil, count: calls) }
+    init(roundCount: Int) { presses = Array(repeating: [], count: roundCount) }
     /// Known in advance (a bot).
-    init(presses: [PlazaFlagPress?]) { self.presses = presses }
+    init(presses: [[PlazaFlagPress]]) { self.presses = presses }
 
-    /// Records `side` as the call's answer. False: a rest, before the first call, after the last, a second press, or already out.
-    mutating func press(_ side: PlazaFlagSide, at ms: Int, calls: [PlazaFlagCall]) -> Bool {
-        guard let k = PlazaFlagCalls.index(answering: ms, in: calls), k < presses.count,
-              presses[k] == nil, out(calls: calls, at: ms) == nil else { return false }
-        presses[k] = PlazaFlagPress(side: side, at: ms)
+    /// Counts `side` as the next flag of the round whose input window holds `ms`. False: outside every window (3-2-1, show, rest, after
+    /// the last), the round already complete, or already out. A wrong side is counted and is the fall.
+    mutating func press(_ side: PlazaFlagSide, at ms: Int, rounds: [PlazaFlagRound]) -> Bool {
+        guard let i = PlazaFlagRounds.index(answering: ms, in: rounds), i < presses.count,
+              presses[i].count < rounds[i].flags.count, out(rounds: rounds, at: ms) == nil else { return false }
+        presses[i].append(PlazaFlagPress(side: side, at: ms))
         return true
     }
 
-    /// Every event shown by `ms`, up to and including the first failure.
-    private func events(calls: [PlazaFlagCall], at ms: Int) -> [Event] {
+    /// Each round's result shown by `ms`, up to and including the first failure.
+    func events(rounds: [PlazaFlagRound], at ms: Int) -> [Event] {
         var result: [Event] = []
-        for (k, call) in calls.enumerated() {
+        for (i, round) in rounds.enumerated() {
+            let p = i < presses.count ? presses[i] : []
             let event: Event
-            if let press = k < presses.count ? presses[k] : nil {
-                event = Event(call: k, verdict: press.side == call.answer.other ? .wrong : .pass, at: max(press.at, call.answerAt))
+            if let j = (0..<min(p.count, round.flags.count)).first(where: { p[$0].side != round.flags[$0] }) {
+                event = Event(round: i, verdict: .wrong, at: p[j].at)
+            } else if p.count >= round.flags.count {
+                event = Event(round: i, verdict: .pass, at: p[round.flags.count - 1].at)
             } else {
-                event = Event(call: k, verdict: .late, at: call.deadline)
+                event = Event(round: i, verdict: .late, at: round.deadline)
             }
             guard event.at <= ms else { break }
             result.append(event)
@@ -40,22 +46,31 @@ struct PlazaFlagRun: Equatable, Sendable {
     }
 
     /// The failure shown by `ms`.
-    func out(calls: [PlazaFlagCall], at ms: Int) -> Event? {
-        events(calls: calls, at: ms).first { $0.verdict != .pass }
+    func out(rounds: [PlazaFlagRound], at ms: Int) -> Event? {
+        events(rounds: rounds, at: ms).first { $0.verdict != .pass }
     }
 
-    /// The flag up now (nil once out).
-    func raised(calls: [PlazaFlagCall], at ms: Int) -> PlazaFlagSide? {
-        guard out(calls: calls, at: ms) == nil else { return nil }
-        for (k, call) in calls.enumerated() where k < presses.count {
-            if let press = presses[k], press.at <= ms, ms < call.deadline { return press.side }
-        }
-        return nil
+    func standing(rounds: [PlazaFlagRound], at ms: Int) -> PlazaFlagStanding {
+        let shown = events(rounds: rounds, at: ms)
+        return PlazaFlagStanding(passed: shown.filter { $0.verdict == .pass }.count, out: shown.contains { $0.verdict != .pass })
+    }
+
+    /// The flag of the latest press made in the last `pressFlash` ms (nil once out).
+    func raised(rounds: [PlazaFlagRound], at ms: Int) -> PlazaFlagSide? {
+        guard out(rounds: rounds, at: ms) == nil else { return nil }
+        return presses.flatMap { $0 }.filter { $0.at <= ms && ms < $0.at + PlazaFlag.pressFlash }.max { $0.at < $1.at }?.side
+    }
+
+    /// How many of the window's flags are in; nil outside a window, once out or once complete.
+    func progress(rounds: [PlazaFlagRound], at ms: Int) -> PlazaFlagProgress? {
+        guard let i = PlazaFlagRounds.index(answering: ms, in: rounds), i < presses.count, out(rounds: rounds, at: ms) == nil else { return nil }
+        let done = presses[i].filter { $0.at <= ms }.count
+        return done < rounds[i].flags.count ? PlazaFlagProgress(done: done, total: rounds[i].flags.count) : nil
     }
 
     /// The latest event shown in `[at, at + verdictShow)`.
-    func showing(calls: [PlazaFlagCall], at ms: Int) -> Verdict? {
-        events(calls: calls, at: ms).last { ms < $0.at + PlazaFlag.verdictShow }?.verdict
+    func showing(rounds: [PlazaFlagRound], at ms: Int) -> Verdict? {
+        events(rounds: rounds, at: ms).last { ms < $0.at + PlazaFlag.verdictShow }?.verdict
     }
 }
 
@@ -82,18 +97,5 @@ enum PlazaFlagEnd {
             if k == lastRound { return Ending(round: k, outcome: .winners(survivors)) }
         }
         return nil
-    }
-
-    /// `outCalls[i]`: the call at which seat i stopped (wrong, late or left); nil while in. Seat order is kept.
-    static func outcome(ids: [String], outCalls: [Int?], through k: Int, lastCall: Int) -> Outcome? {
-        let survivors = ids.indices.filter { outCalls[$0] == nil || outCalls[$0]! > k }.map { ids[$0] }
-        if survivors.count == 1 { return .winners(survivors) }
-        if survivors.isEmpty { return .draw(ids.indices.filter { outCalls[$0] == k }.map { ids[$0] }) }
-        return k == lastCall ? .winners(survivors) : nil
-    }
-
-    /// The deadline; the last call's not before `countdownEnd`.
-    static func endsAt(_ k: Int, calls: [PlazaFlagCall]) -> Int {
-        k == calls.count - 1 ? max(calls[k].deadline, PlazaFlag.countdownEnd) : calls[k].deadline
     }
 }

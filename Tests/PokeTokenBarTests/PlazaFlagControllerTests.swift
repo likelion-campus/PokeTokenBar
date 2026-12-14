@@ -114,11 +114,11 @@ final class PlazaFlagControllerTests: XCTestCase {
         c.scene?.update(frameTime)
     }
 
-    /// Frames every 50 ms from `from` until `done`, at most to 90 s. Returns the last ms.
+    /// Frames every 50 ms from `from` until `done`, at most to 150 s. Returns the last ms.
     @discardableResult
     private func drive(_ c: PlazaWindowController, from: Int = -3000, until done: () -> Bool) -> Int {
         var ms = from
-        while ms < 90_000, !done() { at(c, ms); ms += 50 }
+        while ms < 150_000, !done() { at(c, ms); ms += 50 }
         return ms
     }
 
@@ -170,7 +170,7 @@ final class PlazaFlagControllerTests: XCTestCase {
         let play = try XCTUnwrap(c.flagPlay)
         XCTAssertTrue(play.show.caller.worldNodes.allSatisfy { $0.parent == nil }, "the caller is not attached")
         for seat in play.seats.filter(\.ownsActor) { XCTAssertGreaterThan(seat.actor.fullSpriteHeight, 0) }
-        at(c, play.calls[0].deadline)
+        at(c, play.rounds[0].deadline)
         XCTAssertTrue(try XCTUnwrap(c.scene).myActor.greyed, "silence at call 0 still judges me")
     }
 
@@ -255,7 +255,7 @@ final class PlazaFlagControllerTests: XCTestCase {
         start(w.c)
         let c = w.c
         let ms = drive(c) { c.banner != nil }
-        XCTAssertLessThan(ms, 90_000, "test precondition: the game ended")
+        XCTAssertLessThan(ms, 150_000, "test precondition: the game ended")
         await settle()
         XCTAssertEqual(w.me.transport.sent.count, before, "through the frames to the end banner")
         XCTAssertEqual(w.b.session.members[w.me.id]?.tile, tile, "teammates still see me where I was")
@@ -332,9 +332,9 @@ final class PlazaFlagControllerTests: XCTestCase {
         key(PlazaKeyCode.returnKey, c)
         XCTAssertTrue(input.isOpen, "test precondition: Return opened the field")
         shell.focus.removeAll()
-        at(c, play.calls[0].deadline)
+        at(c, play.rounds[0].deadline)
         XCTAssertTrue(try XCTUnwrap(c.scene).myActor.greyed, "silence in the field is late")
-        let ms = drive(c, from: play.calls[0].deadline) { c.banner != nil }
+        let ms = drive(c, from: play.rounds[0].deadline) { c.banner != nil }
         for t in stride(from: ms, through: ms + 5200, by: 50) { at(c, t) }
         XCTAssertNil(c.flagPlay)
         XCTAssertTrue(input.isOpen)

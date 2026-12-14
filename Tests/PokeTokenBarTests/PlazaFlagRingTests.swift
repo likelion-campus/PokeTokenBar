@@ -32,7 +32,7 @@ final class PlazaFlagRingTests: XCTestCase {
             actor.setFrames(frames)
             return PlazaFlagSeat(id: "bot\(i)", name: names[i % names.count], tile: tile, actor: actor, ownsActor: true, facing: PlazaFlagLayout.facing(of: tile))
         }
-        let presses: [[PlazaFlagPress?]?] = seats.indices.map { _ in nil }
+        let presses: [[[PlazaFlagPress]]?] = seats.indices.map { _ in nil }
         let play = PlazaFlagPlay(seed: 1, seats: seats, me: 0, presses: presses, scene: scene, art: art, uptime: { 100 }, reduceMotion: true)
         play.show.setCallerFrames(frames)
         play.start()
