@@ -1,19 +1,17 @@
 import Foundation
 
-/// Where an obstacle race is, as this Mac sees it. A round's countdown and result board are counted from when this Mac saw them.
+/// Where an obstacle race is, as this Mac sees it. The round's countdown is counted from when this Mac saw the lock.
 enum PlazaRacePhase: Equatable, Sendable {
     case countdown(round: Int, left: TimeInterval)
     case running(round: Int)
-    /// `round` was just scored; the next countdown follows.
-    case result(round: Int, left: TimeInterval)
     case over
 }
 
-/// What one machine remembers about an obstacle race and never sends: when it first saw the lock, each count of scored rounds, the first finish
+/// What one machine remembers about an obstacle race and never sends: when it first saw the lock, when it first saw the round scored (the count is 0 or 1), the first finish
 /// of the round in play and the end (all on its own clock), and my own run. A pure value: no stamp from another machine is in it.
 struct PlazaRaceLocal: Equatable, Sendable {
     var game: String
-    /// My first sight of the lock and of each count of scored rounds (the lock for none), and of a finish in the round in play.
+    /// My first sight of the lock and of the scored round (the lock until then), and of a finish in the round in play.
     var lockSeen: Double?, scored: Int?, roundSeen: Double?
     var finishSeen: Double?
     var endSeen: Double?, hostAbsentSince: Double?, lackSince: Double?
@@ -36,8 +34,6 @@ struct PlazaRaceLocal: Equatable, Sendable {
         if ended, endSeen == nil { endSeen = t }
     }
 
-    /// When the round in play (or, during a result, the next) starts on this machine's clock.
-    var runStart: Double? {
-        roundSeen.map { $0 + (scored == 0 ? PlazaGame.countdownSeconds : PlazaRace.resultSeconds + Double(PlazaRace.countdown) / 1000) }
-    }
+    /// When the round starts on this machine's clock: the lock's sight plus the countdown.
+    var runStart: Double? { roundSeen.map { $0 + PlazaGame.countdownSeconds } }
 }

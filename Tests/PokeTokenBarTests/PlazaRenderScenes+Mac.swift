@@ -33,6 +33,13 @@ extension PlazaRenderScenes {
         return out.isEmpty ? nil : out
     }
 
+    /// The maintainer's cached item picture (`item-<name>.png`), or nil when it is not in the sprite cache. Nothing is downloaded.
+    static func realItem(_ name: String) -> PlazaImage? {
+        guard let dir = spritesDir, let source = CGImageSourceCreateWithURL(dir.appendingPathComponent("item-\(name).png") as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        return PlazaImage(cgImage: image)
+    }
+
     static func realFrames(_ id: Int) -> PlazaCharacterFrames? {
         guard let dir = spritesDir, let front = gif(dir.appendingPathComponent("\(id)-a.gif")) else { return nil }
         let back = gif(dir.appendingPathComponent("\(id)-ba.gif"))

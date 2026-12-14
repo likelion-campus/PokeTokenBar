@@ -44,3 +44,4 @@ plaza-chip-name-table.png | windows-app | plaza-chip-name-table.png | not-for-do
 plaza-number-auction.png | windows-app | plaza-number-auction.png
 plaza-auction-name.png | windows-app | plaza-auction-name.png | not-for-docs
 plaza-obstacle-race.png | windows-app | plaza-obstacle-race.png
+plaza-race-item.png | windows-app | plaza-race-item.png

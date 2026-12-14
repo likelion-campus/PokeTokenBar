@@ -17,13 +17,57 @@ final class PlazaRaceCourseTests: XCTestCase {
         XCTAssertTrue(PlazaRaceCourse.make(seed: 7, round: Int.min).isRunnable)
     }
 
-    func testFiveDifferentFloorsAndTheRightLength() {
-        for c in Self.courses.prefix(300) {
-            XCTAssertEqual(Set(c.sections.map(\.floor)).count, 5)
-            XCTAssertEqual(c.rows, c.sections.contains { $0.floor == .water } ? 92 : 94)
+    func testEightSectionsWithSevenBoxRows() {
+        var reachedMax = false
+        for seed in 1...200 {
+            let c = PlazaRaceCourse.make(seed: UInt64(seed), round: 1)
+            XCTAssertEqual(c.sections.count, 8, "seed \(seed)")
+            XCTAssertEqual(c.boxRows.count, 7, "seed \(seed)")
+            XCTAssertLessThanOrEqual(c.rows, PlazaRace.maxRows, "seed \(seed)")
             XCTAssertEqual(c.startRow, c.rows - 6)
-            XCTAssertEqual(c.boxRows.count, 4)
+            if c.rows == PlazaRace.maxRows { reachedMax = true }
         }
+        XCTAssertTrue(reachedMax, "the longest course equals maxRows")
+    }
+
+    func testNoFloorFollowsItselfAndNoneComesMoreThanTwice() {
+        for (s, c) in zip(seeds, Self.courses) {
+            let floors = c.sections.map(\.floor)
+            for i in floors.indices.dropFirst() { XCTAssertNotEqual(floors[i], floors[i - 1], "seed \(s)") }
+            for f in PlazaRaceCourse.Floor.allCases { XCTAssertLessThanOrEqual(floors.filter { $0 == f }.count, 2, "seed \(s): \(f)") }
+        }
+    }
+
+    /// Two water, two log-hill and two cannon sections each get their own bridges, hill and cannons, and the hazards hit a runner standing in them.
+    func testRepeatedFloorsEachGetTheirOwnBridgesAndHazards() {
+        let H = PlazaRaceHazards.self
+        func tiles(_ r: Range<Int>) -> [TilePoint] { r.flatMap { y in (0..<PlazaRace.columns).map { TilePoint(x: $0, y: y) } } }
+        var checkedWater = false, checkedLogs = false, checkedCannons = false
+        for (s, c) in zip(seeds, Self.courses) {
+            let water = c.sections.filter { $0.floor == .water }
+            if water.count == 2 {
+                checkedWater = true
+                for w in water { XCTAssertEqual(c.bridges.filter { w.rows.contains($0.rows.lowerBound) }.count, 2, "seed \(s): a water section's two bridge rows") }
+            }
+            let hills = c.sections.filter { $0.obstacles.contains(.log) }
+            if hills.count == 2 {
+                checkedLogs = true
+                for h in hills { XCTAssertEqual(c.logHills.filter { $0.rows == h.rows }.count, 1, "seed \(s): one log hill per section") }
+                XCTAssertEqual(c.logHills.count, 2, "seed \(s)")
+                for h in hills { XCTAssertTrue(tiles(h.rows).contains { t in if case .log? = H.hit(c, tile: t, from: -1, to: 24_000) { return true } else { return false } }, "seed \(s): this hill's own logs") }
+            }
+            let cannonSections = c.sections.filter { $0.obstacles.contains(.cannon) }
+            if cannonSections.count == 2 {
+                checkedCannons = true
+                for x in cannonSections {
+                    XCTAssertGreaterThanOrEqual(c.cannons.filter { x.rows.contains($0.tile.y) }.count, 1, "seed \(s)")
+                    var noLogs = c; noLogs.logHills = []   // a log hit comes first when the section holds a hill too
+                    let ball: Bool = tiles(x.rows).contains { if case .ball? = H.hit(noLogs, tile: $0, from: -1, to: PlazaRace.ballEvery + 1800) { true } else { false } }
+                    XCTAssertTrue(ball, "seed \(s): this section's own balls")
+                }
+            }
+        }
+        XCTAssertTrue(checkedWater && checkedLogs && checkedCannons, "\(checkedWater) \(checkedLogs) \(checkedCannons)")
     }
 
     func testEveryFloorCarriesOnlyItsOwnObstacles() {
@@ -39,6 +83,8 @@ final class PlazaRaceCourseTests: XCTestCase {
     }
 
     func testEveryCourseCanBeFinishedAndItsBoxRowsAreClear() {
+        let bare = Self.courses.filter { c in c.sections.allSatisfy { $0.floor == .water || $0.obstacles.isEmpty } }.count
+        XCTAssertEqual(bare, 0, "no course falls back to the bare layout")
         for (s, c) in zip(seeds, Self.courses) {
             XCTAssertTrue(c.isRunnable, "seed \(s)")
             for y in c.boxRows { for x in 0..<14 { XCTAssertFalse(c.blocks(TilePoint(x: x, y: y)) || c.isSoft(TilePoint(x: x, y: y))) } }
@@ -157,8 +203,9 @@ final class PlazaRaceCourseTests: XCTestCase {
     /// Pinned so the Mac and Windows make the same course. IF THIS FAILS, players on different versions would run different courses:
     /// once the game has shipped, a change here needs a new `PlazaGameKind` raw value (spec §10).
     func testPinnedCourses() {
+        // race2 (rework spec §8): a change here needs a new kind raw value.
         let pinned: [(UInt64, Int, String)] = [
-            (1, 1, "bb0d71774f78716db0d47c7a61edb2c07a905a34d9d166f76514af74feaec0fe"), (1, 2, "2ad1f4639599116d09b7ee3867925282054a07de59c58ed45d4271a49192c612"), (0xDEAD_BEEF, 3, "fd941896e3acfc6a4c7a35d7101c39615d0c55c78b3cc92cd9da218b5d58198b"),
+            (1, 1, "4a65f65d9398c5319c110971890829f96d162a0cf0b77a7586c1ea99ba18f054"), (1, 2, "050e76ab9b8193d85152a0ea30b863ddd2dd8f131e9aa9c79485a97d0de604b6"), (0xDEAD_BEEF, 3, "c393fb4bd43447ebee17fe43c5462a9d6e9803de524fa9dd3ca2a299f36b4f3a"),
         ]
         for (seed, round, hash) in pinned {
             let text = Self.text(.make(seed: seed, round: round))
@@ -170,8 +217,9 @@ final class PlazaRaceCourseTests: XCTestCase {
     /// rarely taken branch of the ice maze (its removal chance, budget and slide limit). IF THIS FAILS, players on different versions would
     /// run different courses: once the game has shipped, a change here needs a new `PlazaGameKind` raw value (spec §10).
     func testPinnedCourseDigest() {
+        // race2 (rework spec §8): a change here needs a new kind raw value.
         let hashes = Self.courses.map { PlazaParityGoldens.sha256Hex(Array(Self.text($0).utf8)) }
-        XCTAssertEqual(PlazaParityGoldens.sha256Hex(Array(hashes.joined().utf8)), "b368f6d4216fceab00777f432b0526f3d5e3214f4a4cb2652efc3c3aecdd8f1f")
+        XCTAssertEqual(PlazaParityGoldens.sha256Hex(Array(hashes.joined().utf8)), "bf1aa2c1b0b3aeee32d5089b26521c664e5fe6b7d0d48e220fd02ed4a04aae90")
     }
 
     // MARK: helpers

@@ -2990,6 +2990,9 @@ import Observation
     var isRacing: Bool { raceScene != nil }
     /// Made once and kept for the app's life, like the map image.
     private var raceArt: PlazaRaceArt?
+    /// The race boxes' picture (`PlazaRace.boxPicture`), asked for once per controller and handed to every race scene.
+    private var raceBoxPicture: PlazaImage?
+    private var raceBoxPictureLoading = false
     /// The picture last loaded, for a race that starts after it.
     private var lastCharacter: PlazaCharacterFrames?
     /// The game and round the scene on the stage belongs to; nil for a solo race.
@@ -3064,8 +3067,25 @@ import Observation
         raceScene = race   // before `lendStage`: the flights it lands are dropped, not pushed
         scene.lendStage()
         if let lastCharacter { race.setCharacter(lastCharacter) }
+        race.setBoxPicture(raceBoxPicture)
+        loadRaceBoxPicture()
         race.takeStage(runningAt: zero)
         if !chatInput.isOpen { shell.focusScene() }   // an open field keeps its focus
+    }
+
+    /// Asks for the box picture while none is here; the scene on the stage gets it when it arrives. Like the chip's picture, never bundled.
+    private func loadRaceBoxPicture() {
+        guard raceBoxPicture == nil, !raceBoxPictureLoading else { return }
+        raceBoxPictureLoading = true
+        Task { [weak self] in
+            guard let self else { return }
+            let item = await throwItem(PlazaRace.boxItem)
+            raceBoxPictureLoading = false
+            if let item, let picture = PlazaRace.boxPicture(item) {
+                raceBoxPicture = picture
+                raceScene?.setBoxPicture(picture)
+            }
+        }
     }
 
     func endSoloRace() { endRace() }
@@ -4051,7 +4071,7 @@ extension PlazaWindowController {
         race.setRivals(rivals)
     }
 
-    /// Takes the stage for a player of a team race, one scene per round, and gives it back after the final board. Anyone else keeps the plaza.
+    /// Takes the stage for a player of a team race, one scene for its one round, and gives it back after the final board. Anyone else keeps the plaza.
     fileprivate func syncRace(now: Date) {
         guard let s = game.state, s.kind == PlazaGameKind.race.rawValue, s.race != nil, s.startsAt != nil, game.isPlayer,
               let phase = game.racePhase(now: now), let seat = s.players.firstIndex(of: memberID()) else {
@@ -4062,7 +4082,6 @@ extension PlazaWindowController {
         let round: Int
         switch phase {
         case .countdown(let k, _), .running(let k): round = k
-        case .result(let k, _): round = k + 1   // the next round's scene is built now, under the result board
         case .over:
             return syncRaceFinal(s, now: now)
         }
@@ -4088,9 +4107,6 @@ extension PlazaWindowController {
             presentRace(race, runningAt: uptime() + start.timeIntervalSince(now))
             pushRivals()   // the rivals exist before their cached pictures are given
             for (id, frames) in memberFrames where s.players.contains(id) { race.setRivalFrames(id, frames) }
-            if case .result(let k, _) = phase {
-                race.setBoard(PlazaRaceBoard.round(s, round: k, me: memberID()) { [self] in seatLook($0).name })
-            }
             if !hud.isRendering { race.setShown(false) }
         }
         pushRivals()

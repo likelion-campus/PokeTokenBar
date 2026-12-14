@@ -464,7 +464,7 @@ final class PlazaRaceControllerTests: XCTestCase {
                        run: PlazaRaceRun(game: PlazaWindowController.raceFixtureGame, round: 1, tile: tile, facing: .up, stunned: stunned ? true : nil))
     }
 
-    /// Sequence step 1: three rivals on and ahead of their start tiles, me with a sprint.
+    /// Sequence step 1: three rivals on and ahead of their start tiles, me with a big log.
     private func startFixture(_ c: PlazaWindowController) throws -> PlazaRaceScene {
         let row = PlazaRaceCourse.make(seed: Self.fixtureSeed, round: 1).startRow
         func start(_ seat: Int, ahead: Int) -> TilePoint {
@@ -475,7 +475,7 @@ final class PlazaRaceControllerTests: XCTestCase {
                                                                       fixtureRival(2, tile: start(2, ahead: 2), stunned: true),
                                                                       fixtureRival(3, tile: start(3, ahead: 4))])
         let race = try XCTUnwrap(c.raceScene)
-        race.giveItemForTesting(.sprint)
+        race.giveItemForTesting(.bigLog)
         var block = PlazaBitmap(width: 28, height: 32)
         for y in 2..<30 { for x in 3..<25 { block[x, y] = PlazaRGBA(r: 200, g: 80, b: 80, a: 255) } }
         let frames = PlazaCharacterFrames(front: [PlazaFrame(image: PlazaImage(bitmap: block), delay: 0.2)],
@@ -520,7 +520,7 @@ final class PlazaRaceControllerTests: XCTestCase {
         weakRace = race
         XCTAssertTrue(w.c.isRacing)
         XCTAssertTrue(stage.delegate === w.c.raceScene)
-        XCTAssertEqual(race.heldItem, .sprint)
+        XCTAssertEqual(race.heldItem, .bigLog)
         let start = race.runner.tile
         race.stageKeyDown(key(PlazaKeyCode.up))   // from the first frame: there is no countdown
         pumpRace(w.c, 0.3)
@@ -585,10 +585,14 @@ final class PlazaRaceControllerTests: XCTestCase {
         hold(c, PlazaKeyCode.c, 0.05); pumpRace(c, 0.4)
         hold(c, PlazaKeyCode.c, 0.9, repeats: true); pumpRace(c, 0.4)
         hold(c, PlazaKeyCode.v, 0.05); pumpRace(c, 0.4)
+        hold(c, PlazaKeyCode.space, 0.05); pumpRace(c, 0.4)   // the fixture's big log
+        hold(c, PlazaKeyCode.space, 0.05); pumpRace(c, 0.4)   // no item now: nothing (Space overtook before the rework)
+        hold(c, PlazaKeyCode.z, 0.05)
+        XCTAssertTrue(race.isAirborneForTesting(), "Z jumps")
+        pumpRace(c, 0.8)
+        race.giveItemForTesting(.bigLog)
         hold(c, PlazaKeyCode.space, 0.05); pumpRace(c, 0.4)
-        race.giveItemForTesting(.roll)
-        hold(c, PlazaKeyCode.z, 0.05); pumpRace(c, 0.4)
-        XCTAssertEqual(actions, [.tackle, .tackle, .hit, .overtake, .roll], log.joined(separator: "; "))
+        XCTAssertEqual(actions, [.tackle, .tackle, .hit, .bigLog, .bigLog], log.joined(separator: "; "))
         XCTAssertNil(race.heldItem)
     }
 }

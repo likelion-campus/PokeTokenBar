@@ -352,7 +352,7 @@ final class TeamWireTests: XCTestCase {
             .emote(TeamEmote(kind: .question, targetMemberID: nil)),
             .chat(TeamChat(text: "같이 점심?")),
             .draw(TeamDraw(game: "g", turn: 2, seq: 7, op: .stroke, color: 3, width: 1, points: [1, 2, 3, 4])),
-            .race(PlazaRaceSignal(game: "g", round: 1, action: .overtake, target: "m2", direction: nil, tiles: nil, tile: TilePoint(x: 1, y: 2))),
+            .race(PlazaRaceSignal(game: "g", round: 1, action: .tackle, target: "m2", direction: .up, tiles: 1, tile: TilePoint(x: 1, y: 2))),
             .profile(TeamMemberProfile(memberID: "m1", nickname: "Ash", current: mon,
                 dex: [TeamDexSpecies(speciesID: 25, form: nil, name: "Pikachu", rarity: .rare, hasShiny: true, hasNormal: false)])),
         ]
@@ -609,6 +609,24 @@ final class TeamWireTests: XCTestCase {
         XCTAssertEqual(try decoder.append(bad + (try TeamWire.encode(chat))), [chat])
     }
 
+    /// A mixed room (rework spec §8): v2.5.651 still sends "roll", "bomb", "swap" and "swapReply", which this version no longer knows, and
+    /// reads none of the new actions. Each side skips what it cannot read and the frames after it still decode.
+    func testARaceSignalOfAnActionThisVersionDoesNotKnowIsSkippedWhateverVersionSentIt() throws {
+        let chat = TeamMessage.chat(TeamChat(text: "hi"))
+        for action in ["roll", "bomb", "swap", "swapReply", "someFutureItem"] {
+            var decoder = TeamWire.FrameDecoder()
+            let old = frame(#"{"race":{"_0":{"game":"g","round":1,"action":""# + action + #"","tile":{"x":1,"y":1},"targets":["a"]}}}"#)
+            XCTAssertEqual(try decoder.append(old + (try TeamWire.encode(chat))), [chat], action)
+        }
+        // The new actions round-trip under the same "race" key; a v2.5.651 Mac reads none of them and takes the skip above.
+        for action in [PlazaRaceSignal.Action.bigLog, .timeBomb, .gather, .slow, .blackout] {
+            let signal = PlazaRaceSignal(game: "g", round: 1, action: action, target: nil, direction: nil, tiles: nil,
+                                         tile: TilePoint(x: 1, y: 1), targets: action == .bigLog ? nil : ["a"])
+            var decoder = TeamWire.FrameDecoder()
+            XCTAssertEqual(try decoder.append(try TeamWire.encode(.race(signal))), [.race(signal)], action.rawValue)
+        }
+    }
+
     func testALaterChoiceShapeIsDroppedAndTheFrameKept() throws {
         let json = #"{"presence":{"_0":{"nickname":"Ash","character":{"speciesID":25,"isShiny":false,"speciesName":"P"},"inPlaza":true,"tile":{"x":3,"y":4},"facing":"left","isWalking":true,"gameChoice":{"game":3}}}}"#
         var decoder = TeamWire.FrameDecoder()
@@ -677,6 +695,14 @@ final class TeamWireTests: XCTestCase {
         // Every other known key keeps failing loudly.
         let bad = frame(#"{"inventory":{"_0":"nope"}}"#)
         XCTAssertThrowsError(try decoder.append(bad))
+    }
+
+    /// v2.5.651 sent Space as "overtake"; the action is gone, so an old app's frame is skipped and the frames after it still decode.
+    func testAnOldOvertakeFrameIsSkipped() throws {
+        let old = frame(#"{"race":{"_0":{"game":"g","round":1,"action":"overtake","target":"m2","tile":{"x":1,"y":2}}}}"#)
+        var decoder = TeamWire.FrameDecoder()
+        let known = try TeamWire.encode(.profileRequest)
+        XCTAssertEqual(try decoder.append(old + known), [.profileRequest])
     }
 
     func testUnknownItemsInEventAndReactionFramesAreSkipped() throws {
@@ -914,8 +940,8 @@ final class TeamWireTests: XCTestCase {
             let json = try! JSONSerialization.jsonObject(with: TeamWire.encode(m).dropFirst(4)) as! [String: Any]
             return json.keys.first!
         }), ["hello", "inventory", "events", "reactions", "profileRequest", "presence", "emote", "profile", "chat", "draw", "race"])
-        XCTAssertEqual(["tackle", "pull", "hit", "overtake", "roll", "bomb", "blackout", "swap", "swapReply"],
-                       [PlazaRaceSignal.Action.tackle, .pull, .hit, .overtake, .roll, .bomb, .blackout, .swap, .swapReply].map(\.rawValue))
+        XCTAssertEqual(["tackle", "pull", "hit", "bigLog", "timeBomb", "gather", "slow", "blackout"],
+                       [PlazaRaceSignal.Action.tackle, .pull, .hit, .bigLog, .timeBomb, .gather, .slow, .blackout].map(\.rawValue))
         XCTAssertEqual([TeamDraw.Op.stroke, .clear, .snapshot].map(\.rawValue), ["stroke", "clear", "snapshot"])
         XCTAssertEqual([TeamEventKind.hatch, .evolve, .graduate, .dittoReveal].map(\.rawValue), ["hatch", "evolve", "graduate", "dittoReveal"])
         XCTAssertEqual([TeamReactionKind.cute, .lol, .congrats, .comment].map(\.rawValue), ["cute", "lol", "congrats", "comment"])

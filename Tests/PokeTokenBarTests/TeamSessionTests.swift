@@ -1063,7 +1063,7 @@ final class TeamSessionTests: XCTestCase {
         let a = node("A"), b = node("B")
         connect(a, b)
         let state = recruiting(host: a.memberID)
-        let run = PlazaRaceRun(game: state.id, round: 2, tile: TilePoint(x: 4, y: 7), facing: .up, stunned: nil, protected: true, away: nil, finishMs: nil)
+        let run = PlazaRaceRun(game: state.id, round: 1, tile: TilePoint(x: 4, y: 7), facing: .up, stunned: nil, protected: true, away: nil, finishMs: nil)
         a.session.updateGame(state, join: state.id, run: run)
         XCTAssertEqual(b.session.members[a.memberID]?.gameRun, run)
         XCTAssertEqual(b.session.members[a.memberID]?.game, state)
@@ -1072,7 +1072,7 @@ final class TeamSessionTests: XCTestCase {
     func testARunIsNotSentWithoutItsGame() async {
         let a = node("A")
         let state = recruiting(host: a.memberID)
-        let run = PlazaRaceRun(game: state.id, round: 2, tile: TilePoint(x: 4, y: 7), facing: .up, stunned: nil, protected: nil, away: nil, finishMs: nil)
+        let run = PlazaRaceRun(game: state.id, round: 1, tile: TilePoint(x: 4, y: 7), facing: .up, stunned: nil, protected: nil, away: nil, finishMs: nil)
         a.session.updateGame(nil, join: nil, run: run)
         XCTAssertNil(a.session.makePresence().gameRun)
         var other = run
