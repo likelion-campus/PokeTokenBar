@@ -78,6 +78,9 @@ struct TeamPresence: Codable, Equatable, Sendable {
     /// This member's own obstacle race run (`PlazaRaceRun`). Left out when none; a receiver keeps it only inside
     /// `PlazaRaceRun.accepted`'s bounds; unreadable values become nil; earlier versions ignore it.
     @LossyOptional var gameRun: PlazaRaceRun?
+    /// This member's own flag game report (`PlazaFlagReport`). Left out when none; a receiver keeps it only inside
+    /// `PlazaFlagReport.accepted`'s bounds; unreadable values become nil; earlier versions ignore it.
+    @LossyOptional var gameFlag: PlazaFlagReport?
 }
 
 /// 읽을 수 없는 값(나중 버전의 모양, 잘못된 값)을 nil 로 읽는 선택값. 이 필드만 너그럽고 나머지 필드는 합성 Codable 그대로라,

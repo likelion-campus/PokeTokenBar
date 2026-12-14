@@ -1083,6 +1083,30 @@ final class TeamSessionTests: XCTestCase {
         XCTAssertEqual(a.session.makePresence().gameRun, run)
     }
 
+    func testMyFlagReportReachesTeammatesAtOnce() async {
+        let a = node("A"), b = node("B")
+        connect(a, b)
+        let state = recruiting(host: a.memberID)
+        let flag = PlazaFlagReport(game: state.id, passed: 3, out: nil, presses: 6, side: .white)
+        a.session.updateGame(state, join: state.id, flag: flag)
+        XCTAssertEqual(b.session.members[a.memberID]?.gameFlag, flag)
+        XCTAssertEqual(b.session.members[a.memberID]?.game, state)
+    }
+
+    func testAFlagReportIsNotSentWithoutItsGame() async {
+        let a = node("A")
+        let state = recruiting(host: a.memberID)
+        let flag = PlazaFlagReport(game: state.id, passed: 3, out: nil, presses: 6, side: .white)
+        a.session.updateGame(nil, join: nil, flag: flag)
+        XCTAssertNil(a.session.makePresence().gameFlag)
+        var other = flag
+        other.game = "other"
+        a.session.updateGame(state, join: nil, flag: other)
+        XCTAssertNil(a.session.makePresence().gameFlag)
+        a.session.updateGame(state, join: nil, flag: flag)
+        XCTAssertEqual(a.session.makePresence().gameFlag, flag)
+    }
+
     func testARaceSignalReachesTeammates() async {
         let a = node("A"), b = node("B")
         connect(a, b)
