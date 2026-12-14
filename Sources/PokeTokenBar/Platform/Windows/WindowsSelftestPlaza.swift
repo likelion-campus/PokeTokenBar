@@ -289,7 +289,7 @@ extension WindowsSelftest {
         await plazaChipKeysCheck(r, c, shell, hwnd)
         // plaza.auctionKeys: Left, Right, Up, Enter and Esc at the number auction table (a fixture table, the controller's own key guards), with real input on CI.
         await plazaAuctionKeysCheck(r, c, shell, hwnd)
-        // plaza.raceShot / raceKeys / raceEnd: a fixture team race on the stage (the course capture; arrows, C, V, Space and Z with real input on CI).
+        // plaza.raceShot / raceKeys / raceItemShot / raceEnd: a fixture team race on the stage (the course capture; arrows, C, V, Space and Z with real input on CI; a rival's item).
         await plazaRaceChecks(r, c, shell, hwnd)
         // plaza.chat* / plaza.imeChar: Task 11's chat line (the native field, the IME path, focus moves, the tray menu).
         let afterChat = await plazaChatChecks(r, c, shell, hwnd, app: app)
