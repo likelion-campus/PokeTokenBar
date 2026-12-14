@@ -21,7 +21,7 @@ tasks and `parity-report.md` in the Windows port ledger.
 
 Last reviewed against: the popover with Home, Settings, Recap, Shop, Bag, Collection and the Pokémon detail page, dark mode
 and high contrast, the in-app update, the installer and the floating pet with its bubbles, hearts, prayers, hover readout
-and agent reactions, and the `poketokenbar:` link.
+and agent reactions, the `poketokenbar:` link and the plaza obstacle race.
 
 ## Approved by the user
 
@@ -83,6 +83,7 @@ and agent reactions, and the `poketokenbar:` link.
 | `.regularMaterial` plates (the +XP capsule, number tags, chevron circles) are light translucent fills | no blur |
 | Evolution line: chevrons appear without the 0.15 s fade; arrows are Segoe Fluent E72A; the "?" node is Pretendard Bold; the egg emoji is orange, not cream | fonts and glyph tables |
 | The Mac's shadow in hover states is the canvas shadow (blur 4, y 2) | the canvas has one shadow model |
+| At a display scale that is not a whole number (125 %, 150 %) the pixels of the plaza and the race course can be of uneven size | Windows display scaling; the Mac's scales are whole (race spec §11) |
 | Empty Bag keeps the 520 pt content area; the Mac's popover shrinks | resizing on a tab switch would make the window jump |
 | Texts that are `lineLimit` on the Mac wrap instead of being cut | no truncation model on the kit's labels |
 
