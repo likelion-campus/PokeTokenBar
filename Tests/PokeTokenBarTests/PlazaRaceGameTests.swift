@@ -90,7 +90,7 @@ final class PlazaRaceGameTests: XCTestCase {
         XCTAssertNil(PlazaRace.accepted(PlazaRaceState(marks: [[f(1), f(2), f(3)]], step: 1), players: 2))
         for ms in [-1, 180_001] { XCTAssertNil(PlazaRace.accepted(PlazaRaceState(marks: [[f(ms), nil]], step: 1), players: 2), "ms \(ms)") }
         XCTAssertNotNil(PlazaRace.accepted(PlazaRaceState(marks: [[f(180_000), nil]], step: 1), players: 2))
-        for rw in [-1, 94] { XCTAssertNil(PlazaRace.accepted(PlazaRaceState(marks: [[r(rw), nil]], step: 1), players: 2), "row \(rw)") }
+        for rw in [-1, 142] { XCTAssertNil(PlazaRace.accepted(PlazaRaceState(marks: [[r(rw), nil]], step: 1), players: 2), "row \(rw)") }
         for left in [[1, 0], [1, 1], [2], [-1]] { XCTAssertNil(PlazaRace.accepted(PlazaRaceState(left: left, step: 1), players: 2), "left \(left)") }
         XCTAssertNil(PlazaRace.accepted(PlazaRaceState(marks: [row, row], step: 1), players: 2), "step below the marks")
         XCTAssertNil(PlazaRace.accepted(PlazaRaceState(step: 1_001), players: 2))
@@ -108,7 +108,7 @@ final class PlazaRaceGameTests: XCTestCase {
         XCTAssertNotNil(PlazaRaceRun.accepted(run(game: String(repeating: "g", count: TeamWire.maxFieldBytes))))
         for round in [-1, 0, 2, Int.min] { XCTAssertNil(PlazaRaceRun.accepted(run(round: round)), "round \(round)") }
         for x in [-1, 14] { XCTAssertNil(PlazaRaceRun.accepted(run(x: x)), "x \(x)") }
-        for y in [-1, 94] { XCTAssertNil(PlazaRaceRun.accepted(run(y: y)), "y \(y)") }
+        for y in [-1, 142] { XCTAssertNil(PlazaRaceRun.accepted(run(y: y)), "y \(y)") }
         for ms in [-1, 180_001] { XCTAssertNil(PlazaRaceRun.accepted(run(finishMs: ms)), "finishMs \(ms)") }
         XCTAssertNotNil(PlazaRaceRun.accepted(run(x: 13, y: 93, finishMs: 180_000)))
     }

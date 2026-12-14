@@ -71,8 +71,14 @@ struct PlazaRaceCourse: Equatable, Sendable {
 
     /// `built` is false when an ice section's maze ran out of budget: that try is lost like an unrunnable course.
     private static func generate(_ g: inout PlazaSplitMix64) -> (course: PlazaRaceCourse, built: Bool) {
-        let order = distinct(Floor.allCases.count, of: Floor.allCases.count, &g)
-        var c = layout(floors: order.prefix(PlazaRace.sections).map { Floor.allCases[$0] }) { rows in
+        // One floor per section: never the previous one, each at most twice.
+        var floors: [Floor] = [], counts: [Floor: Int] = [:]
+        for _ in 0..<PlazaRace.sections {
+            let choices = Floor.allCases.filter { $0 != floors.last && counts[$0, default: 0] < 2 }
+            let f = choices[draw(choices.count, &g)]
+            floors.append(f); counts[f, default: 0] += 1
+        }
+        var c = layout(floors: floors) { rows in
             let p = distinct(2, of: 3, &g).map { [1, 5, 9][$0] }
             return Bridge(rows: rows, wood: p[0] + 1, stone: p[1])
         }

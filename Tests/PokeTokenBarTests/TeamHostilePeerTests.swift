@@ -201,6 +201,14 @@ final class TeamHostilePeerTests: XCTestCase {
         let last = #"{"presence":{"_0":{"nickname":"x","character":{"speciesID":25,"isShiny":false,"speciesName":"P"},"inPlaza":true,"tile":{"x":7,"y":8},"facing":"left","isWalking":true,"gameRun":{"game":"g","round":1,"tile":{"x":1,"y":1},"facing":"up","finishMs":180000}}}}"#
         say(try JSONDecoder().decode(TeamMessage.self, from: Data(last.utf8)), from: peer)
         XCTAssertEqual(session.members["hostile"]?.gameRun?.finishMs, 180_000, "the full 150 s limit plus its slack is accepted")
+        XCTAssertEqual(PlazaRace.maxRows, 142, "8 + 8 x (13 + 3) + 6")
+        func run(y: Int) -> String {
+            #"{"presence":{"_0":{"nickname":"x","character":{"speciesID":25,"isShiny":false,"speciesName":"P"},"inPlaza":true,"tile":{"x":7,"y":8},"facing":"left","isWalking":true,"gameRun":{"game":"g","round":1,"tile":{"x":1,"y":\#(y)},"facing":"up"}}}}"#
+        }
+        say(try JSONDecoder().decode(TeamMessage.self, from: Data(run(y: 141).utf8)), from: peer)
+        XCTAssertEqual(session.members["hostile"]?.gameRun?.tile.y, 141, "the longest course's last row is accepted")
+        say(try JSONDecoder().decode(TeamMessage.self, from: Data(run(y: 142).utf8)), from: peer)
+        XCTAssertNil(session.members["hostile"]?.gameRun, "row 142 is dropped")
     }
 
     func testAnAbsurdRaceSignalIsDropped() async {

@@ -4,7 +4,7 @@ import Foundation
 // ranks and standings from it. Built like the number auction (`PlazaAuction`).
 
 extension PlazaRace {
-    static let maxPlayers = 8, rounds = 1, maxRows = 94
+    static let maxPlayers = 8, rounds = 1, maxRows = 142
     static let roundSeconds: TimeInterval = 150, afterFirstFinish: TimeInterval = 25, finalSeconds: TimeInterval = 8
     static let maxFinishMs = 180_000, maxStep = 1_000
 

@@ -1501,6 +1501,21 @@ final class PlazaRaceSceneTests: XCTestCase {
         }
     }
 
+    func testTheProgressBarFitsEightFlagsInTheSmallestWindow() async throws {
+        let longest = try XCTUnwrap((1...200).lazy.map { Course.make(seed: UInt64($0), round: 1) }.first { $0.rows == PlazaRace.maxRows })
+        let r = try teamRig(longest, players: 8, size: small)
+        let y = r.scene.course.startRow
+        r.scene.setRivals((1..<8).map { rival("r\($0)", seat: $0, at: TilePoint(x: $0, y: y - $0 * 3)) })
+        r.frame(5_000)
+        XCTAssertEqual(r.scene.course.sections.count, 8)
+        XCTAssertFalse(r.scene.hudBarFrame.isEmpty)
+        XCTAssertTrue(PlazaTestGeometry.inside(r.scene.hudBarFrame, r.scene.viewRect), "the bar lies inside the view")
+        let texts = r.scene.hudTextFrames
+        for i in texts.indices { for j in texts.indices where j > i {
+            XCTAssertFalse(PlazaTestGeometry.overlaps(texts[i], texts[j]), "\(texts[i]) over \(texts[j])")
+        } }
+    }
+
     func testAfterMyFinishTheCameraFollowsTheLeadingRunnerStillRunning() async throws {
         let r = try teamRig(players: 3)
         r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 10, y: 50)), rival("b", seat: 2, at: TilePoint(x: 11, y: 70))])

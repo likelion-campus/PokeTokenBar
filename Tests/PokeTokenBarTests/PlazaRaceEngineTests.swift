@@ -277,7 +277,7 @@ final class PlazaRaceEngineTests: XCTestCase {
         let s = try XCTUnwrap(start)
         XCTAssertEqual(room.base - s, 150, accuracy: 0.4, "neither run ended or scored the round early")
         XCTAssertEqual(room.race()?.marks[0].map { $0?.ms }, [nil, nil, nil])
-        XCTAssertEqual(room.race()?.marks[0].map { $0?.row }, [50, 93, 93])
+        XCTAssertEqual(room.race()?.marks[0].map { $0?.row }, [50, 141, 141])
     }
 
     /// R11.
