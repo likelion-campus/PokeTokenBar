@@ -587,7 +587,7 @@ import Observation
         if let session {
             sendPosition(inPlaza: true, scene: s)
             s.onLocalPositionChange = { [weak self] _, _, _ in
-                guard let self, let scene = self.scene else { return }
+                guard let self, self.flagPlay == nil, let scene = self.scene else { return }   // a solo flag game sends nothing
                 self.sendPosition(inPlaza: true, scene: scene)
                 self.refreshMinimap()
                 self.refreshHint()
@@ -1897,7 +1897,7 @@ import Observation
 
     /// 집중 중이거나 모닥불 메뉴를 연 나는 밀리지 않는다.
     /// A participant of a race is neither pushed nor pulled in the plaza while it runs (spec §4): such moves are dropped, never queued.
-    private var canBePushed: Bool { !isFocusing && !isCampfireMenuOpen && !isRacing }
+    private var canBePushed: Bool { !isFocusing && !isCampfireMenuOpen && !isRacing && flagPlay == nil }
 
     /// 물속(헤엄치거나 잠수)의 내가 지금 C로 끌어들일 수 있는 팀원과 그 모양. 물 밖이면 nil.
     private func pullTarget(_ scene: PlazaScene) -> (id: String, pull: PlazaPullUnder.Pull)? {
@@ -2062,6 +2062,8 @@ import Observation
         var text: String?
         if isPhotoMode {
             text = nil
+        } else if let play = flagPlay {
+            text = play.hint
         } else if let hint = gameView.hint, overlayModel.content == .none, !chatInput.isOpen {
             text = hint   // 미니게임 중에는 누가 폭탄을 들었는지가 다른 안내보다 먼저다
         } else if let until = prayedHintUntil, clock() < until, subject().speciesID == nil, overlayModel.content == .none, !chatInput.isOpen {
@@ -2190,6 +2192,7 @@ import Observation
             shell.focusScene()
             return
         }
+        if flagPlay != nil { shell.focusScene(); return }   // the flag game holds me on my seat
         standUp()
         scene?.walk(toMember: id)
         shell.focusScene()
@@ -2583,7 +2586,7 @@ import Observation
     }
 
     /// 배너를 띄우고 4초 뒤 지운다. 그 사이 새 배너가 오면 새 배너가 처음부터 4초를 받는다.
-    func showBanner(_ text: String) {
+    func showBanner(_ text: String, for duration: Duration = PlazaWindowController.bannerDuration) {
         guard scene != nil else { return }
         bannerTask?.cancel()
         bannerGeneration += 1
@@ -2591,7 +2594,7 @@ import Observation
         overlayModel.banner = text
         bannerTask = Task { [weak self] in
             guard let self else { return }
-            await self.bannerSleep(Self.bannerDuration)
+            await self.bannerSleep(duration)
             guard !Task.isCancelled, generation == self.bannerGeneration else { return }
             self.overlayModel.banner = nil
         }
@@ -3076,9 +3079,61 @@ import Observation
         if let ended { showBanner(raceResultBanner(ended)) }
     }
 
+    // MARK: - Flag game (solo)
+
+    /// The flag game that holds the plaza's camera and keys; nil outside one. A solo game sends nothing to teammates.
+    private(set) var flagPlay: PlazaFlagPlay?
+    private var flagArt: PlazaFlagArt?
+
+    private func makeFlagArt() -> PlazaFlagArt? {
+        if let flagArt { return flagArt }
+        guard let art = PlatformPlaza.tileSheet().flatMap({ PlazaFlagArt(sheet: $0) }) else {
+            AppLog.write("plaza flags: no tile sheet, no game")
+            return nil
+        }
+        flagArt = art
+        return art
+    }
+
+    /// Hidden dev start (--flags-solo): me in seat 3 against seven bots.
+    func startFlagSolo(seed: UInt64 = .random(in: .min ... .max)) {
+        guard let scene else { AppLog.write("plaza flags: no plaza, no game"); return }
+        guard flagPlay == nil, !isRacing else { AppLog.write("plaza flags: a game or a race is already running"); return }
+        guard subject().speciesID != nil else { AppLog.write("plaza flags: an egg cannot play"); return }
+        guard let art = makeFlagArt() else { return }
+        groupPhoto?.task.cancel()
+        groupPhoto = nil
+        overlayModel.countdown = nil
+        if isPhotoMode { scene.exitPhotoMode() }
+        closeTable()
+        if overlayModel.content != .none { closeOverlay() }
+        if isFocusing { endFocusSilently() }
+        let play = PlazaFlagPlay.solo(seed: seed, me: (id: memberID(), name: nickname()), scene: scene, art: art,
+                                      uptime: uptime, reduceMotion: PlatformPlaza.reduceMotion())
+        flagPlay = play   // before `start()`: its teleport meets the position guard
+        hud.suppressed = [.shortcuts]
+        play.onHintChange = { [weak self] in self?.refreshHint() }
+        play.onEnded = { [weak self] text in self?.showBanner(text, for: .milliseconds(PlazaFlag.endShow)) }
+        play.onFinished = { [weak self] in self?.endFlagGame() }
+        play.start()
+        refreshHint()
+        play.loadPictures(with: loader)
+    }
+
+    func endFlagGame() {
+        guard let play = flagPlay else { return }
+        play.stop()
+        flagPlay = nil
+        hud.suppressed = []
+        refreshHint()
+        if let scene { sendPosition(inPlaza: true, scene: scene) }
+        if !chatInput.isOpen { shell.focusScene() }   // an open field keeps its focus
+    }
+
     /// 마지막 칸을 저장하고 장면과 창 내용을 해제해 그리기를 멈춘다.
     func handleClose() {
         endSoloRace()   // the plaza gets its stage back first, so it closes as it always does
+        endFlagGame()
         lastCharacter = nil
         logState("closing")   // 멈춘 광장을 닫아 되살리는 순간의 상태
         if scene?.isDiving == true { scene?.setDiving(false) }

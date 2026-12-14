@@ -205,6 +205,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             plaza.show()
             plaza.startSoloRace()
         }
+        // Hidden: the flag game against seven bots, alone; nothing is sent to the team.
+        if CommandLine.arguments.contains("--flags-solo") {
+            plaza.show()
+            plaza.startFlagSolo()
+        }
     }
 
     /// Observe usage settings and the enabled growth text together, including companion-only changes.
