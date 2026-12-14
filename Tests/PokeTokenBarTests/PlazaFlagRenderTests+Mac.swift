@@ -142,4 +142,98 @@ final class PlazaFlagRenderTests: XCTestCase {
                   columns: moments.map(\.label), to: url.appendingPathComponent("flag-game.png"))
         print("flag render: ring tiles \(PlazaFlagLayout.seats(8).map { "(\($0.x),\($0.y)) \(PlazaFlagLayout.facing(of: $0))" })")
     }
+    // MARK: the screenshot (TEAM.md)
+
+    /// The picture the `TEAM.md` shows: a six-seat play (me "하늘", sample names) in round 3's input at 960x640, backing 1, drawn offscreen by `SKRenderer`
+    /// with no window. Written to `PTB_PLAZA_SHOT_OUT/screenshot-plaza-flag-game.png` and only then; `PTB_PLAZA_RENDER_SPRITES` gives real sprites.
+    func testWriteFlagScreenshot() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["PTB_PLAZA_SHOT_OUT"] else { throw XCTSkip("PTB_PLAZA_SHOT_OUT not set") }
+        let art = try XCTUnwrap(PlazaFlagArt(sheet: XCTUnwrap(PlatformPlaza.tileSheet(), "bundled plaza-tiles.png missing")))
+        let renderer = try XCTUnwrap(PlazaOffscreenRenderer(), "no Metal device")
+        let size = CGSize(width: 960, height: 640)
+        let names = ["지아", "민수", "하늘", "도윤", "서연", "준호"], mySeat = 2
+        let bots = [0, 1, 2, 3, 4]                                     // PlazaFlagBots indices of the five bot seats, in seat order
+        let real = (PlazaFlagBots.species + [122, 25]).map { PlazaRenderScenes.realFrames($0) }
+        let usingReal = real.allSatisfy { $0 != nil }
+        print("flag screenshot: \(usingReal ? "real sprites from PTB_PLAZA_RENDER_SPRITES" : "fixture sprite blocks (PlazaRenderScenes.frames)")")
+
+        // The moment: my second press of round 3 plus 100 ms, with exactly one bot out for less than `verdictShow` (its "탈락" still up) and a bot's flag still up.
+        func picks(_ seed: UInt64) -> (rounds: [PlazaFlagRound], at: Int)? {
+            let rounds = PlazaFlagRounds.make(seed: seed)
+            let at = rounds[2].inputAt + 400 + 450 + 100
+            let runs = bots.map { PlazaFlagRun(presses: PlazaFlagBots.presses(seed: seed, bot: $0, rounds: rounds)) }
+            let falls = runs.compactMap { $0.out(rounds: rounds, at: at) }
+            guard falls.count == 1, at - falls[0].at < PlazaFlag.verdictShow,
+                  runs.contains(where: { $0.raised(rounds: rounds, at: at) != nil }) else { return nil }
+            return (rounds, at)
+        }
+        let seed = try XCTUnwrap((1...3000).map { UInt64($0) }.first { picks($0) != nil }, "no seed with one bot out and one flag up at round 3's second press")
+        let (rounds, momentMs) = try XCTUnwrap(picks(seed))
+        print("flag screenshot: seed \(seed), moment \(momentMs) ms")
+
+        renderer.startFresh()
+        let pin = PlazaFixtureTime.pin()
+        defer { pin.restore() }
+        var o = PlazaRenderScenes.Options()
+        o.me = TilePoint(x: 24, y: 19)
+        o.nickname = names[mySeat]
+        let stage = PlazaRenderScenes.stage(o, on: SpriteKitStage(size: size))
+        let scene = stage.scene
+        scene.size = size
+        scene.backingOverride = 1
+        scene.campfireLit = true
+        if usingReal { scene.setCharacter(real[PlazaFlagBots.species.count + 1]!) }
+        let tiles = PlazaFlagLayout.seats(names.count)
+        var seats: [PlazaFlagSeat] = []
+        var botOf: [Int: Int] = [:]
+        for i in names.indices {
+            if i == mySeat {
+                seats.append(PlazaFlagSeat(id: "me", name: names[i], tile: tiles[i], kind: .me, facing: PlazaFlagLayout.facing(of: tiles[i])))
+            } else {
+                let b = bots[i < mySeat ? i : i - 1]
+                botOf[i] = b
+                let id = "flag-bot-\(b + 1)"
+                seats.append(PlazaFlagSeat(id: id, name: names[i], tile: tiles[i],
+                                           kind: .bot(PlazaActor(name: names[i], color: PlazaNameColor.color(forMemberID: id)),
+                                                      presses: PlazaFlagBots.presses(seed: seed, bot: b, rounds: rounds)),
+                                           facing: PlazaFlagLayout.facing(of: tiles[i])))
+            }
+        }
+        let zero = 100.0
+        var now = zero
+        let play = PlazaFlagPlay(seed: seed, seats: seats, scene: scene, art: art, uptime: { now }, reduceMotion: true, endsItself: true)
+        for seat in play.seats { XCTAssertTrue(PlazaMapData.map.isWalkable(seat.tile), "\(seat.tile) is walkable") }
+        play.start()
+        let looks: [PlazaRenderLook] = [.ash, .brock, .misty, .dawn, .ditto]
+        for (i, seat) in play.seats.enumerated() {
+            guard case .bot(let actor, _) = seat.kind, let b = botOf[i] else { continue }
+            actor.setFrames(real[b] ?? PlazaRenderScenes.frames(looks[bots.firstIndex(of: b)!]))
+        }
+        if usingReal, let caller = real[PlazaFlagBots.species.count] { play.show.setCallerFrames(caller) }
+
+        let mine = rounds.flatMap { r in r.flags.enumerated().map { (at: r.inputAt + 400 + $0 * 450, side: $1) } }
+        let pixels = (width: Int(size.width), height: Int(size.height))
+        var pressed = 0, frameT = 0.0, ms = -PlazaFlag.countdown
+        while ms < momentMs {
+            now = zero + Double(ms + PlazaFlag.countdown) / 1000
+            while pressed < mine.count, ms >= mine[pressed].at {
+                scene.handleKeyDown(keyCode: mine[pressed].side == .blue ? PlazaKeyCode.left : PlazaKeyCode.right, characters: nil, isRepeat: false)
+                pressed += 1
+            }
+            frameT += 0.016
+            scene.update(PlazaOffscreenRenderer.clockBase + frameT)
+            ms += 16
+        }
+        now = zero + Double(momentMs + PlazaFlag.countdown) / 1000
+        scene.update(PlazaOffscreenRenderer.clockBase + frameT + 0.016)
+        let sk = PlazaRenderHarness.skScene(of: scene)
+        for _ in 0..<PlazaRenderRun.warmUpPasses { renderer.pass(sk, points: size, pixels: pixels, time: frameT) }
+        let png = try XCTUnwrap(PlazaRenderRun.png(bgra: renderer.bytes(), width: pixels.width, height: pixels.height))
+        let url = URL(fileURLWithPath: dir).appendingPathComponent("screenshot-plaza-flag-game.png")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try png.write(to: url)
+        print("flag screenshot written to \(url.path)")
+        XCTAssertFalse(scene.myActor.greyed, "I press perfectly")
+        play.stop()
+    }
 }
