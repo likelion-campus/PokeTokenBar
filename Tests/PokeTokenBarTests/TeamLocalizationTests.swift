@@ -30,7 +30,6 @@ final class TeamLocalizationTests: XCTestCase {
         XCTAssertEqual(l.plazaRaceTeamHint, "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 아이템")
         XCTAssertEqual(l.plazaRaceItemHint("폭탄"), "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 폭탄")
         XCTAssertEqual(l.plazaGameRules(.race)[1], "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 아이템")
-        XCTAssertEqual(l.plazaRaceBoom, "펑!")
         XCTAssertEqual(l.plazaRaceStatus, "장애물 달리기 진행 중")
         XCTAssertEqual(l.plazaRaceClock(time: "0:23"), "0:23")
         XCTAssertEqual(l.plazaRaceLeft(seconds: 15), "15초 남음")

@@ -931,7 +931,6 @@ extension L {
     }
     /// The notice when the item key finds nobody to aim at (the item stays).
     var plazaRaceNobodyLeft: String { "남은 사람이 없어요" }
-    var plazaRaceBoom: String { "펑!" }
     var plazaRaceBarFinish: String { "도착" }
     var plazaRaceBarStart: String { "출발" }
     func plazaRaceResultLeft(name: String) -> String { "\(name) 나감" }

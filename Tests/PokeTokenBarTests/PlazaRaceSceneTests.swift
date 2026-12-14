@@ -2531,12 +2531,14 @@ final class PlazaRaceSceneTests: XCTestCase {
         let ms = walkOntoBox(r)
         r.frame(ms + 16)
         XCTAssertEqual(nodeCount(r.scene.root), before, "a pick-up")
+        var bombOnRival = 0   // the time bomb hangs over rival "a" from now on: the actor's bomb node (made with it) joins the camera
         for item in PlazaRaceItem.allCases {
             r.scene.giveItemForTesting(item)
             r.scene.stageKeyDown(key(PlazaKeyCode.space))
             r.frame(r.scene.raceMilliseconds + 16)
+            if item == .timeBomb { bombOnRival = 1 }
             XCTAssertNil(r.scene.heldItem, "Space used the \(item)")
-            XCTAssertEqual(nodeCount(r.scene.root), before, "Space with \(item)")
+            XCTAssertEqual(nodeCount(r.scene.root), before + bombOnRival, "Space with \(item)")
         }
         // And the same items received. The time bomb puts the actor's one bomb node on my camera (made with the actor), nothing more.
         r.scene.receive(item(.timeBomb, at: TilePoint(x: 6, y: me.y - 20), naming: ["me"]), from: "a")
@@ -2549,8 +2551,8 @@ final class PlazaRaceSceneTests: XCTestCase {
         }
     }
 
-    /// The burst's sprites belong to the plaza's firework layer, made with the scene: they are filled as the pieces first show and then reused, so
-    /// the tree grows by one burst's pieces at most and a third burst makes none.
+    /// The burst's sprites belong to the plaza's firework layer, whose pool is made with the scene (`prewarm`): no blast makes a node, only the
+    /// actor's bomb node comes and goes.
     func testRepeatedBlastsReuseTheBurstSprites() async throws {
         try XCTSkipIf(PlazaActor.bombTextures.isEmpty, "bundled plaza-bomb.png missing")
         let r = try teamRig()
@@ -2575,8 +2577,9 @@ final class PlazaRaceSceneTests: XCTestCase {
         let third = peak(at: 12016)
         XCTAssertEqual(r.scene.runner.blastedAt, 15016)
         XCTAssertEqual(third, second, "the pool has stopped growing")
-        XCTAssertLessThanOrEqual(second - baseline, 1 + 40, "the bomb node and one burst's sprites, at most")
-        XCTAssertGreaterThanOrEqual(second, first)
+        // The bomb node, counted twice here (under the root and under the camera): the burst's sprites were made with the scene.
+        XCTAssertLessThanOrEqual(first - baseline, 2)
+        XCTAssertLessThanOrEqual(second - baseline, 2)
     }
 
     // MARK: two scenes, both still running (the defect never showed with rivals that stood still)
@@ -2637,6 +2640,175 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertLessThan(a.scene.runner.tile.y, before.y - 8, "and it ran the whole time")
         XCTAssertNil(b.scene.runner.bombFuseEnd, "the user is not the bomb's target")
     }
+    // MARK: what the other runners' items look like on my screen (rework spec §5.5–5.6)
+
+    /// A time bomb A used on B hangs over B on both screens for three seconds, then blasts on both.
+    func testATimeBombHangsOverTheVictimOnBothScreensAndBlastsOnBoth() async throws {
+        let (a, b, _, _) = try movingPair()
+        var ms = a.scene.raceMilliseconds + 16
+        a.scene.giveItemForTesting(.timeBomb)
+        a.scene.stageKeyDown(key(PlazaKeyCode.space))
+        let pressed = ms
+        var aBlastAt: Int?, bBlastAt: Int?, aBurst = false, bBurst = false
+        while ms < pressed + 3500 {
+            a.frame(ms); b.frame(ms)
+            if ms < pressed + 2900 {
+                XCTAssertTrue(a.scene.rivals.hasBomb("b"), "the bomb over B on A's screen at \(ms - pressed)")
+                XCTAssertTrue(b.scene.runnerActor.hasBomb, "and on B's own at \(ms - pressed)")
+            }
+            if aBlastAt == nil, a.scene.rivalActor("b")?.isBlasting == true { aBlastAt = ms - pressed }
+            if bBlastAt == nil, b.scene.runnerActor.isBlasting { bBlastAt = ms - pressed }
+            aBurst = aBurst || a.scene.blastSpritesShown > 0
+            bBurst = bBurst || b.scene.blastSpritesShown > 0
+            ms += 16
+        }
+        let drawnOnA = try XCTUnwrap(aBlastAt, "the blast on A's screen"), drawnOnB = try XCTUnwrap(bBlastAt, "the blast on B's screen")
+        XCTAssertEqual(Double(drawnOnA), 3000, accuracy: 100)
+        XCTAssertEqual(Double(drawnOnB), 3000, accuracy: 100)
+        XCTAssertTrue(aBurst && bBurst, "a burst on both screens")
+        XCTAssertFalse(a.scene.rivals.hasBomb("b"))
+        XCTAssertFalse(b.scene.runnerActor.hasBomb)
+        XCTAssertNil(a.scene.runnerActor.hasBomb ? true : nil, "A is not the target")
+        XCTAssertTrue(b.scene.runner.isStunned(at: pressed + 3100) || b.scene.runner.blastedAt != nil, "B is stunned on B's PC")
+        XCTAssertTrue(a.scene.rivals.showsStars("b"), "and A sees its stars")
+    }
+
+    /// A stands behind B; the gather pulls B back to A's row. Both screens end B on the same tile; A's drawing slides there in a straight
+    /// line (never a blink), and what B's presence tells afterwards does not draw it from where it was.
+    func testGatherSlidesTheVictimOnBothScreensToTheSameTile() async throws {
+        let (a, b, _, _) = try movingPair()
+        a.scene.stageKeyUp(keyCode: PlazaKeyCode.up)
+        var ms = a.scene.raceMilliseconds + 16
+        for _ in 0..<60 { a.frame(ms); b.frame(ms); ms += 16 }   // B runs on and gets ahead
+        let user = a.scene.runner.tile
+        let old = b.scene.runner.tile
+        XCTAssertLessThan(old.y, user.y - 4, "B is well ahead")
+        let landing = try XCTUnwrap(PlazaRaceItems.landings(course: a.scene.course, user: user, targets: ["b"])["b"])
+        let slide = PlazaRaceRunner.gatherMs(from: old, to: landing)
+        let stepBound = Double(max(abs(landing.x - old.x), abs(landing.y - old.y))) / (Double(slide) / 1000) * 0.016
+        a.scene.giveItemForTesting(.gather)
+        a.scene.stageKeyDown(key(PlazaKeyCode.space))
+        let pressed = ms
+        XCTAssertTrue(a.scene.rivals.isGathering("b"))
+        let s = a.scene.side
+        func drawn() throws -> CGPoint {
+            let actor = try XCTUnwrap(a.scene.rivalActor("b"))
+            return CGPoint(x: actor.characterX / s, y: actor.characterY / s)
+        }
+        var last = try drawn(), biggest = 0.0, ended: CGPoint?, bTiles: Set<TilePoint> = []
+        while ms < pressed + 1500 {
+            a.frame(ms); b.frame(ms)
+            let now = try drawn()
+            biggest = max(biggest, Double(max(abs(now.x - last.x), abs(now.y - last.y))))
+            last = now
+            if ended == nil, !a.scene.rivals.isGathering("b") { ended = now }
+            if b.scene.runner.isGathering(at: ms) { bTiles.insert(b.scene.runner.tile) }
+            ms += 16
+        }
+        XCTAssertEqual(bTiles, [landing], "B's PC slides to the landing tile")
+        let end = try XCTUnwrap(ended, "A's drawing ended its slide")
+        let me = CGFloat(a.scene.runnerActor.characterY) / s
+        XCTAssertEqual(end.x, 2 + CGFloat(landing.x) + 0.5, accuracy: 0.2, "and so does A's drawing (column)")
+        XCTAssertEqual(end.y - me, -CGFloat(landing.y - user.y), accuracy: 0.2, "(row, against my own runner)")
+        XCTAssertLessThanOrEqual(biggest, stepBound + 0.1, "never more than the slide's step in one frame, not even after it")
+    }
+
+    func testASlowedRivalShowsStarsUntilTheEnd() async throws {
+        let (a, b, _, _) = try movingPair()
+        var ms = a.scene.raceMilliseconds + 16
+        XCTAssertFalse(a.scene.rivals.showsStars("b"))
+        a.scene.giveItemForTesting(.slow)
+        a.scene.stageKeyDown(key(PlazaKeyCode.space))
+        let pressed = ms
+        var last: Int?
+        while ms < pressed + 4400 {
+            a.frame(ms); b.frame(ms)
+            if a.scene.rivals.showsStars("b") { last = ms - pressed }
+            ms += 16
+        }
+        XCTAssertTrue(b.scene.runner.isSlowed(at: pressed + 100) || b.scene.runner.isSlowed(at: pressed + 3000), "B is slowed on its own PC")
+        XCTAssertEqual(Double(try XCTUnwrap(last)), 4000, accuracy: 100, "the stars show to the end of the slow, and not past it")
+        XCTAssertFalse(a.scene.rivals.showsStars("b"))
+    }
+
+    /// A scene with two rivals, "a" and "b", both running (their tiles advance with the frames), and me.
+    /// `step(ms, b:)` is one frame; `b` is where rival "b" says it is (nil: running on).
+    private func threeRacers() throws -> (r: Rig, step: (Int, TilePoint?) -> Void) {
+        let r = try teamRig(players: 3)
+        let me = r.scene.runner.tile
+        func at(_ ms: Int, _ x: Int) -> TilePoint { TilePoint(x: x, y: me.y - 6 - ms / 200) }
+        let step = { (ms: Int, b: TilePoint?) in
+            r.scene.setRivals([self.rival("a", seat: 1, at: at(ms, 6)), self.rival("b", seat: 2, at: b ?? at(ms, 10))])
+            r.frame(ms)
+        }
+        step(0, nil)
+        return (r, step)
+    }
+
+    /// The third racer's view: "a" hits "b" and me. Two-scene tests never reach it.
+    func testIDrawAnotherRunnersItemThatHitsATeammate() async throws {
+        let (r, step) = try threeRacers()
+        let user = TilePoint(x: 6, y: r.scene.runner.tile.y - 6)
+        var ms = 100
+        step(ms, nil)
+        r.scene.receive(item(.timeBomb, at: user, naming: ["b", "me"]), from: "a")
+        r.scene.receive(item(.slow, at: user, naming: ["b", "me"]), from: "a")
+        r.scene.receive(item(.gather, at: user, naming: ["b", "me"]), from: "a")
+        step(ms + 16, nil)
+        ms += 16
+        XCTAssertTrue(r.scene.rivals.hasBomb("b"))
+        XCTAssertTrue(r.scene.rivals.showsStars("b"))
+        XCTAssertTrue(r.scene.rivals.isGathering("b"))
+        XCTAssertNotNil(r.scene.runner.bombFuseEnd, "I am hit too")
+        XCTAssertTrue(r.scene.runner.isSlowed(at: r.scene.raceMilliseconds))
+        XCTAssertTrue(r.scene.runner.isGathering(at: r.scene.raceMilliseconds))
+        let landings = PlazaRaceItems.landings(course: r.scene.course, user: user, targets: ["b", "me"])
+        let landing = try XCTUnwrap(landings["b"])
+        XCTAssertEqual(r.scene.runner.tile, try XCTUnwrap(landings["me"]))
+        let actor = try XCTUnwrap(r.scene.rivalActor("b")), s = r.scene.side
+        while r.scene.rivals.isGathering("b"), ms < 3000 { ms += 16; step(ms, landing) }   // b's own PC says it stands on the landing
+        XCTAssertEqual(actor.characterX, (2 + CGFloat(landing.x) + 0.5) * s, accuracy: s * 0.2, "b's slide ended on its landing")
+        XCTAssertEqual((actor.characterY - r.scene.runnerActor.characterY) / s, -CGFloat(landing.y - landings["me"]!.y), accuracy: 0.3)
+    }
+
+    func testGatherDustComesFromThePool() async throws {
+        let (r, step) = try threeRacers()
+        let user = TilePoint(x: 6, y: r.scene.runner.tile.y - 6)
+        step(100, nil)
+        let before = nodeCount(r.scene.root)
+        XCTAssertEqual(r.scene.dust.poolCount, PlazaRaceDust.poolSize)
+        XCTAssertEqual(r.scene.dust.visibleCount, 0)
+        r.scene.receive(item(.gather, at: user, naming: ["b", "me"]), from: "a")
+        var most = 0, ms = 116
+        while ms < 1000 { step(ms, nil); most = max(most, r.scene.dust.visibleCount); XCTAssertEqual(nodeCount(r.scene.root), before, "at \(ms)"); ms += 16 }
+        XCTAssertGreaterThan(most, 2, "dust drops behind the sliding runners")
+        XCTAssertLessThanOrEqual(most, PlazaRaceDust.poolSize)
+        while ms < 1500 { step(ms, nil); ms += 16 }
+        XCTAssertEqual(r.scene.dust.visibleCount, 0, "it fades away")
+        let calm = try teamRig(reduceMotion: true)
+        XCTAssertEqual(calm.scene.dust.poolCount, 0, "no dust under reduce motion")
+    }
+
+    /// A blast, mine and a rival's, makes no node: the burst's sprites were made with the scene.
+    func testBlastsOfMineAndOfARivalMakeNoNodes() async throws {
+        let (r, step) = try threeRacers()
+        let user = TilePoint(x: 6, y: r.scene.runner.tile.y - 6)
+        step(100, nil)
+        let before = nodeCount(r.scene.root)
+        r.scene.receive(item(.timeBomb, at: user, naming: ["b", "me"]), from: "a")
+        var most = 0, burst = false, rivalBlast = false, mineBlast = false, ms = 116
+        while ms < 4200 {
+            step(ms, nil)
+            most = max(most, nodeCount(r.scene.root))
+            burst = burst || r.scene.blastSpritesShown > 0
+            rivalBlast = rivalBlast || r.scene.rivalActor("b")?.isBlasting == true
+            mineBlast = mineBlast || r.scene.runnerActor.isBlasting
+            ms += 16
+        }
+        XCTAssertTrue(burst && rivalBlast && mineBlast, "both blasts happened")
+        XCTAssertLessThanOrEqual(most, before + 2, "only the two bomb nodes come and go")
+    }
+
 }
 
 private extension PlazaRaceRival {

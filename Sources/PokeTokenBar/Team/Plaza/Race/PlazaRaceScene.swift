@@ -72,12 +72,12 @@ extension PlazaRace {
     private(set) var hudTexts = PlazaRaceHUDTexts()
     /// My own first sight of any finish, mine or a rival's, in my run's ms (R13: "N초 남음" counts from it on every PC).
     private var firstFinishMs: Int?
-    private var rivals: PlazaRaceRivals!
+    private(set) var rivals: PlazaRaceRivals!
     /// The tiles from which the finish can be reached, computed once (R10); empty alone.
     /// My effect sprites (bump, name tag, ball), and the pictures every runner's effects share.
     private var myFx: PlazaRaceEffects!
     private var effectArt = PlazaRaceEffectArt()
-    private var bumpScale: CGFloat?, namesScale: CGFloat?, boomScale: CGFloat?
+    private var bumpScale: CGFloat?, namesScale: CGFloat?
     private var throwBall: PlazaImage?
     /// Hits aimed at me that are still in the air: they land at `at` (race ms).
     private var arriving: [(signal: PlazaRaceSignal, at: Int)] = []
@@ -106,6 +106,10 @@ extension PlazaRace {
     private var darkUntil = Int.min
     /// The time bomb's burst, made with the scene; the last blast of mine it was told of.
     private let fireworkLayer = PlazaFireworkLayer()
+    /// The dust a gathered runner (mine or a rival's) leaves.
+    private(set) var dust: PlazaRaceDust!
+    /// The burst's sprites showing now (test hook).
+    var blastSpritesShown: Int { fireworkLayer.shownCount }
     private var shownBlast: Int?
     private(set) var logSprites: [[PlazaSprite]] = []
     private(set) var ballSprites: [PlazaSprite] = []
@@ -180,10 +184,13 @@ extension PlazaRace {
         crateSprites = (0..<course.boxRows.count * PlazaRace.boxColumns.count).map { _ in makePiece(crateTexture) }
         drops = PlazaRaceDrops(world: root, log: logTexture)
         fireworkLayer.root.zPosition = Self.fireworkZ
+        fireworkLayer.prewarm()   // no node is made when a bomb goes off
         root.addChild(fireworkLayer.root)
+        dust = PlazaRaceDust(world: root, enabled: !reduceMotion)
         root.addChild(stars.root)
         root.addChild(camera)
         rivals = PlazaRaceRivals(world: root, camera: camera)
+        rivals.onBlast = { [unowned self] foot in burst(atFoot: foot) }
         myFx = PlazaRaceEffects(world: root)
         cover.zPosition = -1
         camera.addChild(cover)   // first: everything else of the race lies over it
@@ -502,6 +509,7 @@ extension PlazaRace {
             if item == .bigLog { drops.add(PlazaRaceHazards.bigLog(from: signal.tile, at: ms), mine: true) }
             bag.held = nil
             lastUse = (nil, item, clock)
+            drawOnRivals(item, signal)   // I never receive my own broadcast
             onSignal?(signal)
         }
     }
@@ -514,6 +522,7 @@ extension PlazaRace {
             drops.add(PlazaRaceHazards.bigLog(from: signal.tile, at: ms), mine: false)
             return
         }
+        drawOnRivals(item, signal)
         let aimedAtMe = ms >= 0 && runner.finishedAt == nil && signal.targets?.contains(me) == true
         switch item {
         case .timeBomb where aimedAtMe: runner.bombed(at: ms)
@@ -528,6 +537,30 @@ extension PlazaRace {
         }
     }
 
+    /// What an item does to the rivals it names, drawn on my screen only: the victim's own PC judges it. Used for a signal I hear and for my own.
+    private func drawOnRivals(_ item: PlazaRaceItem, _ signal: PlazaRaceSignal) {
+        guard let targets = signal.targets else { return }
+        let known = targets.filter { rivals.has($0) }
+        switch item {
+        case .timeBomb:
+            for id in known { rivals.bomb(id, at: clock) }
+        case .slow:
+            for id in known { rivals.slow(id, until: clock + Double(PlazaRace.slowTime) / 1000) }
+        case .gather:
+            let landings = PlazaRaceItems.landings(course: course, user: signal.tile, targets: targets)
+            for id in known { if let landing = landings[id] { rivals.gather(id, to: landing, clock: clock) } }
+        case .bigLog, .blackout:
+            break
+        }
+    }
+
+    /// One burst at a foot (tile units).
+    private func burst(atFoot foot: CGPoint) {
+        let margin = CGFloat(PlazaRaceArt.margin)
+        let centre = CGPoint(x: (margin + foot.x) * side, y: worldH - (foot.y - 0.95) * side)
+        fireworkLayer.launch(PlazaFireworks.blast, at: centre, rise: 0, owner: PlazaScene.blastOwner, immediate: true)
+    }
+
     /// My time bomb: the bomb over my head while the fuse ticks (urgent in the last second), and at the blast the spin, the soot and one burst.
     private func showTimeBomb(at ms: Int) {
         let fuse = runner.bombFuseEnd
@@ -537,9 +570,7 @@ extension PlazaRace {
         // A fuse that ended while my window was hidden goes off with no stun left: nothing to show.
         guard runner.isStunned(at: ms) else { return }
         runnerActor.blast()
-        let foot = runner.foot, margin = CGFloat(PlazaRaceArt.margin)
-        let centre = CGPoint(x: (margin + CGFloat(foot.x)) * side, y: worldH - (CGFloat(foot.y) - 0.95) * side)
-        fireworkLayer.launch(PlazaFireworks.blast, at: centre, rise: 0, owner: PlazaScene.blastOwner, immediate: true)
+        burst(atFoot: runner.foot)
     }
 
     /// Team: a teammate's move. One aimed at me (`signal.target == me`) is judged here (a hit when it arrives); one aimed at a known
@@ -745,6 +776,11 @@ extension PlazaRace {
                      box: CGSize(width: Self.runnerBox.width, height: Self.runnerBox.height), starsWidth: Self.starsWidth, effectArt: effectArt,
                      waterRect: { [self] in waterRect(around: $0, s: s, worldH: worldH, margin: margin) })
 
+        var sliding = rivals.slidingFeet()
+        if runner.isGathering(at: ms) && ms >= 0 { sliding[""] = runner.foot }
+        dust.update(feet: sliding, clock: clock)
+        dust.place(clock: clock, side: s, rows: rows, point: { CGPoint(x: (margin + $0.x) * s, y: worldH - $0.y * s) })
+
         placeDarkness(ms: ms, s: s, margin: margin)
         placeTexts(ms: ms, s: s, backing: backing, size: size)
     }
@@ -788,15 +824,6 @@ extension PlazaRace {
                 effectArt.bumpSize = CGSize(width: CGFloat(image.width) / backing, height: CGFloat(image.height) / backing)
             } else {
                 effectArt.bump = nil
-            }
-        }
-        if boomScale != scale {
-            boomScale = scale
-            if let image = PlazaNamePlate.image(text: L(.ko).plazaRaceBoom, color: PlazaColor(hex: 0xFFFFFF), scale: scale) {
-                effectArt.boom = PlazaTexture(image)
-                effectArt.boomSize = CGSize(width: CGFloat(image.width) / backing, height: CGFloat(image.height) / backing)
-            } else {
-                effectArt.boom = nil
             }
         }
         if namesScale != scale {

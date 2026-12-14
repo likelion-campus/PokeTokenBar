@@ -62,6 +62,13 @@ import Foundation
     /// 낮을 어둡게 하는 정도. 0이면 그대로다.
     private(set) var dimLevel = 0.0
 
+    /// 조각 스프라이트와 빛 노드를 미리 만들어 둔다(숨긴 채). 이후 터뜨릴 때 노드를 새로 만들지 않는다. 팀원 불꽃은 `maxPieces`를 넘지 않고,
+    /// 한 조각은 스프라이트 하나만 쓴다. 내 불꽃은 상한이 없어 더 많이 쓰면 그만큼만 늘어난다.
+    func prewarm(sprites count: Int = PlazaFireworkLayer.maxPieces) {
+        while sprites.count < count { sprite(sprites.count).isHidden = true }
+        _ = lightNode
+    }
+
     var isActive: Bool { !bursts.isEmpty || dimLevel > 0 }
 
     /// 팀원의 불꽃은 조각이 상한을 넘으면 터뜨리지 않고 false. 내 불꽃은 상한을 보지 않아 하늘이 가득해도 F가 먹힌다.
