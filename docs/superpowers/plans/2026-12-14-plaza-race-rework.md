@@ -8,6 +8,8 @@
 
 **Tech Stack:** Swift 6, SwiftPM, XCTest. Shared code under `Sources/PokeTokenBar/Team` imports only Foundation/Observation. Rendering goes through the `PlazaStage` / `PlazaSprite` / `PlazaActor` layer (SpriteKit on Mac, the shared renderer on Windows).
 
+**Execution order:** Tasks 1, 2, 3, 4, 5, **10**, 6, 7, 8, 9. Task 10 (jump, added by the owner on 2026-12-14) sits after Task 5 in this document and runs right after it.
+
 **Spec:** `docs/superpowers/specs/2026-12-14-plaza-race-rework-design.md` (Korean, binding). It amends `docs/superpowers/specs/2026-12-11-plaza-obstacle-race-design.md` ("the original spec"), which stays binding where not replaced. Read both before any task.
 
 ## Global Constraints
@@ -16,11 +18,12 @@
 - One round. `PlazaRace.sections = 8`. Limit `roundSeconds = 150`, end `afterFirstFinish = 25` s after the first finish, `finalSeconds = 8` (spec §3).
 - Bounds grow with the course: `maxRows = 142` (8 + 8 × (13 + 3) + 6), `maxFinishMs = 180_000`. Every bound that drops a received run, signal or mark must accept the longest course and the full limit (spec §3).
 - Floors: one of six per section, never the previous section's floor, each floor at most twice (spec §3).
-- C, V and Space keep working exactly as today and are never shown in any hint or rules line (spec §4).
+- Keys match the plaza (spec §4): Z jumps (Task 10), C tackles and V throws as today and are never shown in any hint or rules line, Space uses the item (Task 10 moves it from Z), and overtake goes (Task 10). Until Task 10 the item stays on Z.
+- Jump (spec §5.7): Z, `PlazaRace.jumpTime = 360` ms airborne (the plaza's `PlazaActor.jumpDuration`), `jumpRest = 300` ms after landing before the next jump; a hill log or a big log that reaches me while I am airborne is cleared and never hits me afterwards; balls, water, pits and bombs are not jumpable; no jump while swimming, stunned, knocked, gathered or finished; the walk goes on during a jump.
 - Items: `bigLog`, `timeBomb`, `gather`, `slow`, `blackout`. Odds by place, in that order: first `[70, 0, 0, 0, 30]`, upper middle `[30, 0, 0, 40, 30]`, lower middle `[0, 40, 0, 30, 30]`, last `[0, 50, 50, 0, 0]` (spec §5.2).
 - Numbers (spec §5.2): big log from my row + 2, all 14 columns, 6 rows/s, 12 rows, knock 3 down + 0.8 s stun, hits a runner once. Time bomb fuse 3000 ms, urgent last 1000 ms, stun 1500 ms. Gather duration `clamp(Chebyshev tiles / 60 per s, 500 ms, 1500 ms)`. Slow 4000 ms, every non-knock step takes 2×. Blackout 3000 ms, reach 3.
 - Items ignore protection; C, V and hazards still respect it (spec §5.3). "Everyone but me" = rivals on my screen neither finished nor away, ids sorted.
-- Z works from my start to my finish, stunned, swimming or being gathered too; only a board or a hidden window stops it. Only when no rival can be reached: the notice "남은 사람이 없어요" for 1 s and the item stays. The big log always goes (spec §5.4).
+- The item key works from my start to my finish, airborne, stunned, swimming or being gathered too; only a board or a hidden window stops it. Only when no rival can be reached: the notice "남은 사람이 없어요" for 1 s and the item stays. The big log always goes (spec §5.4).
 - Banner "이름 → 아이템!" for 2 s on every racer's screen, the user's too, the name in its name colour, the newest replacing the older (spec §5.5).
 - Boxes: touching a box of a row not yet consumed consumes that whole row on my screen; an item only when I hold none. Other screens keep their boxes. Box picture: PokéAPI `rare-candy`, outline (49, 49, 49) → (52, 62, 100), trimmed, drawn at 2× the trimmed sprite, bobbing slowly; the wooden crate until it loads or when it cannot. Slowed runners show the hit stars (spec §5.1, §7).
 - Hangul literals only in `Sources/PokeTokenBar/Team/TeamLocalization.swift`. No pixel art drawn in code; outside sprites only at runtime (`throwItem(_:)` / `SpriteStore.data(itemName:)`), never bundled or committed. Reduce motion: no bob, stars do not spin (original spec §5.2).
@@ -165,7 +168,7 @@ Additive: the old shield, sprint and hold stay until Task 5.
   - `PlazaRaceRunner.advance(from:to:course:others:speedUp:rolls:) -> PlazaRaceHazards.Roll?` (`@discardableResult`): rolls are judged from `from`, not from the end of protection, and knock like a log; returns the roll that hit. Removed: `shield`, `sprint`, `hold`, `moved`, `stopped`, `isShielded`, `isHolding`, `sprintStep`, `swapWait`, `shieldTime`, `sprintTime`, `bombStun`.
   - `PlazaRaceDrops`: rolls only; `add(_ r: Roll, mine: Bool)`, `spend(_ r: Roll)`, `var unspent: [Roll]` (others' rolls not yet spent on me); 16 rolls kept, each drawn as log pictures side by side over all 14 columns (pool of 16 × 5 sprites made in `init`).
   - `PlazaRaceRun.shielded` and `PlazaRaceField.Rival.shielded` removed; `PlazaRaceTag` is `.picked(PlazaRaceItem)` only.
-  - `PlazaRaceScene`: `func pressZ()` per spec §5.4 (its own gate `mayUseItem(_ ms:)`: team, shown, `board == nil`, `ms >= 0`, not finished); `var lastNotice: (text: String, until: TimeInterval)?` set to `plazaRaceNobodyLeft` on `.nobody` (Task 7 draws it); `var onItemUsed: ((_ by: String?, _ item: PlazaRaceItem) -> Void)?` is NOT added — Task 7 owns the banner; here only `private(set) var lastUse: (by: String?, item: PlazaRaceItem, at: TimeInterval)?` (by nil = me) is recorded on my use and on every received item signal.
+  - `PlazaRaceScene`: `func pressItem()` per spec §5.4 (bound to Z in this task; Task 10 binds it to Space) (its own gate `mayUseItem(_ ms:)`: team, shown, `board == nil`, `ms >= 0`, not finished); `var lastNotice: (text: String, until: TimeInterval)?` set to `plazaRaceNobodyLeft` on `.nobody` (Task 7 draws it); `var onItemUsed: ((_ by: String?, _ item: PlazaRaceItem) -> Void)?` is NOT added — Task 7 owns the banner; here only `private(set) var lastUse: (by: String?, item: PlazaRaceItem, at: TimeInterval)?` (by nil = me) is recorded on my use and on every received item signal.
   - Strings: `plazaRaceItemName`: 큰 통나무, 시한폭탄, 끌어당기기, 느림보, 깜깜이; `plazaRaceNobodyLeft = "남은 사람이 없어요"`.
 
 - [ ] **Step 1: Write the failing tests** (port the seven scenarios of the reproduction file `race-item-repro-tests.swift.txt` in `/Users/simu/Library/Application Support/orca/chat-scratch/c5f3c6b0b1f6b56d26e2adba0fbfd9c1/` to the new rule; they were the defect's triggers):
@@ -176,8 +179,8 @@ Additive: the old shield, sprint and hold stay until Task 5.
   - `PlazaRaceHazardsTests.testABigLogCoversEveryColumnFromTwoRowsBelow` and `testRollHitReturnsTheRollThatCrossed`.
   - `PlazaRaceRunnerTests.testABigLogKnocksEvenAProtectedRunnerOnceOnly` (protected runner on its path → knocked 3 down, 0.8 s; the same roll passed again → no second knock once spent by the caller).
   - `PlazaRaceSceneTests` regression (each in team mode, rivals set as the scenario says):
-    - `testZUsesTheItemWhenLevelWithTheLeader`, `…WhenTheRunnerAheadIsProtected`, `…WhileIAmStunned`, `…WhileISwim`: one signal of the item's action goes out, `heldItem == nil`, `lastUse?.item == item`.
-    - `testZKeepsTheItemAndSaysNobodyIsLeftWhenEveryRivalFinished`: no signal, `heldItem == item`, `lastNotice?.text == "남은 사람이 없어요"`.
+    - `testTheItemKeyUsesTheItemWhenLevelWithTheLeader`, `…WhenTheRunnerAheadIsProtected`, `…WhileIAmStunned`, `…WhileISwim`: one signal of the item's action goes out, `heldItem == nil`, `lastUse?.item == item`.
+    - `testTheItemKeyKeepsTheItemAndSaysNobodyIsLeftWhenEveryRivalFinished`: no signal, `heldItem == item`, `lastNotice?.text == "남은 사람이 없어요"`.
     - `testAReceivedTimeBombExplodesOnMeWhileIRun`: `receive(timeBomb targets ["me"])` at 500, up held → blasted at 3500, `runnerActor.isBlasting` right after, stunned until 5000.
     - `testAReceivedSlowShowsStarsAndHalvesMySpeed`, `testAReceivedBlackoutDarkensMeWhileProtected`, `testAReceivedGatherSlidesMeToMyLanding` (the landing equals `PlazaRaceItems.landings` for the same inputs).
     - `testItemSignalsWhileHiddenFinishedOrForAnotherGameDoNothingLater` (Review Focus 2).
@@ -186,9 +189,45 @@ Additive: the old shield, sprint and hold stay until Task 5.
   - Delete every test that only covered shield, sprint, swap, the old roll or the old bomb.
 - [ ] **Step 2: Run** `swift build --build-tests && swift test --skip-build --filter "PlazaRaceItemsTests|PlazaRaceHazardsTests|PlazaRaceRunnerTests|PlazaRaceSceneTests|PlazaRaceMovesTests|TeamHostilePeerTests|TeamWireTests"`. Expected: FAIL.
 - [ ] **Step 3: Implement.** In the scene: on my use, a `bigLog` is added to my drops (`mine: true`); every other item only sends. `receive` (still dropping everything but its own game/round, and everything while hidden) handles: `bigLog` → `drops.add(bigLog(from: signal.tile, at: ms), mine: false)`; for the other four, only when `signal.targets` contains `me` and I have not finished: `timeBomb` → `runner.bombed`, `slow` → `runner.slowed`, `blackout` → `darkUntil = ms + blackoutTime` (no immunity check any more; `darkens` goes), `gather` → `runner.gathered(to: landings(...)[me])`. Protection: the time bomb's blast and a big-log knock start the usual 2 s protection like any hit; slow, blackout and gather start none. My own big log never hits me (it rolls away below me; `mine: true` drops are drawn only). Each frame: `if let r = runner.advance(...) { drops.spend(r) }`; `runnerActor.setBomb(runner.bombFuseEnd != nil, urgent: fuse end - ms <= timeBombUrgent)`; when `runner.blastedAt` changes, `runnerActor.blast()` and one `PlazaFireworks.blast` burst at my body from a `PlazaFireworkLayer` made with the scene; my stars show while stunned **or** slowed. Windows selftest: `giveItemForTesting(.bigLog)` and the expected list ends in `.bigLog`.
-- [ ] **Step 4: Run** the Step 2 command, then the plaza filter. Expected: PASS. Then inject two faults one at a time and see a test fail: restore the old `mayAct` gate on Z (stunned case fails); judge rolls only after protection (the protected big-log test fails). Restore. Then run the race tests with `--enable-code-coverage` and `xcrun llvm-cov show <test binary> -instr-profile=.build/debug/codecov/default.profdata Sources/PokeTokenBar/Team/Plaza/Race/PlazaRaceScene.swift Sources/PokeTokenBar/Team/Plaza/Race/PlazaRaceItems.swift --show-regions | grep -n '\^0'` and report every `^0` region inside `pressZ`, `receive` and `use` (spec §9).
+- [ ] **Step 4: Run** the Step 2 command, then the plaza filter. Expected: PASS. Then inject two faults one at a time and see a test fail: restore the old `mayAct` gate on Z (stunned case fails); judge rolls only after protection (the protected big-log test fails). Restore. Then run the race tests with `--enable-code-coverage` and `xcrun llvm-cov show <test binary> -instr-profile=.build/debug/codecov/default.profdata Sources/PokeTokenBar/Team/Plaza/Race/PlazaRaceScene.swift Sources/PokeTokenBar/Team/Plaza/Race/PlazaRaceItems.swift --show-regions | grep -n '\^0'` and report every `^0` region inside `pressItem`, `receive` and `use` (spec §9).
 - [ ] **Step 5: Commit** `feat(team): replace the race items with the big log, time bomb, gather, slow and blackout`.
 - [ ] **Step 6 (controller):** push the branch and dispatch `windows.yml` and `windows-app.yml` with `-f level=light -f fast=true`; the Mac build never compiles `Platform/Windows`, so this is the first check of the selftest change.
+
+### Task 10: Jump over logs with Z; the item moves to Space; overtake goes (runs right after Task 5)
+
+**Files:**
+- Modify: `Sources/PokeTokenBar/Team/Plaza/Race/PlazaRaceRunner.swift`, `PlazaRaceHazards.swift`, `PlazaRaceScene.swift` (keys, `report`), `PlazaRaceGame.swift` (`PlazaRaceRun`), `PlazaRaceRivals.swift`, `PlazaRaceMoves.swift`, `Sources/PokeTokenBar/Platform/Windows/WindowsSelftestPlazaInput.swift` (`plaza.raceKeys`)
+- Test: `PlazaRaceRunnerTests`, `PlazaRaceHazardsTests`, `PlazaRaceSceneTests`, `PlazaRaceMovesTests`, `TeamHostilePeerTests`
+
+**Interfaces:**
+- Consumes: Task 5's `pressItem()`, `PlazaRaceHazards.rollHit`, `advance(...rolls:) -> Roll?`, `drops.spend`.
+- Produces:
+  - `extension PlazaRace { static let jumpTime = 360, jumpRest = 300 }` (ms). `jumpTime` must equal `PlazaActor.jumpDuration` × 1000 (a test pins it).
+  - `PlazaRaceRunner`: `@discardableResult mutating func jump(at ms: Int) -> Bool` (false and no change while airborne, within `jumpRest` of the last landing, swimming (`course.isSoft` under the body), stunned, knocked, gathering or finished); `func isAirborne(at ms: Int) -> Bool`.
+  - `PlazaRaceHazards.Hit`: `case log(hill: Int, wave: Int), ball(PlazaDirection)` — a hill log carries its identity (index into `course.logHills`, wave number) so a cleared wave can be remembered.
+  - Judging in `advance`: today's overlap rule still finds the contact (no change for a grounded runner, and no runner can slip through a wave). When a hill log or a roll makes contact in the window and the runner is airborne then, it is **cleared**: no knock, and that wave (or roll) never hits this runner again (the runner remembers cleared waves until they leave their hill; a cleared roll is returned like a hitting one so the scene spends it). `advance` returns the roll that hit **or was cleared**.
+  - `PlazaRaceRun.jumping: Bool?` (true while airborne; nil otherwise), reported like `stunned`; `PlazaRace.accepted(_: PlazaRaceRun?)` needs no new bound.
+  - `PlazaRaceRivals`: a rival's actor plays `jump()` once when its run's `jumping` turns from nil to true.
+  - Scene keys: Z → `runner.jump(at:)` then `runnerActor.jump()` on success (gate: team or solo, shown, `board == nil`, `ms >= 0`); Space → `pressItem()` (team) — while a board is shown Space still closes it, and in solo mode Space keeps its solo meaning; the overtake handler, `PlazaRaceSignal.Action.overtake`, `PlazaRaceMoves.overtake`, and the runner's `canOvertake`/`overtake`/`overtaken` go.
+  - Windows `plaza.raceKeys`: Space with `giveItemForTesting(.bigLog)` gives `.bigLog`; Z makes the runner airborne; the expected signal list has no `.overtake`.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `testJumpTimeIsThePlazaJump`: `PlazaRace.jumpTime == Int((PlazaActor.jumpDuration * 1000).rounded())`.
+  - `testAJumpLastsThreeHundredSixtyMsThenRestsThreeHundred`: `jump(at: 1000)` → true; airborne at 1000 and 1359, not at 1360; `jump(at: 1500)` → false; `jump(at: 1660)` → true.
+  - `testNoJumpWhileSwimmingStunnedKnockedGatheredOrFinished` (five cases, each `jump` → false).
+  - `testTheWalkGoesOnDuringAJump`: up held from 0 with a jump at 0 → the same tile at 600 ms as without the jump.
+  - `testAJumpClearsAHillLogThatReachesMeInTheAir`: on a log-hill tile outside the wave's gap, with the contact time `tc` of the next wave computed from `PlazaRaceHazards.logs`: jump at `tc - 200` → never knocked through `tc + 600`; the same without the jump → knocked at about `tc`.
+  - `testAJumpTooEarlyLandsBeforeTheLogAndIsHit`: jump at `tc - 400` (landed at `tc - 40`) → knocked.
+  - `testAClearedWaveDoesNotHitAfterTheLanding` (jump at `tc - 20`, land at `tc + 340` while the wave may still overlap → not knocked) and `testAJumpClearsABigLogAndTheSceneSpendsIt`.
+  - `testABallIsNotJumpable`: a cannon ball reaching an airborne runner still knocks.
+  - `PlazaRaceSceneTests`: `testZJumpsAndSpaceUsesTheItem` (Z → `runnerActor.jumpLift > 0` a frame later and no signal; Space with an item → the item's signal); `testSpaceStillClosesTheBoard`; `testARivalJumpsWhenItsRunSaysSo`; `testNoOvertakeSignalExists` (Space with no item sends nothing).
+  - `TeamHostilePeerTests`/`PlazaRaceMovesTests`: a received `"overtake"` action is skipped like any unknown action.
+  - Delete the overtake tests.
+- [ ] **Step 2: Run** `swift build --build-tests && swift test --skip-build --filter "PlazaRaceRunnerTests|PlazaRaceHazardsTests|PlazaRaceSceneTests|PlazaRaceMovesTests|TeamHostilePeerTests"`. Expected: FAIL.
+- [ ] **Step 3: Implement.** Report the run when `jumping` changes. The hints and rules lines stay as they are here; Task 7 rewrites them.
+- [ ] **Step 4: Run** the Step 2 command, then the plaza filter. Expected: PASS. Inject one fault and see a test fail: ignore `isAirborne` in judging (the clear tests fail). Restore.
+- [ ] **Step 5: Commit** `feat(team): jump over race logs with Z and use items with Space`.
+- [ ] **Step 6 (controller):** dispatch `windows.yml` and `windows-app.yml` with `-f level=light -f fast=true` (the key change touches `plaza.raceKeys`).
 
 ### Task 6: What the other runners' items look like on my screen
 
@@ -222,11 +261,11 @@ Additive: the old shield, sprint and hold stay until Task 5.
 **Interfaces:**
 - Consumes: `PlazaRaceScene.lastUse`, `lastNotice`; rival nicknames and colours (`PlazaRaceRival.nickname`, `.color`; add `PlazaRaceRivals.look(_ id: String) -> (name: String, color: PlazaColor)?`).
 - Produces: `PlazaRaceHUDTexts.banner: PlazaRaceBanner?` with `enum PlazaRaceBanner: Equatable { case used(name: String, color: PlazaColor, item: PlazaRaceItem), nobody }`; drawn under the top pill, the name in its colour and `" → \(itemName)!"` in white (two `CameraText`s), above the blackout (`textZ`), shown 2 s for `.used` and 1 s for `.nobody`, the newest replacing the older.
-- Strings: `plazaRaceTeamHint` → `"상자를 밟으면 아이템"`; `plazaRaceItemHint(_:)` → `"Z \(name)"`; `plazaRaceBannerTail(_ item:)` → `" → \(item)!"`; rules lines for `.race`: `["장애물을 피해 위로 달려요 · 코스는 매번 달라요", "상자를 밟아 아이템을 얻고 Z로 써요", "한 판 2분 · 먼저 도착하면 이겨요"]`. No string anywhere in the race mentions C, V or Space.
+- Strings: `plazaRaceTeamHint` → `"Z 점프 · 상자를 밟으면 아이템"`; `plazaRaceItemHint(_:)` → `"Z 점프 · 스페이스 \(name)"`; `plazaRaceBannerTail(_ item:)` → `" → \(item)!"`; rules lines for `.race`: `["장애물을 피해 위로 달려요 · 코스는 매번 달라요", "Z로 통나무를 뛰어넘고, 상자의 아이템은 스페이스로 써요", "한 판 2분 · 먼저 도착하면 이겨요"]`. No string anywhere in the race mentions C, V or overtaking.
 
 - [ ] **Step 1: Write the failing tests:**
-  - `testTheHintNamesOnlyTheHeldItem`: no item → `"상자를 밟으면 아이템"`; holding `.timeBomb` → `"Z 시한폭탄"`.
-  - `testNoRaceTextMentionsTheHiddenKeys`: the race rules lines and every `teamTexts` hint while running (not the board's close hint "스페이스나 Esc로 닫기", which is about closing) contain none of `"C "`, `"V "`, `"스페이스"`, `"밀치기"`, `"던지기"`, `"앞지르기"`.
+  - `testTheHintNamesTheJumpAndTheHeldItem`: no item → `"Z 점프 · 상자를 밟으면 아이템"`; holding `.timeBomb` → `"Z 점프 · 스페이스 시한폭탄"`.
+  - `testNoRaceTextMentionsTheHiddenKeys`: the race rules lines and every `teamTexts` hint while running (not the board's close hint "스페이스나 Esc로 닫기", which is about closing) contain none of `"C "`, `"V "`, `"밀치기"`, `"던지기"`, `"앞지르기"`.
   - `testMyUseAndATeammatesUseShowTheBannerForTwoSeconds`: my use → `.used(name: "나", …)`; a received signal from `"a"` → `.used(name: "a", color: a's colour, item:)`; gone after 2 s.
   - `testTheNewestBannerReplacesTheOlder` (Review Focus 3).
   - `testTheNoticeShowsForOneSecond`.
@@ -268,7 +307,7 @@ Additive: the old shield, sprint and hold stay until Task 5.
 
 - [ ] **Step 1: Defect log entry** (the format of the entries at the end of `docs/reference/defect-log.md`): title "레이스 아이템이 조용히 안 써졌다: 테스트가 '대상이 없으면 남긴다'를 정답으로 고정했다 (2026-12-14, race-rework)"; 증상, 직접 원인, 왜 못 걸렀나 (spec §2 of the rework), 부류 ("받아들인 키를 규칙이 조용히 거절함"), 부류 스윕 (grep `Team/Plaza/**` for key handlers that `return` on a refused rule with nothing shown — list each with whether it is reachable and visible; fix none outside this spec unless it is the race), 고침, 영구 캡처 (the Task 5 regression test names), 규칙 ("A key the HUD advertises must always answer: do it or say why").
 - [ ] **Step 2: TEAM.md**: rewrite the 장애물 달리기 description for one round, 8 sections, 2:30 limit, the five items (what each does and who it hits), boxes vanishing on my screen, Z always answering, and the update card for v2.5.651. Do not touch the menu list or other games' text.
-- [ ] **Step 3: Mac capture**: run `PTB_PLAZA_SHOT_OUT=<repo>/assets PTB_PLAZA_RENDER_SPRITES="$HOME/Library/Application Support/PokeTokenBar/sprites" swift test --skip-build --filter PlazaRaceRenderTests/testWriteRaceScreenshot` after updating the harness to hold an item (`.timeBomb`, hint `"Z 시한폭탄"`) and to show a banner; look at the PNG.
+- [ ] **Step 3: Mac capture**: run `PTB_PLAZA_SHOT_OUT=<repo>/assets PTB_PLAZA_RENDER_SPRITES="$HOME/Library/Application Support/PokeTokenBar/sprites" swift test --skip-build --filter PlazaRaceRenderTests/testWriteRaceScreenshot` after updating the harness to hold an item (`.timeBomb`, hint `"Z 점프 · 스페이스 시한폭탄"`) and to show a banner; look at the PNG.
 - [ ] **Step 4: Full suite**: `swift test 2>&1 | tail -30`. Expected: all pass.
 - [ ] **Step 5: Commit** `docs(team): document the reworked obstacle race and its item defect`.
 
