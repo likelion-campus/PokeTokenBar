@@ -150,7 +150,7 @@ final class PlazaGameControllerTests: XCTestCase {
         let w = await world()
         press(w.c, mKey)
         guard case .gameMenu(let menu) = w.c.overlayContent else { return XCTFail("no menu") }
-        XCTAssertEqual(menu.kinds, [.bomb, .draw, .berry, .chip, .auction])
+        XCTAssertEqual(menu.kinds, [.bomb, .draw, .berry, .chip, .auction, .race])
         XCTAssertNil(menu.blocked)
         w.c.chooseGame(index: 0)
         await settle()
@@ -213,6 +213,27 @@ final class PlazaGameControllerTests: XCTestCase {
         XCTAssertEqual(w.b.engine.state?.kind, PlazaGameKind.auction.rawValue, "the teammate's engine knows the number auction")
         let theirs = PlazaGameView.make(engine: w.b.engine, now: now, joinedCount: 1, canPlay: true, flash: nil, name: { $0 })
         XCTAssertEqual(Array(theirs.card?.lines.prefix(3) ?? []), L(.ko).plazaGameRules(.auction), "the teammate's card shows the three rule lines")
+    }
+
+    func testChoosingTheObstacleRaceOpensItForEveryone() async {
+        let w = await world()
+        press(w.c, mKey)
+        for _ in 0..<5 { press(w.c, 125) }   // down
+        press(w.c, spaceKey)
+        await settle()
+        XCTAssertEqual(w.c.overlayContent, .none)
+        XCTAssertEqual(w.c.gameState?.kind, PlazaGameKind.race.rawValue)
+        XCTAssertEqual(w.b.session.members[w.me.id]?.game, w.c.gameState, "the teammate's Mac got it")
+        let rules = [L(.ko).plazaGameRules(.race)[0], L(.ko).plazaGameRules(.race)[1], L(.ko).plazaGameRules(.race)[2]]
+        XCTAssertEqual(rules, ["장애물을 피해 위로 달려요 · 코스는 매번 달라요",
+                               "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 아이템",
+                               "3라운드 점수 합으로 이겨요 · 마지막 라운드는 두 배 · 한 판 3분"])
+        XCTAssertEqual(Array(w.c.gameCard?.lines.prefix(3) ?? []), rules, "the three rule lines are on the card")
+        await sync(w)
+        XCTAssertEqual(w.b.engine.state?.kind, PlazaGameKind.race.rawValue, "the teammate's engine knows the race")
+        let theirs = PlazaGameView.make(engine: w.b.engine, now: now, joinedCount: 1, canPlay: true, flash: nil, name: { $0 })
+        XCTAssertEqual(Array(theirs.card?.lines.prefix(3) ?? []), rules, "the teammate's card shows the three rule lines")
+        XCTAssertEqual(theirs.card?.buttons.map(\.action), ["join", "decline"])
     }
 
     func testChoosingBerryFiveOpensItForEveryone() async {

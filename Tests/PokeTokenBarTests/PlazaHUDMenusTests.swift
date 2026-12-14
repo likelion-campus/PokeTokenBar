@@ -89,7 +89,7 @@ import XCTest
     /// inside the menu and the window, none overlaps another, no rule line is cut (a rule wider than the window breaks at spaces) and the chip pass
     /// row is whole. Under 1.5x text (what a wider Windows font does) the rules are still whole and none overlaps; where the menu then leaves the
     /// window it is reported, not forced.
-    func testTheGameMenuWithFiveGamesFitsTheSmallestWindow() async {
+    func testTheGameMenuWithSixGamesFitsTheSmallestWindow() async {
         let small = CGSize(width: 600, height: 372)
         let window = CGRect(origin: .zero, size: small)
         let l = L(.ko)
@@ -97,7 +97,7 @@ import XCTest
             for scale in [CGFloat(1), 2] {
                 for (selection, kind) in PlazaGameKind.allCases.enumerated() {
                     let model = PlazaOverlayModel()
-                    var menu = PlazaGameMenu(kinds: PlazaGameKind.offered(racesUnlocked: true))
+                    var menu = PlazaGameMenu()
                     menu.selection = selection
                     model.content = .gameMenu(menu)
                     let panel = PlazaMenuPanel(model: model, pills: PlazaPillsPanel(model: model))
@@ -108,9 +108,10 @@ import XCTest
                     else if !PlazaTestGeometry.inside(frame, window) { print("REPORT \(tag): the menu \(frame) leaves the 600x372 window") }
                     let items = drawing.accessibility
                     let rows = items.filter { $0.role == .menuItem }
-                    XCTAssertEqual(rows.map(\.label), PlazaGameKind.offered(racesUnlocked: true).map { l.plazaGameMenuRow($0) }, tag)
+                    XCTAssertEqual(rows.map(\.label), PlazaGameKind.allCases.map { l.plazaGameMenuRow($0) }, tag)
                     XCTAssertTrue(rows.map(\.label).contains("싫어요, 아니 좋아요 열기"), tag)
                     XCTAssertTrue(rows.map(\.label).contains("\(l.plazaAuctionGameName) 열기"), "\(tag): \"숫자 경매 열기\" whole")
+                    XCTAssertTrue(rows.map(\.label).contains("\(l.plazaRaceGameName) 열기"), "\(tag): \"장애물 달리기 열기\" whole")
                     let text = items.filter { $0.role == .staticText }.map(\.label).joined(separator: " ")
                     for rule in l.plazaGameRules(kind) { XCTAssertTrue(text.contains(rule), "\(tag): the rule is cut or broken mid-word: \(rule) in \(text)") }
                     XCTAssertFalse(text.contains("…"), tag)
@@ -139,7 +140,6 @@ import XCTest
             for scale in [CGFloat(1), 2] {
                 for kind in PlazaGameKind.allCases {
                     var engine = PlazaGameEngine(me: "a")
-                    engine.racesUnlocked = true
                     let state = PlazaGameState(id: "b@1", kind: kind.rawValue, host: "b", opensAt: now.timeIntervalSince1970 - 12)
                     engine.learn(state, from: "b", now: now)
                     let view = PlazaGameView.make(engine: engine, now: now, joinedCount: 3, canPlay: true, flash: nil, name: { _ in "도윤" })

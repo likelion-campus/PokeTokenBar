@@ -48,7 +48,6 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         init(settings: TeamSettings, session: TeamSession, transport: FakeTeamTransport) {
             self.settings = settings; self.session = session; self.transport = transport
             engine = PlazaGameEngine(me: settings.memberID)
-            engine.racesUnlocked = true
         }
 
         func step(_ now: Date) {
@@ -117,10 +116,9 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
 
     private func settle() async { for _ in 0..<30 { await Task.yield() } }
 
-    private func world(unlocked: Bool = true, speciesID: Int = 25, tile: TilePoint = plazaTile, shell: (any PlazaWindowShell)? = nil) async -> World {
+    private func world(speciesID: Int = 25, tile: TilePoint = plazaTile, shell: (any PlazaWindowShell)? = nil) async -> World {
         let me = node("나", id: "m-me"), b = node("가", id: "a-host"), d = node("다", id: "z-last")
         let c = controller(me, speciesID: speciesID, tile: tile, shell: shell)
-        c.racesUnlocked = unlocked
         c.prepareScene()
         let links = [hub.connect(me.transport, to: b.transport), hub.connect(me.transport, to: d.transport)]
         hub.connect(b.transport, to: d.transport)
@@ -340,7 +338,8 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
 
     func testTheRaceClockRunsOnWhileTheWindowIsCovered() async throws {
         let w = await world()
-        w.c.hostGameForTesting(.race, seed: 348)
+        w.c.scene?.handleKeyDown(keyCode: 46, characters: "ㅡ", isRepeat: false)
+        w.c.chooseGame(index: PlazaGameKind.allCases.firstIndex(of: .race)!)
         await sync(w)
         for n in [w.b, w.d] { n.engine.answer(join: true, now: now); n.tell() }
         await sync(w)
@@ -883,10 +882,13 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         XCTAssertEqual(l.plazaRaceTieBanner(names: ["지아", "민수"]), "🏆 장애물 달리기 공동 1등: 지아 · 민수")
     }
 
-    func testAnOrdinaryBuildSeesAnUpdateCardForARace() async throws {
-        let w = await world(unlocked: false)
+    func testAFutureRaceKindSaysUpdateAndYDoesNothing() async throws {
+        let w = await world()
         let l = L(.ko)
-        XCTAssertTrue(w.b.engine.open(.race, now: now))
+        let future = PlazaGameState(id: "a-host@9", kind: "race2", host: w.b.id, opensAt: now.timeIntervalSince1970)
+        // `b` is a bare engine that steps and re-publishes its own state, so it holds the future kind and tells it through its session.
+        w.b.engine.learn(future, from: w.b.id, now: now)
+        w.b.session.updateGame(future, join: future.id, run: nil)
         await sync(w)
         XCTAssertEqual(w.c.gameView.card?.lines, [l.plazaGameUpdateNote])
         w.c.scene?.handleKeyDown(keyCode: yKey, characters: "ㅁ", isRepeat: false)
@@ -896,12 +898,9 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         up += PlazaGame.recruitSeconds + 1
         await sync(w)
         XCTAssertNil(w.c.raceScene)
-        w.c.scene?.handleKeyDown(keyCode: 46, characters: "ㅡ", isRepeat: false)
-        guard case .gameMenu(let menu) = w.c.overlayContent else { return XCTFail("M opens the menu") }
-        XCTAssertFalse(menu.kinds.contains(.race), "an ordinary build does not offer it")
     }
 
-    func testAnUnlockedBuildOffersTheRaceInTheMenu() async throws {
+    func testAnOrdinaryBuildOffersTheRaceInTheMenu() async throws {
         let w = await world()
         w.c.scene?.handleKeyDown(keyCode: 46, characters: "ㅡ", isRepeat: false)
         guard case .gameMenu(let menu) = w.c.overlayContent else { return XCTFail("M opens the menu") }
