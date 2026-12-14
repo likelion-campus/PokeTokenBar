@@ -307,6 +307,36 @@ final class PlazaFlagTeamControllerTests: XCTestCase {
         XCTAssertFalse(w.c.isRacing, "past the cap it ends as it always did")
     }
 
+    func testAWatchersShowWaitsForTheDealersCopyAfterAnOldAppsResultlessEnd() async throws {
+        let w = await world()
+        await watching(w)
+        let shown = w.c.bannersShown
+        XCTAssertEqual(w.c.flagPlay?.isPlayer, false, "test precondition: I hold a watcher's show")
+        await runTo(w, ms: 200)
+        w.b.report(passed: 1)
+        w.d.report(passed: 0, out: true)
+        w.b.muted = true
+        w.d.muted = true
+        await until(w) { w.b.engine.state?.endedAt != nil }
+        var relayed = try XCTUnwrap(w.b.engine.state)
+        XCTAssertNotNil(relayed.flags?.results, "test precondition: b wrote the results")
+        relayed.flags = nil
+        w.d.session.updateGame(relayed, join: nil, flag: nil)
+        await run(w, seconds: 0.3)
+        XCTAssertNil(w.c.gameState?.flags, "test precondition: the controller holds the results-less end")
+        XCTAssertNotNil(w.c.gameState?.endedAt)
+        XCTAssertNotNil(w.c.flagPlay, "the watcher's show waits for the dealer's copy")
+        XCTAssertEqual(w.c.bannersShown, shown)
+        w.b.muted = false
+        w.b.tell()
+        await run(w, seconds: 0.3)
+        XCTAssertEqual(w.c.banner, L(.ko).plazaFlagWinners(["가"]))
+        XCTAssertEqual(w.c.bannersShown, shown + 1, "exactly one banner")
+        await run(w, seconds: 5.3)
+        XCTAssertEqual(w.c.bannersShown, shown + 1)
+        XCTAssertNil(w.c.flagPlay)
+    }
+
     // MARK: the seat
 
     func testALockedFlagGameSeatsMeAndSendsMySeat() async throws {

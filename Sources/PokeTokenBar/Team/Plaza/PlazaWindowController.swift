@@ -4169,8 +4169,9 @@ extension PlazaWindowController {
     fileprivate func syncFlags(now: Date) {
         let me = memberID()
         // A member the game lists plays it or has lost it; a watcher saw it recruit and is not in it (a lost connection ends my play, never turns it into a watch).
+        // A watcher's show also waits for the results (`flagWatchable` is false for a copy without `flags`).
         guard let s = game.state, s.kind == PlazaGameKind.flags.rawValue, s.startsAt != nil,
-              s.players.contains(me) ? game.isPlayer : game.flagWatchable else {
+              s.players.contains(me) ? game.isPlayer : (game.flagWatchable || (s.flags == nil && s.endedAt != nil && teamFlagGame == s.id)) else {
             if teamFlagGame != nil { endFlagGame() }
             return
         }
