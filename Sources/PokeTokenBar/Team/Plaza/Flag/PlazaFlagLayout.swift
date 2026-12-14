@@ -1,20 +1,21 @@
 import Foundation
 
-/// Where the flag game sits on the plaza: the caller behind the campfire, the players in a half ring round its front, the held view and
+/// Where the flag game sits on the plaza: the caller behind the campfire, the players in a wide half ring round its front, the held view and
 /// the flags' places.
 enum PlazaFlagLayout {
     static let callerRow = 14, centreX = 24                             // tiles; the campfire is (23,15)–(24,16), the caller north of it
-    static let fireCentre = CGPoint(x: 24, y: 16)                       // tiles: the corner the four fire tiles share
+    static let callerCentre = CGPoint(x: 24, y: 14.5)                   // tiles: the middle of the caller's tile pair, what the seats face
+    static let playerLoweredAlpha: CGFloat = 0, callerLoweredAlpha: CGFloat = 0.4   // a lowered flag: a player's is hidden, the caller's faint
     static let topReserve: CGFloat = 90, bottomReserve: CGFloat = 40    // points kept clear for the pills and the keys line
     static let playerFlagScale: CGFloat = 1, callerFlagScale: CGFloat = 2   // world points per sheet pixel
     static let standIn = CGSize(width: 40, height: 56)                  // a figure without a picture yet
     static let bigTextTop: CGFloat = 76, keysLineBottom: CGFloat = 24   // camera texts, points from the window's edge
 
-    /// The eight seats along the U, left arm's inner top first: two seats flank the fire's top, then down the left, along the bottom
-    /// (rows 15 and 17, at least two tiles apart, mirrored about the line between columns 23 and 24) and up the right. Seat 3, the
-    /// solo try's me, is the bottom seat left of centre.
-    private static let ring = [TilePoint(x: 22, y: 15), TilePoint(x: 20, y: 15), TilePoint(x: 20, y: 17), TilePoint(x: 22, y: 17),
-                               TilePoint(x: 25, y: 17), TilePoint(x: 27, y: 17), TilePoint(x: 27, y: 15), TilePoint(x: 25, y: 15)]
+    /// The eight seats of a wide half ring round the campfire's front, the left arm's top first, round the bottom and up the right
+    /// (neighbours at least three tiles apart, mirrored about the line between columns 23 and 24). Seat 3, the solo try's me, is the
+    /// bottom seat left of centre.
+    private static let ring = [TilePoint(x: 18, y: 13), TilePoint(x: 18, y: 16), TilePoint(x: 19, y: 19), TilePoint(x: 22, y: 20),
+                               TilePoint(x: 25, y: 20), TilePoint(x: 28, y: 19), TilePoint(x: 29, y: 16), TilePoint(x: 29, y: 13)]
 
     /// The first `n` seats grow from the bottom centre outwards (seats 3 and 4 first), so an even number is mirrored and an odd one is one off.
     static func seats(_ n: Int) -> [TilePoint] {
@@ -23,9 +24,9 @@ enum PlazaFlagLayout {
         return Array(ring[first..<first + count])
     }
 
-    /// Towards the fire's centre along the longer axis (the vertical one on a tie).
+    /// Towards the caller along the longer axis (the vertical one on a tie).
     static func facing(of seat: TilePoint) -> PlazaDirection {
-        let dx = fireCentre.x - (CGFloat(seat.x) + 0.5), dy = fireCentre.y - (CGFloat(seat.y) + 0.5)
+        let dx = callerCentre.x - (CGFloat(seat.x) + 0.5), dy = callerCentre.y - (CGFloat(seat.y) + 0.5)
         if abs(dx) > abs(dy) { return dx > 0 ? .right : .left }
         return dy > 0 ? .down : .up
     }
@@ -41,7 +42,8 @@ enum PlazaFlagLayout {
         let t = CGFloat(PlazaMap.tileSize)
         let row = seats(n)
         let first = CGFloat(row.map(\.x).min() ?? centreX), last = CGFloat(row.map(\.x).max() ?? centreX)
-        let minY = CGFloat(callerRow - 3) * t, maxY = CGFloat((row.map(\.y).max() ?? callerRow) + 1) * t + 8   // the caller's figure; his poles may rise into the top reserve
+        // The caller's figure (his poles may rise into the top reserve) with a little air, down to the lowest seat's tile.
+        let minY = CGFloat(callerRow - 3) * t - 8, maxY = CGFloat((row.map(\.y).max() ?? callerRow) + 1) * t
         return CGRect(x: (first - 1) * t, y: minY, width: (last + 2) * t - (first - 1) * t, height: maxY - minY)
     }
 

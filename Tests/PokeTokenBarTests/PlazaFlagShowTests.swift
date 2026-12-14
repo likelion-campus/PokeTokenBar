@@ -94,6 +94,23 @@ final class PlazaFlagShowTests: XCTestCase {
         }
     }
 
+    func testALoweredPlayerFlagIsHiddenAndTheCallersIsFaint() async throws {
+        let r = try await rig()
+        r.show.setCallerFrames(frames())
+        r.show.show(frame { $0.caller = .init(blue: true, white: false); $0.raised[0] = .blue; $0.out[5] = true; $0.raised[5] = .white }, clock: 1, dt: 0.016)
+        let c = r.show.callerFlags
+        XCTAssertEqual(c.blue.alpha, 1, "raised")
+        XCTAssertEqual(c.white.alpha, 0.4, accuracy: 0.001, "the caller's lowered flag")
+        let pairs = r.show.flagSprites
+        XCTAssertEqual(pairs[0].blue.alpha, 1, "a raised flag")
+        XCTAssertEqual(pairs[0].white.alpha, 0, "a player's lowered flag")
+        XCTAssertEqual(pairs[1].blue.alpha, 0)
+        XCTAssertEqual(pairs[5].white.alpha, 0, "a fallen player's flags stay hidden")
+        r.show.show(frame(), clock: 1.1, dt: 0.016)
+        XCTAssertEqual(r.show.callerFlags.blue.alpha, 0.4, accuracy: 0.001, "lowered again")
+        XCTAssertEqual(r.show.flagSprites[0].blue.alpha, 0)
+    }
+
     func testAFallenSeatIsGreyWithStars() async throws {
         let r = try await rig()
         r.show.show(frame { $0.out[5] = true; $0.raised[5] = .blue }, clock: 1, dt: 0.016)

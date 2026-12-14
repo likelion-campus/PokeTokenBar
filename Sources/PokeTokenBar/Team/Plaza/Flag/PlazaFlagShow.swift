@@ -125,7 +125,7 @@ struct PlazaFlagFrame: Equatable {
         let callerFigure = callerPicture ? Self.rect(of: caller) : Self.standInRect(foot: Self.sceneFoot(PlazaFlagLayout.callerFoot, worldHeight))
         let callerZ = callerPicture ? caller.characterZ : Self.zFor(PlazaFlagLayout.callerFoot, worldHeight)
         let callerFlags = PlazaFlagLayout.flagFrames(figure: callerFigure, scale: PlazaFlagLayout.callerFlagScale)
-        put(callerFlagSprites, callerFlags, frame.caller, z: callerZ - 0.0001)
+        put(callerFlagSprites, callerFlags, frame.caller, z: callerZ - 0.0001, loweredAlpha: PlazaFlagLayout.callerLoweredAlpha)
         callerShown = frame.caller
         if let timer = frame.timer {
             let x = callerFigure.midX - Self.barSize.width / 2, y = callerFlags.blue.maxY + Self.barGap
@@ -150,7 +150,7 @@ struct PlazaFlagFrame: Equatable {
             let down = out(i)
             let side = !down && i < frame.raised.count ? frame.raised[i] : nil
             let shown = PlazaFlagCall.Shown(blue: side == .blue, white: side == .white)
-            put(seatFlagSprites[i], PlazaFlagLayout.flagFrames(figure: figure, scale: PlazaFlagLayout.playerFlagScale), shown, z: z - 0.0001)
+            put(seatFlagSprites[i], PlazaFlagLayout.flagFrames(figure: figure, scale: PlazaFlagLayout.playerFlagScale), shown, z: z - 0.0001, loweredAlpha: PlazaFlagLayout.playerLoweredAlpha)
             seatShown[i] = shown
             if down {
                 starSets[i].place(head: CGPoint(x: figure.midX, y: figure.maxY), width: figure.width, z: z + 0.001, clock: clock, spins: !reduceMotion)
@@ -203,12 +203,13 @@ struct PlazaFlagFrame: Equatable {
 
     // MARK: helpers
 
-    private func put(_ pair: (blue: PlazaSprite, white: PlazaSprite), _ rects: (blue: CGRect, white: CGRect), _ shown: PlazaFlagCall.Shown, z: CGFloat) {
+    private func put(_ pair: (blue: PlazaSprite, white: PlazaSprite), _ rects: (blue: CGRect, white: CGRect), _ shown: PlazaFlagCall.Shown, z: CGFloat, loweredAlpha: CGFloat) {
         for (sprite, rect, side, up) in [(pair.blue, rects.blue, PlazaFlagSide.blue, shown.blue), (pair.white, rects.white, PlazaFlagSide.white, shown.white)] {
             sprite.texture = up ? textures[side]?.raised : textures[side]?.lowered
             sprite.position = rect.origin
             sprite.size = rect.size
             sprite.zPosition = z
+            sprite.alpha = up ? 1 : loweredAlpha
         }
     }
 

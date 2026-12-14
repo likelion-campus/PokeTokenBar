@@ -270,7 +270,7 @@ final class PlazaFlagControllerTests: XCTestCase {
     func testTheEndBannerLastsFiveSecondsAndTheEndRestores() async throws {
         let c = opened()
         let scene = try XCTUnwrap(c.scene)
-        scene.size = CGSize(width: 960, height: 640)
+        scene.size = CGSize(width: 1600, height: 1000)
         scene.zoom = 3
         start(c)
         XCTAssertEqual(scene.zoom, 2)
@@ -310,7 +310,7 @@ final class PlazaFlagControllerTests: XCTestCase {
     func testAResizeKeepsTheRowInViewAndTheEndRestoresTheOldZoom() async throws {
         let c = opened()
         let scene = try XCTUnwrap(c.scene)
-        scene.size = CGSize(width: 960, height: 640)
+        scene.size = CGSize(width: 1600, height: 1000)
         scene.zoom = 3
         start(c)
         XCTAssertEqual(scene.zoom, 2)
@@ -377,7 +377,7 @@ final class PlazaFlagControllerTests: XCTestCase {
     func testTheEndPutsTheMinimapBackOnTheCamera() async throws {
         let c = opened()
         let scene = try XCTUnwrap(c.scene)
-        scene.size = CGSize(width: 960, height: 640)
+        scene.size = CGSize(width: 1600, height: 1000)
         scene.zoom = 2
         start(c)
         XCTAssertEqual(scene.zoom, 2, "test precondition: the zoom does not change, so only the camera moves back")

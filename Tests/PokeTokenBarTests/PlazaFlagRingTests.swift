@@ -58,7 +58,7 @@ final class PlazaFlagRingTests: XCTestCase {
     }
 
     func testEveryFigureThePlateAndTheCallerAreInViewFromTwoToEightPlayers() async throws {
-        for viewport in [CGSize(width: 600, height: 372), CGSize(width: 960, height: 640)] {
+        for viewport in [CGSize(width: 960, height: 640)] {
             for n in 2...8 {
                 let r = try rig(n: n, viewport: viewport)
                 let area = visibleCamera(viewport)
@@ -76,7 +76,18 @@ final class PlazaFlagRingTests: XCTestCase {
 
     func testTheLargestZoomThatFitsIsUsed() async throws {
         XCTAssertEqual(try rig(n: 8, viewport: CGSize(width: 600, height: 372)).scene.zoom, 1)
-        XCTAssertEqual(try rig(n: 8, viewport: CGSize(width: 960, height: 640)).scene.zoom, 2)
+        XCTAssertEqual(try rig(n: 8, viewport: CGSize(width: 960, height: 640)).scene.zoom, 1)
+        XCTAssertEqual(try rig(n: 8, viewport: CGSize(width: 1600, height: 1000)).scene.zoom, 2)
+    }
+
+    /// At 600×372 the layout is taller than the window: zoom 1, so the caller is fully visible (the even crop is pinned in PlazaFlagLayoutTests).
+    func testTheSmallestWindowShowsTheCaller() async throws {
+        let viewport = CGSize(width: 600, height: 372)
+        let r = try rig(n: 8, viewport: viewport)
+        XCTAssertEqual(r.scene.zoom, 1)
+        let area = visibleCamera(viewport)
+        let caller = camera(r.play.show.caller, r)
+        XCTAssertTrue(PlazaTestGeometry.inside(caller, area), "the caller \(caller) in \(area)")
     }
 
     func testNamePlatesDoNotOverlapAtTheSmallestWindow() async throws {

@@ -5,7 +5,8 @@ import UniformTypeIdentifiers
 @testable import PokeTokenBar
 
 /// The pictures the owner checks the flag game's look on, drawn offscreen by `SKRenderer` with no window (backing 2, the campfire lit):
-/// `flag-game.png` (600×372 and 960×640, four moments) and `seat-candidates.png` (the final layout, mid-game, two fallen).
+/// `flag-game.png` (600×372 and 960×640, four moments), `seat-candidates.png` (the final layout, mid-game, two fallen) and
+/// `lowered-flags.png` (the same mid-game moment with the players' lowered flags hidden, then faint at 40 %).
 /// Written to `PTB_RENDER_OUT`. Sample names; the top line and the banner are HUD pills and are not drawn here.
 @MainActor
 final class PlazaFlagRenderTests: XCTestCase {
@@ -23,7 +24,7 @@ final class PlazaFlagRenderTests: XCTestCase {
 
     /// The solo game at one size, rendered at each moment (ascending). Me presses perfectly.
     private func render(size: CGSize, moments: [Moment], seed: UInt64, art: PlazaFlagArt, renderer: PlazaOffscreenRenderer,
-                        real: [PlazaCharacterFrames?]) throws -> [CGImage] {
+                        real: [PlazaCharacterFrames?], playerLowered: CGFloat? = nil) throws -> [CGImage] {
         renderer.startFresh()
         let pin = PlazaFixtureTime.pin()
         defer { pin.restore() }
@@ -60,6 +61,10 @@ final class PlazaFlagRenderTests: XCTestCase {
             frameT += 0.016
             scene.update(PlazaOffscreenRenderer.clockBase + frameT)
             if ms >= moments[next].ms {
+                // The "B" look of the lowered-flags sheet: the players' hidden flags faint instead (preview only; production hides them).
+                if let faint = playerLowered {
+                    for pair in play.show.flagSprites { for sprite in [pair.blue, pair.white] where sprite.alpha == 0 { sprite.alpha = faint } }
+                }
                 let sk = PlazaRenderHarness.skScene(of: scene)
                 for _ in 0..<PlazaRenderRun.warmUpPasses { renderer.pass(sk, points: size, pixels: pixels, time: frameT) }
                 let png = try XCTUnwrap(PlazaRenderRun.png(bgra: renderer.bytes(), width: pixels.width, height: pixels.height))
@@ -138,6 +143,10 @@ final class PlazaFlagRenderTests: XCTestCase {
         let final = try sizes.map { try render(size: $0, moments: mid, seed: seed, art: art, renderer: renderer, real: real) }
         try sheet(final, title: "Mid-game (20 s), two bots fallen, campfire lit. Sample names and sprites. seed \(seed)",
                   columns: ["최종: 모닥불 둘레 반원 · 진행자는 모닥불 뒤"], to: url.appendingPathComponent("seat-candidates.png"))
+
+        let hidden = final, faint = try sizes.map { try render(size: $0, moments: mid, seed: seed, art: art, renderer: renderer, real: real, playerLowered: 0.4) }
+        try sheet(zip(hidden, faint).map { $0 + $1 }, title: "Mid-game (20 s), two bots fallen. Sample names and sprites. seed \(seed)",
+                  columns: ["A 내린 깃발 숨김(적용)", "B 내린 깃발 반투명 40%"], to: url.appendingPathComponent("lowered-flags.png"))
         print("flag render: ring tiles \(PlazaFlagLayout.seats(8).map { "(\($0.x),\($0.y)) \(PlazaFlagLayout.facing(of: $0))" })")
     }
 }
