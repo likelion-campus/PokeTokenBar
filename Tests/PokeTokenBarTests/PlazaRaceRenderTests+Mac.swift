@@ -143,7 +143,7 @@ final class PlazaRaceRenderTests: XCTestCase {
         let shot = try XCTUnwrap(found, "no seed shows two obstacle kinds")
         let scene = shot.scene, me = scene.runner.tile
         print("race screenshot: seed \(shot.seed), \(shot.kinds) obstacle kinds, me at \(me)")
-        // Three rivals on told tiles around me, one stunned, and a big log in my hand.
+        // Three rivals on told tiles around me, one stunned, a time bomb in my hand and a rival's "name -> item!" banner showing.
         let spots = [TilePoint(x: me.x + 4, y: me.y + 1), TilePoint(x: me.x + 6, y: me.y - 1), TilePoint(x: me.x + 9, y: me.y - 1)]
         let rivals = (1...3).map { i in
             PlazaRaceRival(id: names[i], seat: i, nickname: names[i], color: colors[i],
@@ -151,7 +151,9 @@ final class PlazaRaceRenderTests: XCTestCase {
         }
         scene.setRivals(rivals)
         for i in 1...3 { scene.setRivalFrames(names[i], frames[i]) }
-        scene.giveItemForTesting(.bigLog)
+        scene.giveItemForTesting(.timeBomb)
+        // A rival uses a time bomb on the last rival (not on me): the banner shows on my screen, the bomb over that rival's head.
+        scene.receive(PlazaRaceSignal(game: g, round: 3, action: .timeBomb, target: nil, direction: nil, tiles: nil, tile: spots[0], targets: [names[3]]), from: names[1])
         if let candy = PlazaRenderScenes.realItem(PlazaRace.boxItem).flatMap(PlazaRace.boxPicture) {
             scene.setBoxPicture(candy)
             print("race screenshot: the boxes are real rare candies from PTB_PLAZA_RENDER_SPRITES")
@@ -165,7 +167,8 @@ final class PlazaRaceRenderTests: XCTestCase {
         }
         XCTAssertEqual(scene.progressMarkers.count, 4)
         XCTAssertEqual(scene.hudPillFrames.count, 3, "three rivals' pills")
-        XCTAssertTrue(scene.hudTexts.hint?.hasSuffix("스페이스 큰 통나무") == true, "\(scene.hudTexts.hint ?? "no hint")")
+        XCTAssertEqual(scene.hudTexts.hint, "Z 점프 · 스페이스 시한폭탄")
+        XCTAssertEqual(scene.hudTexts.banner, .used(name: names[1], color: colors[1], item: .timeBomb))
         let png = try XCTUnwrap(PlazaRenderRun.png(bgra: renderer.bytes(), width: pixels.width, height: pixels.height))
         let url = URL(fileURLWithPath: dir).appendingPathComponent("screenshot-plaza-obstacle-race.png")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

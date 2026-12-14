@@ -2031,6 +2031,22 @@ final class PlazaRaceSceneTests: XCTestCase {
         }
     }
 
+    func testTheItemKeyUsesTheItemInTheAirMidJump() async throws {
+        for (item, action) in itemActions {
+            let r = try teamRig()
+            let box = signals(r)
+            let me = r.scene.runner.tile
+            r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: me.x, y: me.y - 5))])
+            r.scene.giveItemForTesting(item)
+            r.frame(0)
+            r.scene.stageKeyDown(key(PlazaKeyCode.z))
+            r.frame(100)
+            XCTAssertTrue(r.scene.runner.isAirborne(at: 100), "Z took me off the ground")
+            r.scene.stageKeyDown(key(PlazaKeyCode.space))
+            assertUsed(r, box, item, action, "mid-jump, \(item)")
+        }
+    }
+
     func testTheItemKeyUsesTheItemWhileIAmBeingGathered() async throws {
         let r = try teamRig()
         let box = signals(r)
