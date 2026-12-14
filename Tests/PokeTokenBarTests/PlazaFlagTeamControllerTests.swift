@@ -556,4 +556,113 @@ final class PlazaFlagTeamControllerTests: XCTestCase {
         XCTAssertNil(w.c.flagPlay, "an ended game is not shown again")
         XCTAssertEqual(w.c.bannersShown, shown)
     }
+
+    // MARK: the solo try and the lobby games
+
+    /// b opens a berry five, I say yes.
+    private func joinedBerryLobby(_ w: World) async {
+        XCTAssertTrue(w.b.engine.open(.berry, now: now))
+        await sync(w)
+        w.c.gameAction("join")
+        await sync(w)
+        XCTAssertEqual(w.c.gameJoined, w.c.gameState?.id, "test precondition: I joined the lobby")
+        XCTAssertNotNil(w.me.session.makePresence().gameJoin, "test precondition: teammates see my yes")
+    }
+
+    func testTheSoloTryLeavesAJoinedLobby() async throws {
+        let w = await world()
+        await joinedBerryLobby(w)
+        w.c.startFlagSolo(seed: 7)
+        XCTAssertNotNil(w.c.flagPlay)
+        XCTAssertNil(w.c.gameJoined)
+        XCTAssertNil(w.me.session.makePresence().gameJoin)
+    }
+
+    func testTheSoloTryClosesALobbyIHost() async throws {
+        let w = await world()
+        w.c.scene?.handleKeyDown(keyCode: 46, characters: nil, isRepeat: false, modifiers: [])
+        guard case .gameMenu(let menu) = w.c.overlayContent, let berry = menu.kinds.firstIndex(of: .berry) else { return XCTFail("test precondition: M opened the game menu") }
+        w.c.chooseGame(index: berry)
+        let id = try XCTUnwrap(w.c.gameState?.id, "test precondition: I host a lobby")
+        XCTAssertEqual(w.c.gameJoined, id)
+        w.c.startFlagSolo(seed: 7)
+        XCTAssertNotNil(w.c.flagPlay)
+        XCTAssertNil(w.c.gameJoined)
+        XCTAssertNotNil(w.c.gameState?.endedAt, "my lobby is over, not left to run on without me")
+    }
+
+    func testTheSoloTryDoesNotStartDuringATeamGame() async throws {
+        let w = await world()
+        await lock(w)
+        let team = try XCTUnwrap(w.c.flagPlay)
+        XCTAssertTrue(team.isPlayer)
+        w.c.startFlagSolo(seed: 7)
+        XCTAssertTrue(w.c.flagPlay === team, "the play is still the team one")
+        XCTAssertEqual(w.c.gameJoined, w.c.gameState?.id)
+    }
+
+    func testTheSoloTryDoesNotStartWhileIPlayAStartedTableGame() async throws {
+        let w = await world()
+        await joinedBerryLobby(w)
+        now += PlazaGame.recruitSeconds
+        up += PlazaGame.recruitSeconds
+        await sync(w)
+        let id = try XCTUnwrap(w.c.gameState?.id)
+        XCTAssertNotNil(w.c.gameState?.startsAt, "test precondition: the game started")
+        XCTAssertNil(w.c.flagPlay)
+        w.c.startFlagSolo(seed: 7)
+        XCTAssertNil(w.c.flagPlay, "the berry five is mine to play")
+        XCTAssertEqual(w.c.gameJoined, id)
+        XCTAssertEqual(w.c.gameState?.id, id)
+    }
+
+    func testTheCardsJoinDoesNothingDuringTheSoloTry() async throws {
+        let w = await world()
+        w.c.startFlagSolo(seed: 7)
+        XCTAssertTrue(w.b.engine.open(.flags, now: now))
+        await sync(w)
+        XCTAssertNotNil(w.c.gameState, "test precondition: I know b's invitation")
+        w.c.gameAction("join")
+        XCTAssertNil(w.c.gameJoined)
+        XCTAssertNil(w.me.session.makePresence().gameJoin)
+    }
+
+    func testNoWatcherShowDuringTheSoloTry() async throws {
+        let w = await world()
+        w.c.startFlagSolo(seed: 7)
+        let solo = try XCTUnwrap(w.c.flagPlay)
+        await lock(w, dJoins: true, meJoins: false)
+        XCTAssertFalse(w.c.gameState?.players.contains(w.me.id) ?? true, "test precondition: I am not a player")
+        await run(w, seconds: 1)
+        XCTAssertTrue(w.c.flagPlay === solo, "a solo try is mine to finish; a watcher joins no show over it")
+    }
+
+    func testNoWatcherShowWhileASoloRaceHoldsTheStage() async throws {
+        let w = await world()
+        w.c.startSoloRace(seed: 1)
+        XCTAssertTrue(w.c.isRacing, "test precondition")
+        await lock(w, dJoins: true, meJoins: false)
+        await run(w, seconds: 1)
+        XCTAssertNil(w.c.flagPlay, "the race holds the stage")
+        XCTAssertTrue(w.c.isRacing)
+    }
+
+    func testATeamFlagGameEndsASoloRace() async throws {
+        let w = await world()
+        w.c.startSoloRace(seed: 1)
+        XCTAssertTrue(w.c.isRacing, "test precondition")
+        await lock(w, meJoins: false, beforeLock: { w.c.gameAction("join") })
+        XCTAssertNil(w.c.raceScene)
+        XCTAssertEqual(w.c.flagPlay?.isPlayer, true)
+    }
+
+    func testLobbyGamesCannotOpenOverAFlagGame() async throws {
+        // A pin of existing behaviour: a watcher keeps its keys, so M reaches the menu.
+        let w = await world()
+        await lock(w, dJoins: true, meJoins: false)
+        XCTAssertNil(w.b.engine.opensIn(now: now), "no game opens while one is alive")
+        w.c.scene?.handleKeyDown(keyCode: 46, characters: nil, isRepeat: false, modifiers: [])
+        guard case .gameMenu(let menu) = w.c.overlayContent else { return XCTFail("M opens the menu for a watcher") }
+        XCTAssertEqual(menu.blocked, L(.ko).plazaGameMenuBusy)
+    }
 }

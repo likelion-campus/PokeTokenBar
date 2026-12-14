@@ -1562,6 +1562,7 @@ import Observation
             return shell.focusScene()
         }
         guard game.phase(now: clock()) == .recruiting else { return }
+        if flagPlay != nil, teamFlagGame == nil, action == "join" || action == "start" { return }   // the solo try is not a lobby game's
         // A full drawing quiz shows the join button disabled; the Y key honours that too.
         if action == "join", gameView.card?.buttons.first(where: { $0.action == "join" })?.isEnabled == false { return }
         let present = gamePresent
@@ -3112,7 +3113,12 @@ import Observation
         guard let scene else { AppLog.write("plaza flags: no plaza, no game"); return }
         guard flagPlay == nil, !isRacing else { AppLog.write("plaza flags: a game or a race is already running"); return }
         guard subject().speciesID != nil else { AppLog.write("plaza flags: an egg cannot play"); return }
+        guard !(game.isPlayer && game.state?.endedAt == nil) else { AppLog.write("plaza flags: a lobby game is running"); return }   // the lobby's table game is mine to play
         guard let art = makeFlagArt() else { return }
+        if game.phase(now: clock()) == .recruiting {   // a try and a lobby cannot both be mine: step out of the one that recruits
+            let present = gamePresent
+            stepGame { game, now in if game.isHost { game.leave(now: now, present: present) } else { game.answer(join: false, now: now) } }
+        }
         let play = PlazaFlagPlay.solo(seed: seed, me: (id: memberID(), name: nickname()), scene: scene, art: art,
                                       uptime: uptime, reduceMotion: PlatformPlaza.reduceMotion())
         presentFlagPlay(play, zero: nil)
@@ -4133,8 +4139,8 @@ extension PlazaWindowController {
             if playing {
                 if raceScene != nil, teamRace == nil { endRace() }   // a solo race on the stage ends when a team game seats me
                 if flagPlay != nil { endFlagGame() }                  // so does a solo try
-            } else if flagPlay != nil {
-                return   // a solo try is mine to finish; a watcher joins no show over it
+            } else if flagPlay != nil || raceScene != nil {
+                return   // a solo try is mine to finish and a race holds the stage; a watcher joins no show over either
             }
             let names = s.players.map { id in id == me ? nickname() : (members[id]?.nickname ?? L(.ko).plazaGroupPhotoSomeone) }
             let play = PlazaFlagPlay.team(seed: s.seed, players: s.players, names: names, me: me, scene: scene, art: art,
