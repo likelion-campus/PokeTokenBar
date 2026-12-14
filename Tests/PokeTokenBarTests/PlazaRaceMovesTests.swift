@@ -270,6 +270,26 @@ final class PlazaRaceMovesTests: XCTestCase {
         }
     }
 
+    /// A pull stops at a hedge between me and the water (nothing pulls me through it); a throw along a row lands one tile either side
+    /// of the line (coverage of both branches of `receive` and `land`).
+    func testAPullStopsAtABlockedTileAndASidewaysThrowLandsOnItsLine() {
+        var c = bare()
+        c.pits = [tile(5, 37)]
+        c.hedges = [tile(5, 38)]
+        var pc = PC("me", at: tile(5, 40), course: c)
+        XCTAssertNil(pc.receive(sig(.pull, at: tile(5, 36), dir: .up, tiles: 3), from: "a", ms: 1000))
+        XCTAssertFalse(pc.runner.isStunned(at: 1500))
+        let right = sig(.hit, at: tile(1, 40), dir: .right, tiles: 2)
+        func landed(_ x: Int, _ y: Int) -> PlazaRaceMoves.Effect? {
+            var pc = PC("me", at: tile(x, y), course: bare())
+            return PlazaRaceMoves.land(right, on: &pc.runner, course: bare(), ms: 1500)
+        }
+        XCTAssertEqual(landed(6, 40), .bump(.right, tiles: 2))
+        XCTAssertEqual(landed(6, 41), .bump(.right, tiles: 2))
+        XCTAssertEqual(landed(6, 39), .bump(.right, tiles: 2))
+        XCTAssertNil(landed(6, 42))
+    }
+
     func testTwoTacklesAtOnceKnockBothAndTheNextTwoSecondsAreProtected() {
         let c = bare()
         var a = PC("a", at: tile(4, 40), course: c), b = PC("b", at: tile(5, 40), course: c)

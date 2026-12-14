@@ -3189,6 +3189,28 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertTrue(r.scene.runnerActor.showsSwimRing, "swimming once it has landed")
     }
 
+    /// A tackle that names nobody, or its own sender, does nothing; one without a direction lunges up; one from a sender I do not know
+    /// is still judged by the tile it carries (wire input, spec §4).
+    func testOddTacklesFromThePeersAreHandledWithoutTrouble() async throws {
+        let r = try teamRig()
+        let me = r.scene.runner.tile
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: me.x, y: me.y - 3))])
+        r.frame(100)
+        func tackle(target: String?, direction: PlazaDirection?, at tile: TilePoint, from sender: String) {
+            r.scene.receive(PlazaRaceSignal(game: "g", round: 1, action: .tackle, target: target, direction: direction, tiles: 1, tile: tile), from: sender)
+        }
+        tackle(target: nil, direction: .up, at: me, from: "a")
+        tackle(target: "a", direction: .up, at: me, from: "a")
+        r.frame(116)
+        XCTAssertFalse(r.scene.runner.isStunned(at: 116), "no target, or the sender itself: nothing")
+        tackle(target: "a", direction: nil, at: TilePoint(x: me.x, y: me.y - 2), from: "me2")
+        r.frame(124)
+        XCTAssertFalse(try XCTUnwrap(r.scene.effects("a")).bump.isHidden, "a rival's bump shows even with no direction")
+        tackle(target: "me", direction: .down, at: TilePoint(x: me.x, y: me.y - 1), from: "gone")
+        r.frame(132)
+        XCTAssertTrue(r.scene.runner.isStunned(at: 132), "a sender not on my screen is judged by the tile the signal carries")
+    }
+
     func testAStalePresenceNeverWalksAGatheredRivalBackAndAFreshOneIsFollowed() async throws {
         let (r, step) = try threeRacers()
         let user = TilePoint(x: 6, y: r.scene.runner.tile.y - 6)
