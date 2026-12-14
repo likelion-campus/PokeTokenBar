@@ -81,7 +81,7 @@ extension PlazaRaceMoves {
     /// Applies a tackle or pull aimed at me, or returns nil (ignored, or a hit, which lands later). `sender`: the sender's tiles on my
     /// screen (drawn, last told) plus `signal.tile`. Ignored when I am finished or immune (protected), or before ms 0.
     static func receive(_ s: PlazaRaceSignal, by runner: inout PlazaRaceRunner, sender: [TilePoint], course: PlazaRaceCourse,
-                        field: PlazaRaceField, finishable: Set<TilePoint>, ms: Int) -> Effect? {
+                        ms: Int) -> Effect? {
         guard ms >= 0, runner.finishedAt == nil, !runner.isImmune(at: ms) else { return nil }
         let me = runner.bodyTile
         switch s.action {

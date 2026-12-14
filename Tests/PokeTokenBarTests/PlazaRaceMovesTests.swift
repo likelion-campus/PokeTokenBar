@@ -128,26 +128,17 @@ final class PlazaRaceMovesTests: XCTestCase {
         var runner: PlazaRaceRunner
         var seen: [String: TilePoint] = [:]
         let course: PlazaRaceCourse
-        let finishable: Set<TilePoint>
 
         init(_ id: String, at t: TilePoint, course: PlazaRaceCourse) {
             self.id = id
             self.course = course
-            finishable = course.finishable()
             runner = PlazaRaceRunner(start: t)
             runner.advance(from: 0, to: 1, course: course)
         }
 
-        /// What my screen shows of everyone but me.
-        var field: PlazaRaceField {
-            PlazaRaceField(rivals: seen.sorted { $0.key < $1.key }.map {
-                .init(id: $0.key, tile: $0.value, drawn: $0.value, stunned: false, protected: false, away: false, finishMs: nil)
-            })
-        }
-
         mutating func receive(_ s: PlazaRaceSignal, from sender: String, ms: Int) -> PlazaRaceMoves.Effect? {
             PlazaRaceMoves.receive(s, by: &runner, sender: [seen[sender]].compactMap { $0 } + [s.tile], course: course,
-                                   field: field, finishable: finishable, ms: ms)
+                                   ms: ms)
         }
 
         mutating func settle(from a: Int, to b: Int) {

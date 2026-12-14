@@ -707,6 +707,56 @@ final class PlazaRaceRunnerTests: XCTestCase {
         XCTAssertTrue(r.isStunned(at: tc + PlazaRace.logEvery + 32), "the following wave, met on the ground")
     }
 
+    /// The contact, not the frame's end, decides: a jump pressed after the contact within the same frame is too late.
+    func testAJumpPressedAfterTheContactInTheSameFrameStillGetsKnocked() {
+        let c = hillCourse()
+        let tc = contact(c, row: 14, after: 3800)
+        var r = standing(c, until: tc - 100)
+        run(&r, c, tc - 100, tc - 8)
+        XCTAssertTrue(r.jump(at: tc + 4))
+        r.advance(from: tc - 8, to: tc + 8, course: c)
+        XCTAssertTrue(r.isStunned(at: tc + 8), "airborne at the frame's end, but not at the contact")
+    }
+
+    /// Airborne at the contact, landing later in the same frame: cleared, and the wave stays cleared afterwards.
+    func testAJumpAirborneAtTheContactThatLandsInTheSameFrameClears() {
+        let c = hillCourse()
+        let tc = contact(c, row: 14, after: 3800)
+        var r = standing(c, until: tc - 400)
+        run(&r, c, tc - 400, tc - 350)
+        XCTAssertTrue(r.jump(at: tc - 350))          // in the air until tc + 10
+        run(&r, c, tc - 350, tc - 20)
+        r.advance(from: tc - 20, to: tc + 20, course: c)
+        XCTAssertFalse(r.isAirborne(at: tc + 20))
+        XCTAssertFalse(r.isStunned(at: tc + 20), "airborne at the contact, grounded at the frame's end")
+        run(&r, c, tc + 20, tc + 600)
+        XCTAssertFalse(r.isStunned(at: tc + 600))
+    }
+
+    /// On the last row of a hill a wave leaves exactly when its overlap ends: a cleared wave must not be forgotten by a frame whose end
+    /// is past the leave but whose window still holds the tail of the overlap.
+    func testAClearedWaveIsNotForgottenByAFrameStraddlingItsLeaveTimeOnTheLastRow() {
+        let c = hillCourse()                       // rows 8..<21: the last row is 20
+        let hill = c.logHills[0]
+        let wave = PlazaRaceHazards.LogWave(hill: 0, wave: 1)
+        let tail = TilePoint(x: 0, y: 20)
+        // The wave overlaps row 20 from 6429 to 6714 and leaves at 6715.
+        let from = 6429
+        XCTAssertTrue(PlazaRaceHazards.hasLeft(wave, course: c, at: 6715))
+        XCTAssertFalse(PlazaRaceHazards.hasLeft(wave, course: c, at: 6714))
+        XCTAssertNotNil(PlazaRaceHazards.hit(c, tile: tail, from: 6700, to: 6730), "the tail of the overlap is found by that window")
+        var r = R(start: tail)
+        r.advance(from: -1, to: 0, course: c)
+        r.advance(from: 0, to: from - 300, course: c)
+        XCTAssertFalse(r.isStunned(at: from - 300))
+        XCTAssertTrue(r.jump(at: from - 300))      // in the air until from + 60
+        run(&r, c, from - 300, 6700)
+        XCTAssertFalse(r.isStunned(at: 6700))
+        r.advance(from: 6700, to: 6730, course: c)  // one frame across the leave time (6715)
+        XCTAssertFalse(r.isStunned(at: 6730), "cleared at the contact, so not knocked by its tail")
+        XCTAssertEqual(hill.rows, 8..<21)
+    }
+
     func testAJumpClearsABigLogAndReturnsItSoTheCallerSpendsIt() {
         // From (6, 40) at 1000 the log's top is on row 42 and reaches row 45 about 1500...1667.
         var rolls = [PlazaRaceHazards.bigLog(from: TilePoint(x: 6, y: 40), at: 1000)]

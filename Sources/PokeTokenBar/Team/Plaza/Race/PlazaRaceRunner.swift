@@ -210,18 +210,21 @@ struct PlazaRaceRunner: Sendable {
             return nil
         }
         explodeIfDue(at: to)
-        cleared = cleared.filter { !PlazaRaceHazards.hasLeft($0, course: course, at: to) }
         let lo = max(to - from > PlazaRace.longGap ? to - 1 : from, gatherEnd - 1)
-        // Contact is found as ever (no runner slips through a wave); what changes is that one in the air is cleared: no knock, and the
-        // wave or big log never hits me afterwards (rework spec §5.7). A ball is not jumpable.
-        let airborne = isAirborne(at: to)
+        // A cleared wave is forgotten only once it cannot be found in this window (it has left its hill by the window's start).
+        cleared = cleared.filter { !PlazaRaceHazards.hasLeft($0, course: course, at: lo) }
+        // Contact is found as ever (no runner slips through a wave); what changes is that one in the air at the moment of contact is
+        // cleared: no knock, and the wave or big log never hits me afterwards (rework spec §5.7). A ball is not jumpable.
         if let roll = PlazaRaceHazards.rollHit(course, tile: bodyTile, from: lo, to: to, rolls: rolls) {
-            if !airborne { knock(.down, tiles: PlazaRace.logKnock, stun: PlazaRace.logStun, at: to) }
+            if !isAirborne(at: PlazaRaceHazards.rollContact(roll, tile: bodyTile, from: lo)) {
+                knock(.down, tiles: PlazaRace.logKnock, stun: PlazaRace.logStun, at: to)
+            }
             return roll
         }
         let hitFrom = max(lo, protectedUntil - 1)
         var hit = PlazaRaceHazards.hit(course, tile: bodyTile, from: hitFrom, to: to, skipping: cleared)
-        while airborne, case .log(let hill, let wave)? = hit {
+        while case .log(let hill, let wave)? = hit,
+              isAirborne(at: PlazaRaceHazards.logContact(course, hill: hill, wave: wave, tile: bodyTile, from: hitFrom)) {
             cleared.insert(PlazaRaceHazards.LogWave(hill: hill, wave: wave))
             hit = PlazaRaceHazards.hit(course, tile: bodyTile, from: hitFrom, to: to, skipping: cleared)
         }

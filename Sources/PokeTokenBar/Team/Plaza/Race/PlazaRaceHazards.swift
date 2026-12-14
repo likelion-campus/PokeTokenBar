@@ -108,6 +108,19 @@ enum PlazaRaceHazards {
         return nil
     }
 
+    /// The first ms after `from` at which wave `w` of hill `hill` overlaps `tile` (the contact), for a wave `hit` found in that window.
+    static func logContact(_ course: PlazaRaceCourse, hill: Int, wave w: Int, tile: TilePoint, from: Int) -> Int {
+        let h = course.logHills[hill]
+        let ages = ageSpan(from: Double(tile.y - h.rows.lowerBound), to: Double(tile.y + 1 - h.rows.lowerBound), speed: PlazaRace.logSpeed)
+        return max(max(from + 1, 0), h.phase + PlazaRace.logEvery * w + ages.lowerBound)
+    }
+
+    /// The first ms after `from` at which `roll` overlaps `tile`, for a roll `rollHit` found in that window.
+    static func rollContact(_ roll: Roll, tile: TilePoint, from: Int) -> Int {
+        let ages = ageSpan(from: Double(tile.y - roll.row), to: Double(tile.y + 1 - roll.row), speed: PlazaRace.rollSpeed)
+        return max(max(from + 1, 0), roll.start + ages.lowerBound)
+    }
+
     /// The big log that reached `tile` after `from` and up to `to` (the first of `rolls` that did), or nil.
     static func rollHit(_ course: PlazaRaceCourse, tile: TilePoint, from: Int, to: Int, rolls: [Roll]) -> Roll? {
         let lo = max(from + 1, 0)

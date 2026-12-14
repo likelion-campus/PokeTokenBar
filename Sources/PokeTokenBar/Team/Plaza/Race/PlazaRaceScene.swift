@@ -74,7 +74,6 @@ extension PlazaRace {
     private var firstFinishMs: Int?
     private var rivals: PlazaRaceRivals!
     /// The tiles from which the finish can be reached, computed once (R10); empty alone.
-    private let finishable: Set<TilePoint>
     /// My effect sprites (bump, name tag, ball), and the pictures every runner's effects share.
     private var myFx: PlazaRaceEffects!
     private var effectArt = PlazaRaceEffectArt()
@@ -140,7 +139,6 @@ extension PlazaRace {
         self.mode = mode
         self.me = me
         myColor = color
-        if case .team = mode { finishable = course.finishable() } else { finishable = [] }
         self.course = course
         self.art = art
         self.stage = stage
@@ -564,7 +562,7 @@ extension PlazaRace {
         /// A move aimed at me, judged now: whether it took effect.
         func judged() -> Bool {
             PlazaRaceMoves.receive(signal, by: &runner, sender: (from.map { [$0.drawn, $0.tile] } ?? []) + [signal.tile],
-                                   course: course, field: field, finishable: finishable, ms: ms) != nil
+                                   course: course, ms: ms) != nil
         }
         switch signal.action {
         case .tackle, .pull:
