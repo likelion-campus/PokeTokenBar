@@ -59,8 +59,30 @@ struct PlazaFlagRun: Equatable, Sendable {
     }
 }
 
+/// One seat as its own PC knows it (what spec §4's presence carries): rounds passed in a row from round 0, and whether it fell
+/// (wrong, late or left) in round `passed`.
+struct PlazaFlagStanding: Equatable, Sendable { var passed: Int; var out: Bool }
+
 enum PlazaFlagEnd {
     enum Outcome: Equatable, Sendable { case winners([String]), draw([String]) }
+    struct Ending: Equatable, Sendable { let round: Int; let outcome: Outcome }
+
+    /// The first round k that every seat has settled (passed > k, or out with passed <= k) and that leaves at most one with
+    /// passed > k; or the last round once settled. nil while a seat's result for that round is unknown. Seat order is kept.
+    static func ending(ids: [String], standings: [PlazaFlagStanding], lastRound: Int) -> Ending? {
+        for k in 0...lastRound {
+            var survivors: [String] = [], fell: [String] = []
+            for (id, st) in zip(ids, standings) {
+                if st.passed > k { survivors.append(id) }
+                else if st.out { if st.passed == k { fell.append(id) } }
+                else { return nil }
+            }
+            if survivors.count == 1 { return Ending(round: k, outcome: .winners(survivors)) }
+            if survivors.isEmpty { return Ending(round: k, outcome: .draw(fell)) }
+            if k == lastRound { return Ending(round: k, outcome: .winners(survivors)) }
+        }
+        return nil
+    }
 
     /// `outCalls[i]`: the call at which seat i stopped (wrong, late or left); nil while in. Seat order is kept.
     static func outcome(ids: [String], outCalls: [Int?], through k: Int, lastCall: Int) -> Outcome? {
