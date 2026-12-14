@@ -311,7 +311,7 @@ extension PlazaRace {
         if let id = memberID { rivals.actor(id)?.showChat(text) } else { runnerActor.showChat(text) }
     }
 
-    /// Team: the result board to draw (nil: none). A round's shows while the countdown has not begun, the final one at any time.
+    /// Team: the result board to draw (nil: none). Only the final board exists now (one round); it shows at any time.
     func setBoard(_ newBoard: PlazaRaceBoard?) {
         board = newBoard
         layout(ms: raceMilliseconds)

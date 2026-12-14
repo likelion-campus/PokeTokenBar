@@ -921,7 +921,7 @@ extension L {
     /// The hint while holding an item: Space names it.
     func plazaRaceItemHint(_ name: String) -> String { "Z 점프 · 스페이스 \(name)" }
     /// The banner's tail after the user's name (drawn white): "이름 → 아이템!". `item` is the item's name.
-    func plazaRaceBannerTail(_ item: String) -> String { " → \(item)!" }
+    func plazaRaceBannerTail(_ item: String) -> String { "→ \(item)!" }
     func plazaRaceItemName(_ item: PlazaRaceItem) -> String {
         switch item {
         case .bigLog: "큰 통나무"

@@ -42,13 +42,8 @@ final class PlazaRaceCourseTests: XCTestCase {
     func testRepeatedFloorsEachGetTheirOwnBridgesAndHazards() {
         let H = PlazaRaceHazards.self
         func tiles(_ r: Range<Int>) -> [TilePoint] { r.flatMap { y in (0..<PlazaRace.columns).map { TilePoint(x: $0, y: y) } } }
-        var checkedWater = false, checkedLogs = false, checkedCannons = false, all = 0
-        var firstSeeds: [String: UInt64] = [:]
+        var checkedWater = false, checkedLogs = false, checkedCannons = false
         for (s, c) in zip(seeds, Self.courses) {
-            let pairs = [("water", c.sections.filter { $0.floor == .water }.count == 2), ("logs", c.sections.filter { $0.obstacles.contains(.log) }.count == 2),
-                         ("cannons", c.sections.filter { $0.obstacles.contains(.cannon) }.count == 2)]
-            for (k, v) in pairs where v && firstSeeds[k] == nil { firstSeeds[k] = s }
-            if pairs.allSatisfy(\.1) { all += 1 }
             let water = c.sections.filter { $0.floor == .water }
             if water.count == 2 {
                 checkedWater = true
@@ -72,7 +67,6 @@ final class PlazaRaceCourseTests: XCTestCase {
                 }
             }
         }
-        print("REPEATED-FLOOR SEEDS: first seeds \(firstSeeds); courses with all three pairs at once: \(all)")
         XCTAssertTrue(checkedWater && checkedLogs && checkedCannons, "\(checkedWater) \(checkedLogs) \(checkedCannons)")
     }
 
@@ -90,7 +84,7 @@ final class PlazaRaceCourseTests: XCTestCase {
 
     func testEveryCourseCanBeFinishedAndItsBoxRowsAreClear() {
         let bare = Self.courses.filter { c in c.sections.allSatisfy { $0.floor == .water || $0.obstacles.isEmpty } }.count
-        print("BARE-FALLBACK COUNT: \(bare) of \(Self.courses.count)")
+        XCTAssertEqual(bare, 0, "no course falls back to the bare layout")
         for (s, c) in zip(seeds, Self.courses) {
             XCTAssertTrue(c.isRunnable, "seed \(s)")
             for y in c.boxRows { for x in 0..<14 { XCTAssertFalse(c.blocks(TilePoint(x: x, y: y)) || c.isSoft(TilePoint(x: x, y: y))) } }
