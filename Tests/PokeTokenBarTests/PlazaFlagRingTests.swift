@@ -90,16 +90,21 @@ final class PlazaFlagRingTests: XCTestCase {
         XCTAssertTrue(PlazaTestGeometry.inside(caller, area), "the caller \(caller) in \(area)")
     }
 
-    func testNamePlatesDoNotOverlapAtTheSmallestWindow() async throws {
+    func testNamePlatesDoNotOverlapAtBothSizes() async throws {
         let sets = [["Me", "봇 1", "봇 2", "봇 3", "봇 4", "봇 5", "봇 6", "봇 7"],
                     ["하늘", "지아", "민수", "도윤", "서연", "Haneul", "Alex", "Dohyun"]]
-        for names in sets {
-            let r = try rig(n: 8, viewport: CGSize(width: 600, height: 372), names: names)
-            let plates = r.play.seats.map { plate($0.actor) }
-            XCTAssertTrue(plates.allSatisfy { $0.width > 0 }, "test precondition: the plates are drawn")
-            for i in plates.indices {
-                for j in plates.indices where j > i {
-                    XCTAssertFalse(PlazaTestGeometry.overlaps(plates[i], plates[j]), "\(names): \(r.play.seats[i].name) \(plates[i]) overlaps \(r.play.seats[j].name) \(plates[j])")
+        for viewport in [CGSize(width: 600, height: 372), CGSize(width: 960, height: 640)] {
+            for n in 2...8 {
+                for names in sets {
+                    let r = try rig(n: n, viewport: viewport, names: names)
+                    let plates = r.play.seats.map { plate($0.actor) }
+                    XCTAssertTrue(plates.allSatisfy { $0.width > 0 }, "test precondition: the plates are drawn")
+                    for i in plates.indices {
+                        for j in plates.indices where j > i {
+                            XCTAssertFalse(PlazaTestGeometry.overlaps(plates[i], plates[j]),
+                                           "\(Int(viewport.width))x\(Int(viewport.height)) n=\(n) \(names): \(r.play.seats[i].name) \(plates[i]) overlaps \(r.play.seats[j].name) \(plates[j])")
+                        }
+                    }
                 }
             }
         }
