@@ -150,7 +150,7 @@ final class PlazaGameControllerTests: XCTestCase {
         let w = await world()
         press(w.c, mKey)
         guard case .gameMenu(let menu) = w.c.overlayContent else { return XCTFail("no menu") }
-        XCTAssertEqual(menu.kinds, [.bomb, .draw, .berry, .chip, .auction, .race])
+        XCTAssertEqual(menu.kinds, [.bomb, .draw, .berry, .chip, .auction, .race, .flags])
         XCTAssertNil(menu.blocked)
         w.c.chooseGame(index: 0)
         await settle()
@@ -231,6 +231,25 @@ final class PlazaGameControllerTests: XCTestCase {
         XCTAssertEqual(Array(w.c.gameCard?.lines.prefix(3) ?? []), rules, "the three rule lines are on the card")
         await sync(w)
         XCTAssertEqual(w.b.engine.state?.kind, PlazaGameKind.race.rawValue, "the teammate's engine knows the race")
+        let theirs = PlazaGameView.make(engine: w.b.engine, now: now, joinedCount: 1, canPlay: true, flash: nil, name: { $0 })
+        XCTAssertEqual(Array(theirs.card?.lines.prefix(3) ?? []), rules, "the teammate's card shows the three rule lines")
+        XCTAssertEqual(theirs.card?.buttons.map(\.action), ["join", "decline"])
+    }
+
+    func testChoosingTheFlagGameOpensItForEveryone() async {
+        let w = await world()
+        press(w.c, mKey)
+        for _ in 0..<6 { press(w.c, 125) }   // down
+        press(w.c, spaceKey)
+        await settle()
+        XCTAssertEqual(w.c.overlayContent, .none)
+        XCTAssertEqual(w.c.gameState?.kind, PlazaGameKind.flags.rawValue)
+        XCTAssertEqual(w.b.session.members[w.me.id]?.game, w.c.gameState, "the teammate's Mac got it")
+        let rules = ["마임맨이 든 깃발 순서를 기억해요", "← 청기 · → 백기 · 순서대로 똑같이 눌러요", "틀리거나 늦으면 탈락 · 마지막 한 명이 이겨요"]
+        XCTAssertEqual(L(.ko).plazaGameRules(.flags), rules)
+        XCTAssertEqual(Array(w.c.gameCard?.lines.prefix(3) ?? []), rules, "the three rule lines are on the card")
+        await sync(w)
+        XCTAssertEqual(w.b.engine.state?.kind, PlazaGameKind.flags.rawValue, "the teammate's engine knows the flag game")
         let theirs = PlazaGameView.make(engine: w.b.engine, now: now, joinedCount: 1, canPlay: true, flash: nil, name: { $0 })
         XCTAssertEqual(Array(theirs.card?.lines.prefix(3) ?? []), rules, "the teammate's card shows the three rule lines")
         XCTAssertEqual(theirs.card?.buttons.map(\.action), ["join", "decline"])

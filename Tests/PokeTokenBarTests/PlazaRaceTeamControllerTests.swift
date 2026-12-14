@@ -809,7 +809,7 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         let w = await world()
         w.c.scene?.handleKeyDown(keyCode: 46, characters: "ㅡ", isRepeat: false)
         guard case .gameMenu(let menu) = w.c.overlayContent else { return XCTFail("M opens the menu") }
-        XCTAssertEqual(menu.kinds.last, .race)
+        XCTAssertTrue(menu.kinds.contains(.race))
     }
 
     // MARK: final review fixes

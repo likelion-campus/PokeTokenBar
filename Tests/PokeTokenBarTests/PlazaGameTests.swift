@@ -825,7 +825,7 @@ extension PlazaGameTests {
     }
 
     func testTheMenuOffersEveryGame() {
-        XCTAssertEqual(PlazaGameMenu().kinds, [.bomb, .draw, .berry, .chip, .auction, .race])
+        XCTAssertEqual(PlazaGameMenu().kinds, [.bomb, .draw, .berry, .chip, .auction, .race, .flags])
         XCTAssertEqual(PlazaGameMenu().kinds, PlazaGameKind.allCases)
     }
 
@@ -853,6 +853,90 @@ extension PlazaGameTests {
         XCTAssertFalse(preLaunchJoinable("race"), "a pre-launch build shows the update card")
         XCTAssertFalse(preLaunchJoinable("race2"), "so does v2.5.651, which does not know race2")
         XCTAssertTrue(preLaunchJoinable(PlazaGameKind.chip.rawValue), "the frozen rule still joins the other kinds")
+    }
+
+    // MARK: - Flag game payload
+
+    private func flagState(players: Int = 3, results: [PlazaFlagStanding] = [], ended: Bool = false) -> PlazaGameState {
+        var s = PlazaGameState(id: "a@1", kind: "flags", host: "p0", opensAt: 1_800_000_000)
+        s.startsAt = 1_800_000_030
+        s.players = (0..<players).map { "p\($0)" }
+        s.flags = PlazaFlagState()
+        return ended ? PlazaFlag.ended(s, results: results, at: 1_800_000_031) : s
+    }
+
+    func testAFlagStateWithResultsBeatsACopyWithout() {
+        let results = [PlazaFlagStanding(passed: 2, out: true), PlazaFlagStanding(passed: 3, out: false), PlazaFlagStanding(passed: 2, out: true)]
+        let ended = flagState(results: results, ended: true)
+        var bare = ended
+        bare.flags = nil
+        XCTAssertEqual(PlazaGame.merged(bare, ended), ended)
+        XCTAssertEqual(PlazaGame.merged(ended, bare), ended)
+        var runningBare = flagState()
+        runningBare.flags = nil
+        XCTAssertEqual(PlazaGame.merged(runningBare, flagState()), flagState(), "a running copy without the payload loses to one with it")
+    }
+
+    func testTwoFlagDealersEndingAtOnceAgreeEverywhere() {
+        // Same endedAt and the same winner, differing only in a loser's standing: only the payload tie-break can order them.
+        let a = flagState(results: [PlazaFlagStanding(passed: 3, out: false), PlazaFlagStanding(passed: 2, out: true), PlazaFlagStanding(passed: 1, out: true)], ended: true)
+        let b = flagState(results: [PlazaFlagStanding(passed: 3, out: false), PlazaFlagStanding(passed: 2, out: true), PlazaFlagStanding(passed: 0, out: true)], ended: true)
+        XCTAssertNotEqual(a, b)
+        XCTAssertEqual(a.winner, b.winner)
+        XCTAssertEqual(a.endedAt, b.endedAt)
+        XCTAssertEqual(PlazaGame.merged(a, b), PlazaGame.merged(b, a))
+        XCTAssertNotEqual(PlazaGame.precedes(a, b), PlazaGame.precedes(b, a), "a strict order, never a tie both ways")
+    }
+
+    func testARecruitingGameCarriesNoFlagPayload() {
+        let now = Date(timeIntervalSince1970: 1_800_000_010)
+        var s = PlazaGameState(id: "a@1", kind: "flags", host: "p0", opensAt: 1_800_000_000)
+        XCTAssertNotNil(PlazaGame.accepted(s, now: now))
+        s.flags = PlazaFlagState()
+        XCTAssertNil(PlazaGame.accepted(s, now: now))
+    }
+
+    func testAFlagPayloadOnAnotherKindIsRefusedAndAnotherPayloadOnFlags() {
+        let now = Date(timeIntervalSince1970: 1_800_000_031)
+        var s = flagState(players: 2)
+        XCTAssertNotNil(PlazaGame.accepted(s, now: now))
+        for kind in [PlazaGameKind.bomb, .draw, .berry, .chip, .auction, .race] {
+            s.kind = kind.rawValue
+            XCTAssertNil(PlazaGame.accepted(s, now: now), "\(kind)")
+        }
+        var onFlags = flagState(players: 2)
+        onFlags.flags = nil
+        onFlags.race = PlazaRaceState()
+        XCTAssertNil(PlazaGame.accepted(onFlags, now: now), "a race payload on the flag game")
+        onFlags.race = nil
+        onFlags.berry = PlazaBerryState(seats: 2)
+        XCTAssertNil(PlazaGame.accepted(onFlags, now: now), "a berry payload on the flag game")
+    }
+
+    func testTheFlagGameIsCappedAtEight() {
+        let now = Date(timeIntervalSince1970: 1_800_000_031)
+        XCTAssertNotNil(PlazaGame.accepted(flagState(players: 8), now: now))
+        XCTAssertNil(PlazaGame.accepted(flagState(players: 9), now: now))
+        XCTAssertEqual(PlazaGameKind.flags.maxPlayers, 8)
+    }
+
+    func testAFutureFlagKindSaysUpdate() {
+        var e = PlazaGameEngine(me: "b")
+        let s = PlazaGameState(id: "a@1", kind: "flags2", host: "a", opensAt: t0.timeIntervalSince1970)
+        XCTAssertTrue(e.learn(s, now: at(1)))
+        XCTAssertNil(e.joinableKind("flags2"))
+        e.answer(join: true, now: at(2))
+        XCTAssertNil(e.joined)
+    }
+
+    /// Pins the wire. v2.5.651 and older do not know "flags" and show the update card (`PlazaChipTests.testAnInvitationOfAKindThisBuildDoesNotKnowCannotBeJoined`).
+    /// After the release, changing the numbers needs `flags2` (spec §10).
+    func testTheFlagKindIsPinnedOnTheWire() {
+        var e = PlazaGameEngine(me: "a")
+        XCTAssertTrue(e.open(.flags, now: t0))
+        let data = try? JSONEncoder().encode(e.state)
+        let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        XCTAssertEqual(object?["kind"] as? String, "flags")
     }
 
     func testLeavingKeepsTheGameForEveryKindButTheBomb() {

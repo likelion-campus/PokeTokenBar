@@ -173,6 +173,22 @@ final class TeamHostilePeerTests: XCTestCase {
         XCTAssertEqual(session.members["hostile"]?.gameBid?.card, 3)
     }
 
+    func testAnAbsurdFlagReportIsDropped() async throws {
+        let peer = join("hostile")
+        let big = String(repeating: "x", count: TeamWire.maxFieldBytes + 1)
+        for bad in [#"{"game":"g","passed":99,"presses":3}"#,
+                    #"{"game":"g","passed":1,"presses":-1}"#,
+                    #"{"game":"\#(big)","passed":1,"presses":3}"#] {
+            let json = #"{"presence":{"_0":{"nickname":"x","character":{"speciesID":25,"isShiny":false,"speciesName":"P"},"inPlaza":true,"tile":{"x":7,"y":8},"facing":"left","isWalking":true,"gameFlag":\#(bad)}}}"#
+            say(try JSONDecoder().decode(TeamMessage.self, from: Data(json.utf8)), from: peer)
+            XCTAssertNil(session.members["hostile"]?.gameFlag, bad)
+            XCTAssertEqual(session.members["hostile"]?.tile, TilePoint(x: 7, y: 8), bad)
+        }
+        let ok = #"{"presence":{"_0":{"nickname":"x","character":{"speciesID":25,"isShiny":false,"speciesName":"P"},"inPlaza":true,"tile":{"x":7,"y":8},"facing":"left","isWalking":true,"gameFlag":{"game":"g","passed":2,"presses":5,"side":"blue"}}}}"#
+        say(try JSONDecoder().decode(TeamMessage.self, from: Data(ok.utf8)), from: peer)
+        XCTAssertEqual(session.members["hostile"]?.gameFlag?.passed, 2)
+    }
+
     func testAnAbsurdRunIsDropped() async throws {
         let peer = join("hostile")
         let big = String(repeating: "x", count: TeamWire.maxFieldBytes + 1)

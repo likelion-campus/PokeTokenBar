@@ -111,6 +111,13 @@ struct PlazaGameView: Equatable {
             view.status = l.plazaRaceStatus
             return view
         }
+        if kind == .flags, phase != .recruiting {
+            // The play is its own view; the plaza view only names the game for a teammate who is not in it.
+            var view = PlazaGameView()
+            guard s.endedAt == nil else { return view }
+            view.status = l.plazaFlagWatching
+            return view
+        }
         switch phase {
         case .recruiting:
             guard engine.declined != s.id else { break }

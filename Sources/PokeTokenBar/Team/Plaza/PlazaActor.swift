@@ -31,6 +31,17 @@ struct PlazaActorContext {
     }
     /// Race: false drops the ripple only (a pit); the body is still cut and the shadow still hidden.
     var showsSwimRing = true
+    /// Flag game: true draws the body in grey (the submerged part as before).
+    var greyed = false {
+        didSet {
+            guard greyed != oldValue else { return }
+            if !greyed { greyCache.removeAll() }
+            applyFrame()
+        }
+    }
+    /// Flag game: camera points the name plate (and what follows it) is raised by.
+    var plateLift: CGFloat = 0
+    private var greyCache: [ObjectIdentifier: PlazaTexture] = [:]
 
     private let characterNode = PlazaSprite()
     private let plateNode = PlazaSprite()
@@ -264,6 +275,7 @@ struct PlazaActorContext {
         frames = f
         textureCache.removeAll()
         flushCache.removeAll()
+        greyCache.removeAll()
         frameIndex = 0
         frameElapsed = 0
         characterNode.isHidden = false
@@ -571,6 +583,7 @@ struct PlazaActorContext {
         plateNode.position = PlazaPixelSnap.platePosition(footSceneX: footScene.x, topY: plateBase, cameraPos: context.cameraPosition,
                                                           plateWidth: plateNode.size.width, viewport: context.viewport,
                                                           backing: labelBacking, zoom: zoom)
+        plateNode.position.y += plateLift
         placeEmote(backing: labelBacking, viewport: context.viewport)
         wetNode.position = CGPoint(x: plateNode.position.x + plateNode.size.width / 2 + 1,
                                    y: plateNode.position.y + plateNode.size.height / 2)
@@ -591,8 +604,9 @@ struct PlazaActorContext {
         // 춤의 옆걸음은 그림자도 함께 간다(화면의 `place`와 같다).
         let dancePose = dancePose
         let foot = CGPoint(x: rawFoot.x + dancePose.offsetX, y: rawFoot.y)
-        let image = list[frameIndex % list.count].image
-        let flushStep = PlazaHotSpring.flushStep(forBlend: flush)
+        let frameImage = list[frameIndex % list.count].image
+        let image = greyed ? greyTexture(for: frameImage).image : frameImage   // the fallen of a flag game are grey in a photo too
+        let flushStep = greyed ? 0 : PlazaHotSpring.flushStep(forBlend: flush)   // as on screen, the grey body wins over the flush
         if flushStep > 0 { flushedImage = flushImage(for: image, step: flushStep).image }
         var shadow: PlazaImage?
         var shadowRect = CGRect.zero
@@ -633,6 +647,13 @@ struct PlazaActorContext {
         // Entries of other steps are never shown again (the fade only walks one way), so one teammate holds at most one step's frames.
         flushCache = flushCache.filter { $0.key.step == step && step != 0 }
         applyFrame()
+    }
+
+    private func greyTexture(for image: PlazaImage) -> PlazaTexture {
+        if let cached = greyCache[ObjectIdentifier(image)] { return cached }
+        let made = PlazaTexture(PlazaFlagArt.greyed(image))
+        greyCache[ObjectIdentifier(image)] = made
+        return made
     }
 
     /// (프레임, 단계)의 구운 그림과 텍스처. 없으면 지금 만든다.
@@ -813,7 +834,7 @@ struct PlazaActorContext {
             texture = PlazaTexture(image)
             textureCache[ObjectIdentifier(image)] = texture
         }
-        let bodyTexture = flushStep > 0 ? flushImage(for: image, step: flushStep).texture : texture   // 몸은 붉게, 잠긴 부분은 원래 그림
+        let bodyTexture = greyed ? greyTexture(for: image) : flushStep > 0 ? flushImage(for: image, step: flushStep).texture : texture   // 몸은 붉게, 잠긴 부분은 원래 그림
         let scale = pictureScale
         let full = scaledSize(of: image)
         // `size`는 현재 배율을 곱한 값이라, 춤의 눌림이 남은 채 대입하면 눌림이 지워지거나 두 번 곱해진다. `place`가 눌림을 다시 건다.

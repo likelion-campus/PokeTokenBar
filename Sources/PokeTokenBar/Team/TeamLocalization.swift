@@ -525,6 +525,7 @@ extension L {
         case .chip: plazaChipGameName
         case .auction: plazaAuctionGameName
         case .race: plazaRaceGameName
+        case .flags: plazaFlagGameName
         }
     }
     /// Chip pass's name: the one string the game is called by (code and docs say chip).
@@ -678,6 +679,7 @@ extension L {
         case .chip: ["내 차례에 칩 1개를 올리고 넘기거나(←), 가운데 카드를 가져가요(→)", "카드는 숫자만큼 벌점, 칩은 개당 -1점 · 이어진 숫자는 가장 작은 것만 세요", "숨긴 카드 1장도 벌점(끝에 공개) · 점수가 가장 낮으면 이겨요 · 한 판 4~6분"]
         case .auction: ["점수 카드를 걸고 모두 1~15 카드를 몰래 한 장씩 내요", "플러스는 가장 큰 수, 마이너스는 가장 작은 수가 가져가요", "같은 수끼리는 꽝 · 점수가 가장 높으면 이겨요 · 한 판 2~4분"]
         case .race: ["장애물을 피해 위로 달려요 · 코스는 매번 달라요", "Z로 통나무를 뛰어넘고, 상자의 아이템은 스페이스로 써요", "한 판 2분 · 먼저 도착하면 이겨요"]
+        case .flags: ["마임맨이 든 깃발 순서를 기억해요", "← 청기 · → 백기 · 순서대로 똑같이 눌러요", "틀리거나 늦으면 탈락 · 마지막 한 명이 이겨요"]
         }
     }
     func plazaGameMenuRow(_ kind: PlazaGameKind) -> String { "\(plazaGameName(kind)) 열기" }
@@ -1031,4 +1033,18 @@ extension L {
         case .comment: ""
         }
     }
+}
+
+extension L {
+    /// 청기백기: the words on the plaza stage.
+    var plazaFlagGood: String { "좋아!" }
+    var plazaFlagOut: String { "탈락" }
+    var plazaFlagKeys: String { "← 청기 · → 백기" }
+    var plazaFlagGameName: String { "청기백기" }
+    var plazaFlagWatching: String { "\(plazaFlagGameName) 진행 중" }
+    func plazaFlagStatus(round: Int, remaining n: Int) -> String { "\(plazaFlagGameName) · \(round)판 · 남은 사람 \(n)명" }
+    func plazaFlagProgress(done: Int, total: Int) -> String { String(repeating: "●", count: done) + String(repeating: "○", count: total - done) }
+    func plazaFlagWinners(_ names: [String]) -> String { "\(names.joined(separator: ", ")) 승리!" }
+    var plazaFlagDraw: String { "무승부" }
+    func plazaFlagBot(_ n: Int) -> String { "봇 \(n)" }
 }

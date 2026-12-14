@@ -71,6 +71,16 @@ struct PlazaSceneMember: Equatable, Sendable {
     var onZoomChange: ((Int) -> Void)?
     /// Cmd+W, Esc. 앱에 메인 메뉴가 없어 창 닫기를 장면이 직접 요청한다.
     var onCloseRequest: (() -> Void)?
+    /// A game's first refusal on keys, asked right after Cmd+W; true swallows the key.
+    var keyFilter: ((_ keyCode: UInt16, _ isRepeat: Bool, _ modifiers: PlazaModifiers) -> Bool)?
+    /// A game's held camera (world points): set, the camera looks here instead of at me, and the plaza lays out at once.
+    var cameraFocus: CGPoint? {
+        didSet { if cameraFocus != oldValue { layout() } }
+    }
+    /// The last thing every frame does, after the layout placed the camera and the actors.
+    var onFrame: ((_ currentTime: TimeInterval) -> Void)?
+    /// What the last layout placed the actors with.
+    private(set) var actorContext = PlazaActorContext(worldHeight: 0, cameraPosition: .zero, zoom: 1, backing: 1, viewport: .zero)
     /// 키 1–5. 한글 입력기에서는 문자가 달라지므로 keyCode로만 판정한다.
     var onEmoteKey: ((TeamEmoteKind) -> Void)?
     /// 스페이스. 판이 닫혀 있을 때만 온다.
@@ -843,6 +853,7 @@ struct PlazaSceneMember: Equatable, Sendable {
             onCloseRequest?()
             return .closeRequested
         }
+        if let keyFilter, keyFilter(keyCode, isRepeat, modifiers) { return .swallowed }
         if isOverlayOpen {
             // 판이 열린 동안에는 판의 키만 넘긴다. 이후 키 분기(사진 등)도 이 아래에 둔다.
             if !isRepeat, let key = Self.overlayKey(keyCode) {
@@ -2191,6 +2202,7 @@ struct PlazaSceneMember: Equatable, Sendable {
         reportLocalPosition()
         refreshInteractionTarget()
         tweens.advance(by: dt)   // where SpriteKit ran the actions: after `update`, with the clamped frame time
+        onFrame?(currentTime)
     }
 
     /// 지금 칸의 아이템을 띄우거나 걷고, 내가 그 칸에 서 있으면 알린다. 배경을 숨기면 땅이 없으니 아이템도 없다.
@@ -2469,7 +2481,7 @@ struct PlazaSceneMember: Equatable, Sendable {
         } else {
             // 큰 포켓몬의 머리가 잘리지 않게 앞모습 높이의 절반만큼 위를 본다(앞모습 기준이라 돌아봐도 카메라가 흔들리지 않는다).
             let lift = me.cameraLift
-            let focus = PlazaCamera.focus(for: foot, viewportWidth: size.width, rightInset: PlazaRosterMetrics.coveredWidth,
+            let focus = cameraFocus ?? PlazaCamera.focus(for: foot, viewportWidth: size.width, rightInset: PlazaRosterMetrics.coveredWidth,
                                           characterHalfWidth: me.characterSize.width * z / 2, zoom: zoom, lift: lift)
             rect = PlazaCamera.visibleRect(focus: focus, viewport: size, zoom: zoom, backingScale: backing, world: worldSize,
                                            rightInset: PlazaRosterMetrics.coveredWidth)
@@ -2484,6 +2496,7 @@ struct PlazaSceneMember: Equatable, Sendable {
         let pose = PlazaPose.choice(facing: walker.facing, isWalking: walker.isWalking, clock: clock)
         let context = PlazaActorContext(worldHeight: worldSize.height, cameraPosition: kicked,
                                         zoom: zoom, backing: backing, viewport: size)
+        actorContext = context
         let date = now()
         if isColdWater(walker.tile) { myFlush.douse(now: date) }
         me.setFlush(myFlush.blend(at: date))

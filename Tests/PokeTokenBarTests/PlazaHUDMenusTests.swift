@@ -89,7 +89,7 @@ import XCTest
     /// inside the menu and the window, none overlaps another, no rule line is cut (a rule wider than the window breaks at spaces) and the chip pass
     /// row is whole. Under 1.5x text (what a wider Windows font does) the rules are still whole and none overlaps; where the menu then leaves the
     /// window it is reported, not forced.
-    func testTheGameMenuWithSixGamesFitsTheSmallestWindow() async {
+    func testTheGameMenuWithSevenGamesFitsTheSmallestWindow() async {
         let small = CGSize(width: 600, height: 372)
         let window = CGRect(origin: .zero, size: small)
         let l = L(.ko)
@@ -112,6 +112,7 @@ import XCTest
                     XCTAssertTrue(rows.map(\.label).contains("싫어요, 아니 좋아요 열기"), tag)
                     XCTAssertTrue(rows.map(\.label).contains("\(l.plazaAuctionGameName) 열기"), "\(tag): \"숫자 경매 열기\" whole")
                     XCTAssertTrue(rows.map(\.label).contains("\(l.plazaRaceGameName) 열기"), "\(tag): \"장애물 달리기 열기\" whole")
+                    XCTAssertTrue(rows.map(\.label).contains("\(l.plazaFlagGameName) 열기"), "\(tag): \"청기백기 열기\" whole")
                     let text = items.filter { $0.role == .staticText }.map(\.label).joined(separator: " ")
                     for rule in l.plazaGameRules(kind) { XCTAssertTrue(text.contains(rule), "\(tag): the rule is cut or broken mid-word: \(rule) in \(text)") }
                     XCTAssertFalse(text.contains("…"), tag)
