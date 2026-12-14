@@ -65,7 +65,6 @@ final class PlazaFlagPlayTests: XCTestCase {
             r.scene.update(up)
         }
     }
-    private func silentFrom(_ k: Int, _ call: PlazaFlagCall, _ index: Int) -> Bool { index >= k }
     private func perfectBots(until k: Int) -> (Int, [PlazaFlagCall]) -> [PlazaFlagPress?] {
         { _, calls in calls.enumerated().map { i, c in i < k ? PlazaFlagPress(side: c.answer, at: c.answerAt + 50) : nil } }
     }

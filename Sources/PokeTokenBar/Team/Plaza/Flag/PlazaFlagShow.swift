@@ -46,7 +46,6 @@ struct PlazaFlagFrame: Equatable {
     private let starSets: [PlazaRaceStars]
     private let big = CameraText(), keys = CameraText()
     private let verdictLabels: [CameraText]
-    private var shownByNode: [ObjectIdentifier: PlazaFlagCall.Shown] = [:]
     private var callerShown = PlazaFlagCall.Shown(blue: false, white: false)
     private var seatShown: [PlazaFlagCall.Shown]
 
@@ -78,7 +77,6 @@ struct PlazaFlagFrame: Equatable {
         track.anchorPoint = .zero
         fill.anchorPoint = .zero
         for bar in [track, fill] { bar.isHidden = true; root.addChild(bar) }
-        fill.zPosition = 0.0001
         for text in [big, keys] + verdictLabels {
             text.sprite.zPosition = Self.textZ
             camera.addChild(text.sprite)

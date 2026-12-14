@@ -223,16 +223,29 @@ final class PlazaFlagControllerTests: XCTestCase {
         XCTAssertEqual(game.after, game.before)
     }
 
-    func testARosterClickDoesNotWalkMeAway() async {
+    /// I click a faraway teammate in the roster from my seat; where I end up.
+    private func clicked(game: Bool) async -> (before: TilePoint, after: TilePoint) {
         let w = await world()
         let scene = w.c.scene!
-        w.b.session.updatePlazaPosition(inPlaza: true, tile: TilePoint(x: 30, y: 8), facing: .left, isWalking: false, isFlushed: false)
-        for _ in 0..<40 where scene.memberTiles[w.b.id] == nil { await settle() }
-        start(w.c)
-        let seat = scene.walker.tile
+        let seat = PlazaFlagLayout.seats(8)[3]
+        if game { start(w.c) } else { scene.sit(at: PlazaCampfire.Seat(tile: seat, facing: .up)) }
+        let far = TilePoint(x: 30, y: 8)
+        w.b.session.updatePlazaPosition(inPlaza: true, tile: far, facing: .left, isWalking: false, isFlushed: false)
+        for _ in 0..<40 where scene.memberTiles[w.b.id] != far { await settle() }
+        XCTAssertEqual(scene.memberTiles[w.b.id], far, "test precondition: the plaza sees the teammate")
+        let before = scene.walker.tile
         w.c.walkToMember(w.b.id)
         for i in 1...60 { scene.update(Double(i) / 30) }
-        XCTAssertEqual(scene.walker.tile, seat)
+        let after = scene.walker.tile
+        w.c.handleClose()
+        return (before, after)
+    }
+
+    func testARosterClickDoesNotWalkMeAway() async {
+        let control = await clicked(game: false)
+        XCTAssertNotEqual(control.after, control.before, "control: without the game the click walks me")
+        let game = await clicked(game: true)
+        XCTAssertEqual(game.after, game.before)
     }
 
     func testNothingIsSentDuringTheSoloTry() async throws {
