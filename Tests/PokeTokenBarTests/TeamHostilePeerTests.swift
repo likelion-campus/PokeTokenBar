@@ -245,15 +245,18 @@ final class TeamHostilePeerTests: XCTestCase {
             PlazaRaceSignal(game: "g", round: 1, action: a, target: target, direction: nil, tiles: tiles, tile: TilePoint(x: 1, y: 1), targets: targets)
         }
         let big = String(repeating: "x", count: TeamWire.maxFieldBytes + 1)
-        let bad = [item(.blackout), item(.blackout, targets: []),
-                   item(.blackout, targets: (0..<PlazaRace.maxPlayers).map { "m\($0)" }),
-                   item(.blackout, targets: [""]), item(.blackout, targets: [big]),
-                   item(.swap), item(.swapReply), item(.roll, tiles: 4)]
+        let everyone = (0..<PlazaRace.maxPlayers).map { "m\($0)" }
+        var bad = [item(.bigLog, targets: ["me"]), item(.bigLog, tiles: 4)]
+        for action in [PlazaRaceSignal.Action.timeBomb, .gather, .slow, .blackout] {
+            bad += [item(action), item(action, targets: []), item(action, targets: everyone), item(action, targets: [""]),
+                    item(action, targets: [big])]
+        }
         for s in bad { say(.race(s), from: peer) }
         XCTAssertTrue(got.isEmpty)
-        let ok = item(.blackout, targets: ["me", "other"])
-        say(.race(ok), from: peer)
-        XCTAssertEqual(got, [ok])
+        clock = clock.addingTimeInterval(5)   // the bad ones used up the peer's signal bucket
+        let oks = [item(.bigLog)] + [PlazaRaceSignal.Action.timeBomb, .gather, .slow, .blackout].map { item($0, targets: ["me", "other"]) }
+        for ok in oks { say(.race(ok), from: peer) }
+        XCTAssertEqual(got, oks)
     }
 
     func testRaceSignalsOverTheRateAreDropped() async {

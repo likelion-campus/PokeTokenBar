@@ -339,7 +339,7 @@ extension WindowsSelftest {
             return false
         }
         held.race = race
-        race.giveItemForTesting(.sprint)
+        race.giveItemForTesting(.bigLog)
         race.setCharacter(blockFrames(PlazaRGBA(r: 200, g: 80, b: 80, a: 255)))
         let colours = [PlazaRGBA(r: 90, g: 130, b: 220, a: 255), PlazaRGBA(r: 90, g: 190, b: 120, a: 255), PlazaRGBA(r: 220, g: 190, b: 80, a: 255)]
         for i in 1...3 { race.setRivalFrames("fixture-\(i)", blockFrames(colours[i - 1])) }
@@ -354,7 +354,7 @@ extension WindowsSelftest {
         let atStage = c.scene?.stage.delegate === race
         r.add("plaza.raceShot", c.isRacing && atStage && presents > 0 && updates > 0 && written,
               "racing \(c.isRacing), the stage's delegate is the race \(atStage), presents +\(presents) and race updates +\(updates) in 0.6 s, "
-              + "plaza-obstacle-race.png written \(written) (FIXTURE colour blocks named Fixture 1..3, me with a sprint item)")
+              + "plaza-obstacle-race.png written \(written) (FIXTURE colour blocks named Fixture 1..3, me with a big log item)")
 
         guard onCI else {
             r.add("plaza.raceKeys", true, "skipped: real keys are injected on CI only; the PC checklist has the arrows, C, V, Space and Z on the course")
@@ -393,10 +393,10 @@ extension WindowsSelftest {
         await pumpFor(0.4)
         await tap(PlazaKeyCode.space)
         await pumpFor(0.4)
-        race.giveItemForTesting(.roll)
+        race.giveItemForTesting(.bigLog)
         await tap(PlazaKeyCode.z)
         await pumpFor(0.4)
-        let expected: [PlazaRaceSignal.Action] = [.tackle, .tackle, .hit, .overtake, .roll]
+        let expected: [PlazaRaceSignal.Action] = [.tackle, .tackle, .hit, .overtake, .bigLog]
         r.add("plaza.raceKeys", arrowsOK && actions == expected && race.heldItem == nil,
               "arrows (0.3 s hold, tiles before -> after, then while stopped): " + arrowLog.joined(separator: "; ")
               + "; recorded actions \(actions.map(\.rawValue)) (expected \(expected.map(\.rawValue))), item left \(String(describing: race.heldItem)) (expected nil), "

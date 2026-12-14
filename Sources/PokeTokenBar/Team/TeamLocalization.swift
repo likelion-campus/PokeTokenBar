@@ -922,14 +922,15 @@ extension L {
     func plazaRaceItemHint(_ name: String) -> String { "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z \(name)" }
     func plazaRaceItemName(_ item: PlazaRaceItem) -> String {
         switch item {
-        case .shield: "방패"
-        case .roll: "통나무 굴리기"
-        case .sprint: "질주"
+        case .bigLog: "큰 통나무"
+        case .timeBomb: "시한폭탄"
+        case .gather: "끌어당기기"
+        case .slow: "느림보"
         case .blackout: "깜깜이"
-        case .bomb: "폭탄"
-        case .swap: "자리 바꾸기"
         }
     }
+    /// The notice when the item key finds nobody to aim at (the item stays).
+    var plazaRaceNobodyLeft: String { "남은 사람이 없어요" }
     var plazaRaceBoom: String { "펑!" }
     var plazaRaceBarFinish: String { "도착" }
     var plazaRaceBarStart: String { "출발" }

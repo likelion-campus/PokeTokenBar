@@ -444,44 +444,31 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(race.effects(nil)).bump.isHidden, "the signal went session -> controller -> scene")
     }
 
-    func testASwapGoesOutAndItsAnswerMovesMeThroughTheController() async throws {
+    func testAnItemGoesOutNamingEveryRivalAndAnItemAimedAtMeActsThroughTheController() async throws {
         let w = await world()
         await play(w)
         w.me.session.onRace = { [c = w.c] id, s in c.showRace(from: id, s) }
         var got: [PlazaRaceSignal] = []
         w.b.session.onRace = { _, s in got.append(s) }
         let race = try XCTUnwrap(w.c.raceScene)
-        let from = await putBInFrontOfMe(w, race)
-        let before = race.runner.bodyTile
-        race.giveItemForTesting(.swap)
+        _ = await putBInFrontOfMe(w, race)
+        race.giveItemForTesting(.slow)
         race.stageKeyDown(key(PlazaKeyCode.z))
         await settle()
-        XCTAssertEqual(got.count, 1)
-        XCTAssertEqual(got.first?.action, .swap)
-        XCTAssertEqual(got.first?.target, w.b.id)
-        XCTAssertEqual(got.first?.tile, before)
-        w.b.session.sendRace(PlazaRaceSignal(game: w.id, round: 1, action: .swapReply, target: "m-me", direction: nil, tiles: nil, tile: from))
+        XCTAssertEqual(got.map(\.action), [.slow])
+        let named = try XCTUnwrap(got.first?.targets)
+        XCTAssertTrue(named.contains(w.b.id), "every rival still running is named")
+        XCTAssertEqual(named, named.sorted(), "ids sorted")
+        XCTAssertFalse(named.contains("m-me"), "never me")
+        XCTAssertNil(race.heldItem, "the item is spent")
+        XCTAssertEqual(race.lastUse?.item, .slow)
+        // b's time bomb names me: it ticks on my runner and goes off three seconds later wherever I am.
+        w.b.session.sendRace(PlazaRaceSignal(game: w.id, round: 1, action: .timeBomb, target: nil, direction: nil, tiles: nil,
+                                             tile: race.runner.tile, targets: ["m-me"]))
         await settle()
-        XCTAssertEqual(race.runner.tile, from, "the answer moved me onto b's tile")
-        XCTAssertNil(race.heldItem, "the swap is spent")
-    }
-
-    func testATeammatesSwapIsAnsweredThroughTheController() async throws {
-        let w = await world()
-        await play(w)
-        w.me.session.onRace = { [c = w.c] id, s in c.showRace(from: id, s) }
-        var got: [PlazaRaceSignal] = []
-        w.b.session.onRace = { _, s in got.append(s) }
-        let race = try XCTUnwrap(w.c.raceScene)
-        let from = await putBInFrontOfMe(w, race)
-        let before = race.runner.bodyTile
-        w.b.session.sendRace(PlazaRaceSignal(game: w.id, round: 1, action: .swap, target: "m-me", direction: nil, tiles: nil, tile: from))
-        await settle()
-        XCTAssertEqual(got.count, 1)
-        XCTAssertEqual(got.first?.action, .swapReply)
-        XCTAssertEqual(got.first?.target, w.b.id)
-        XCTAssertEqual(got.first?.tile, before, "the reply carries my old tile")
-        XCTAssertEqual(race.runner.tile, from, "I stand on b's tile")
+        XCTAssertNotNil(race.runner.bombFuseEnd, "the bomb is on me")
+        XCTAssertEqual(race.lastUse?.by, w.b.id)
+        XCTAssertEqual(race.lastUse?.item, .timeBomb)
     }
 
     func testASignalFromAnotherRoundOrGameOrANonPlayerIsDropped() async throws {

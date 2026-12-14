@@ -2,16 +2,16 @@ import Foundation
 
 /// A teammate's move in the race, as it travels. The victim's PC judges it.
 struct PlazaRaceSignal: Codable, Equatable, Sendable {
-    enum Action: String, Codable, Sendable { case tackle, pull, hit, overtake, roll, bomb, blackout, swap, swapReply }
+    enum Action: String, Codable, Sendable { case tackle, pull, hit, overtake, bigLog, timeBomb, gather, slow, blackout }
     var game: String
     var round: Int
     var action: Action
     var target: String?
     var direction: PlazaDirection?
     var tiles: Int?
-    /// The sender's tile when sent; for a bomb, the tile it drops on.
+    /// The sender's tile when sent.
     var tile: TilePoint
-    /// A blackout's victims, as the sender claims them (the receiver acts only on its own id).
+    /// An item's victims (every item but the big log), as the sender claims them (the receiver acts only on its own id).
     var targets: [String]? = nil
 
     /// A received signal, kept only when every field is in range.
@@ -27,12 +27,12 @@ struct PlazaRaceSignal: Codable, Equatable, Sendable {
         switch s.action {
         case .tackle, .pull, .hit:
             guard s.target != nil, s.direction != nil, let n = s.tiles, TeamEmote.pushTileRange.contains(n) else { return nil }
-        case .overtake, .swap, .swapReply:
+        case .overtake:
             guard s.target != nil else { return nil }
-        case .blackout:
+        case .timeBomb, .gather, .slow, .blackout:
             guard s.targets != nil else { return nil }
-        case .roll, .bomb:
-            break
+        case .bigLog:
+            guard s.targets == nil else { return nil }
         }
         if let n = s.tiles, !TeamEmote.pushTileRange.contains(n) { return nil }
         return s
@@ -96,7 +96,7 @@ extension PlazaRaceMoves {
     enum Effect: Equatable { case bump(PlazaDirection, tiles: Int), overtaken(to: TilePoint) }
 
     /// Applies a tackle, pull or overtake aimed at me, or returns nil (ignored, or a hit, which lands later). `sender`: the sender's tiles on my
-    /// screen (drawn, last told) plus `signal.tile`. Ignored when I am finished or immune (protected, shielded or holding), or before ms 0.
+    /// screen (drawn, last told) plus `signal.tile`. Ignored when I am finished or immune (protected), or before ms 0.
     static func receive(_ s: PlazaRaceSignal, by runner: inout PlazaRaceRunner, sender: [TilePoint], course: PlazaRaceCourse,
                         field: PlazaRaceField, finishable: Set<TilePoint>, ms: Int) -> Effect? {
         guard ms >= 0, runner.finishedAt == nil, !runner.isImmune(at: ms) else { return nil }
@@ -129,7 +129,7 @@ extension PlazaRaceMoves {
             let to = free && finishable.contains(behind) ? behind : s.tile
             runner.overtaken(to: to, at: ms)
             return .overtaken(to: to)
-        case .hit, .roll, .bomb, .blackout, .swap, .swapReply:
+        case .hit, .bigLog, .timeBomb, .gather, .slow, .blackout:
             return nil
         }
     }

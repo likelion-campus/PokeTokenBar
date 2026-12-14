@@ -25,7 +25,8 @@ final class TeamLocalizationTests: XCTestCase {
 
     func testRaceItemStrings() {
         let l = L(.ko)
-        XCTAssertEqual(PlazaRaceItem.allCases.map { l.plazaRaceItemName($0) }, ["방패", "통나무 굴리기", "질주", "깜깜이", "폭탄", "자리 바꾸기"])
+        XCTAssertEqual(PlazaRaceItem.allCases.map { l.plazaRaceItemName($0) }, ["큰 통나무", "시한폭탄", "끌어당기기", "느림보", "깜깜이"])
+        XCTAssertEqual(l.plazaRaceNobodyLeft, "남은 사람이 없어요")
         XCTAssertEqual(l.plazaRaceTeamHint, "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 아이템")
         XCTAssertEqual(l.plazaRaceItemHint("폭탄"), "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 폭탄")
         XCTAssertEqual(l.plazaGameRules(.race)[1], "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 아이템")

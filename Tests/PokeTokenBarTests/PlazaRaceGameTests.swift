@@ -124,17 +124,12 @@ final class PlazaRaceGameTests: XCTestCase {
         XCTAssertNotNil(PlazaRaceRun.accepted(back))
     }
 
-    func testAShieldedRunRoundTripsAndAnOlderRunHasNone() throws {
-        let plain = PlazaRaceRun(game: "a@1", round: 1, tile: TilePoint(x: 3, y: 4), facing: .left)
-        XCTAssertNil(plain.shielded)
-        XCTAssertFalse(String(data: try JSONEncoder().encode(plain), encoding: .utf8)!.contains("shielded"))
-        var shield = plain
-        shield.shielded = true
-        let data = try JSONEncoder().encode(shield)
-        XCTAssertTrue(String(data: data, encoding: .utf8)!.contains("shielded"))
-        XCTAssertEqual(try JSONDecoder().decode(PlazaRaceRun.self, from: data), shield)
-        let old = #"{"game":"a@1","round":2,"tile":{"x":3,"y":4},"facing":"left"}"#
-        XCTAssertNil(try JSONDecoder().decode(PlazaRaceRun.self, from: Data(old.utf8)).shielded)
+    /// v2.5.651 carries a `shielded` flag on its runs; this version has no shield, so the key is ignored and never written.
+    func testARunFromV2_5_651WithAShieldedFlagStillDecodesAndIsNotWrittenBack() throws {
+        let old = #"{"game":"a@1","round":1,"tile":{"x":3,"y":4},"facing":"left","shielded":true}"#
+        let run = try JSONDecoder().decode(PlazaRaceRun.self, from: Data(old.utf8))
+        XCTAssertEqual(run, PlazaRaceRun(game: "a@1", round: 1, tile: TilePoint(x: 3, y: 4), facing: .left))
+        XCTAssertFalse(String(data: try JSONEncoder().encode(run), encoding: .utf8)!.contains("shielded"))
     }
 
     // MARK: - Older versions (v2.5.651 opens the race as kind "race"; this version's is "race2", rework spec §8)

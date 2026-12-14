@@ -143,7 +143,7 @@ final class PlazaRaceRenderTests: XCTestCase {
         let shot = try XCTUnwrap(found, "no seed shows two obstacle kinds")
         let scene = shot.scene, me = scene.runner.tile
         print("race screenshot: seed \(shot.seed), \(shot.kinds) obstacle kinds, me at \(me)")
-        // Three rivals on told tiles around me, one stunned, and a sprint in my hand.
+        // Three rivals on told tiles around me, one stunned, and a big log in my hand.
         let spots = [TilePoint(x: me.x + 4, y: me.y + 1), TilePoint(x: me.x + 6, y: me.y - 1), TilePoint(x: me.x + 9, y: me.y - 1)]
         let rivals = (1...3).map { i in
             PlazaRaceRival(id: names[i], seat: i, nickname: names[i], color: colors[i],
@@ -151,7 +151,7 @@ final class PlazaRaceRenderTests: XCTestCase {
         }
         scene.setRivals(rivals)
         for i in 1...3 { scene.setRivalFrames(names[i], frames[i]) }
-        scene.giveItemForTesting(.sprint)
+        scene.giveItemForTesting(.bigLog)
         let sk = shot.stage.skScene
         let pixels = (width: Int(size.width), height: Int(size.height))
         for pass in 0..<PlazaRenderRun.warmUpPasses {

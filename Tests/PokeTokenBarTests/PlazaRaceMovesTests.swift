@@ -121,14 +121,15 @@ final class PlazaRaceMovesTests: XCTestCase {
             PlazaRaceSignal(game: "g", round: 1, action: a, target: target, direction: nil, tiles: tiles, tile: tile(5, 40), targets: targets)
         }
         func ids(_ n: Int) -> [String] { (0..<n).map { "m\($0)" } }
-        for ok in [item(.roll), item(.bomb), item(.blackout, targets: ids(1)), item(.blackout, targets: ids(PlazaRace.maxPlayers - 1)),
-                   item(.swap, target: "a"), item(.swapReply, target: "a")] {
+        let aimed: [PlazaRaceSignal.Action] = [.timeBomb, .gather, .slow, .blackout]
+        for ok in [item(.bigLog)] + aimed.flatMap({ [item($0, targets: ids(1)), item($0, targets: ids(PlazaRace.maxPlayers - 1))] }) {
             XCTAssertEqual(PlazaRaceSignal.accepted(ok), ok, "\(ok)")
         }
         let long = String(repeating: "x", count: 65)
-        for bad in [item(.blackout), item(.blackout, targets: []), item(.blackout, targets: ids(PlazaRace.maxPlayers)),
-                    item(.blackout, targets: ["a", ""]), item(.blackout, targets: ["a", long]),
-                    item(.swap), item(.swapReply), item(.roll, tiles: 4), item(.bomb, tiles: 0)] {
+        // An aimed item with no ids, none, too many, an empty or a long id; a big log with ids; a bad tile count.
+        for bad in [item(.bigLog, targets: ids(1)), item(.bigLog, tiles: 4)]
+            + aimed.flatMap({ [item($0), item($0, targets: []), item($0, targets: ids(PlazaRace.maxPlayers)),
+                               item($0, targets: ["a", ""]), item($0, targets: ["a", long]), item($0, targets: ids(1), tiles: 0)] }) {
             XCTAssertNil(PlazaRaceSignal.accepted(bad), "\(bad)")
         }
     }

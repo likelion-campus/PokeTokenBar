@@ -41,7 +41,6 @@ struct PlazaRaceRun: Codable, Hashable, Sendable {
     /// My window is hidden: others neither bump into me nor target me.
     var away: Bool?
     var finishMs: Int?
-    var shielded: Bool?
 
     /// A received run, kept only when every field is in range.
     static func accepted(_ r: PlazaRaceRun?) -> PlazaRaceRun? {
