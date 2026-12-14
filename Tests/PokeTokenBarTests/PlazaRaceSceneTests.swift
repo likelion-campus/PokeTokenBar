@@ -2809,6 +2809,37 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertLessThanOrEqual(most, before + 2, "only the two bomb nodes come and go")
     }
 
+    /// A presence that has not caught up (it still says the pre-gather tile) never walks the rival back from the landing; once it says another
+    /// tile, the rival follows it (spec §5.6).
+    func testAStalePresenceNeverWalksAGatheredRivalBackAndAFreshOneIsFollowed() async throws {
+        let (r, step) = try threeRacers()
+        let user = TilePoint(x: 6, y: r.scene.runner.tile.y - 6)
+        step(100, nil)
+        let stale = TilePoint(x: 10, y: r.scene.runner.tile.y - 6 - 100 / 200)   // where b's presence says it is as the gather lands
+        r.scene.receive(item(.gather, at: user, naming: ["b"]), from: "a")
+        let landing = try XCTUnwrap(PlazaRaceItems.landings(course: r.scene.course, user: user, targets: ["b"])["b"])
+        let actor = try XCTUnwrap(r.scene.rivalActor("b")), s = r.scene.side
+        let mine = r.scene.runnerActor
+        /// The drawn rival in tiles from the landing's foot (my runner stands still, so it is the reference).
+        func offset() -> CGPoint {
+            let atX = (2 + CGFloat(landing.x) + 0.5) * s
+            let myTile = r.scene.runner.tile
+            let atY = mine.characterY - CGFloat(landing.y - myTile.y) * s
+            return CGPoint(x: (actor.characterX - atX) / s, y: (actor.characterY - atY) / s)
+        }
+        var ms = 116
+        while ms < 1600 { step(ms, stale); ms += 16 }   // the whole slide and a good while after it
+        XCTAssertFalse(r.scene.rivals.isGathering("b"))
+        XCTAssertLessThan(abs(offset().x), 0.2, "still on the landing, not walked back to the stale tile")
+        XCTAssertLessThan(abs(offset().y), 0.2)
+        // The presence catches up: the landing, then a tile beside it. The rival follows.
+        for _ in 0..<10 { step(ms, landing); ms += 16 }
+        XCTAssertLessThan(abs(offset().y), 0.2, "the landing is where it is")
+        let next = TilePoint(x: landing.x, y: landing.y - 1)
+        for _ in 0..<40 { step(ms, next); ms += 16 }
+        XCTAssertEqual(offset().y, 1, accuracy: 0.2, "a fresh presence is followed as usual")
+    }
+
 }
 
 private extension PlazaRaceRival {

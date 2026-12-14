@@ -219,6 +219,9 @@ struct PlazaRaceEffectArt {
         var slowUntil: TimeInterval?
         /// A gather slide: from where it is drawn (foot, tile units) to the landing, over `duration` seconds from `start` (frame clock).
         var slide: (from: CGPoint, to: TilePoint, start: TimeInterval, duration: TimeInterval)?
+        /// The tile its presence told when the slide began. Until the presence says another tile, the landing stands as its told tile: a
+        /// presence that has not caught up never walks the rival back from the landing (spec §5.6).
+        var staleTold: TilePoint?
     }
 
     private let world: PlazaNode, camera: PlazaNode
@@ -241,11 +244,14 @@ struct PlazaRaceEffectArt {
             let told = run?.tile ?? PlazaRace.startTile(seat: rival.seat, of: players, row: startRow)
             if var entry = entries.first(where: { $0.id == rival.id }) {
                 entry.actor.setName(rival.nickname, color: rival.color)
-                entry.told = told
+                if told != entry.staleTold {   // while it still says the pre-gather tile, the landing stays its told tile
+                    entry.staleTold = nil
+                    entry.told = told
+                }
                 if run?.jumping == true, entry.run?.jumping != true { entry.actor.jump() }
                 entry.run = run
                 if entry.slide == nil {   // on a slide, the told tiles wait: the motion restarts on the landing tile (`advance`)
-                    entry.motion.moveTo(told)
+                    entry.motion.moveTo(entry.told)
                     if !entry.motion.isWalking { entry.motion.facing = run?.facing ?? entry.motion.facing }
                 }
                 kept.append(entry)
@@ -292,6 +298,7 @@ struct PlazaRaceEffectArt {
         guard let i = entries.firstIndex(where: { $0.id == id }), entries[i].slide == nil else { return }
         let milliseconds = PlazaRaceRunner.gatherMs(from: Self.bodyTile(entries[i].motion), to: to)
         entries[i].slide = (Self.foot(entries[i].motion), to, clock, Double(milliseconds) / 1000)
+        entries[i].staleTold = entries[i].told
         entries[i].told = to
     }
 
@@ -384,7 +391,7 @@ struct PlazaRaceEffectArt {
         if let slide = entries[i].slide, clock - slide.start >= slide.duration {
             entries[i].slide = nil
             entries[i].motion = PlazaRemoteMotion(tile: slide.to, facing: entries[i].motion.facing)
-            entries[i].motion.moveTo(entries[i].told)
+            if entries[i].told != slide.to { entries[i].motion.moveTo(entries[i].told) }
         }
     }
 
