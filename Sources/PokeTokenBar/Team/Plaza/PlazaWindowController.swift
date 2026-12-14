@@ -1364,9 +1364,9 @@ import Observation
     /// 광장에 있는 팀원(나 빼고).
     private var gamePresent: Set<String> { Set(members.values.filter(\.inPlaza).map(\.memberID)) }
 
-    /// Tells teammates what my engine holds: the game, my yes, my bell, pick, bid and run. The one place it is sent.
+    /// Tells teammates what my engine holds: the game, my yes, my bell, pick, bid, run and flag report. The one place it is sent.
     private func publishGame() {
-        session?.updateGame(game.state, join: game.joined, bell: game.berryBell, choice: game.chipChoice, bid: game.auctionBid, run: game.raceRun)
+        session?.updateGame(game.state, join: game.joined, bell: game.berryBell, choice: game.chipChoice, bid: game.auctionBid, run: game.raceRun, flag: game.flagReport)
     }
 
     /// 미니게임 한 걸음: 팀원이 아는 것을 듣고, 내 수를 두고, 알리고, 다시 그린다.
@@ -1394,7 +1394,8 @@ import Observation
                   bells: Dictionary(uniqueKeysWithValues: members.values.filter(\.inPlaza).compactMap { m in m.gameBell.map { (m.memberID, $0) } }),
                   choices: Dictionary(uniqueKeysWithValues: members.values.filter(\.inPlaza).compactMap { m in m.gameChoice.map { (m.memberID, $0) } }),
                   bids: auctionBids,
-                  runs: Dictionary(uniqueKeysWithValues: members.values.filter(\.inPlaza).compactMap { m in m.gameRun.map { (m.memberID, $0) } }))
+                  runs: Dictionary(uniqueKeysWithValues: members.values.filter(\.inPlaza).compactMap { m in m.gameRun.map { (m.memberID, $0) } }),
+                  flags: Dictionary(uniqueKeysWithValues: members.values.filter(\.inPlaza).compactMap { m in m.gameFlag.map { (m.memberID, $0) } }))
         game.berrySeen(at: hud.isRendering ? uptime() : nil)
         publishGame()
         if game.state != before { gameChanged(from: before, now: now) }

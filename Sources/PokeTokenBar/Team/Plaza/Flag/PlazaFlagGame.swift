@@ -44,3 +44,20 @@ extension PlazaFlag {
         return next
     }
 }
+
+/// One machine's memory of a flag game; never sent. Times are this machine's wall clock.
+struct PlazaFlagLocal: Equatable, Sendable {
+    var game: String
+    var lockSeen: Double?
+    var watchable = false                          // this engine held the game while it recruited (R5)
+    var playing: Set<String> = []; var dealer: String?; var hostAbsentSince: Double?
+    var absentSince: [String: Double] = [:]; var left: Set<String> = []
+    var heard: [String: PlazaFlagStanding] = [:]   // each seat's last reported standing for this game
+    var report: PlazaFlagReport?                   // mine
+
+    /// Takes a seat's standing as heard. Falling is final and rounds passed never go back, so an older report that arrives late changes nothing.
+    mutating func hear(_ id: String, _ standing: PlazaFlagStanding) {
+        if let old = heard[id], old.out || standing.passed < old.passed { return }
+        heard[id] = standing
+    }
+}

@@ -421,6 +421,10 @@ struct PlazaGameEngine {
     fileprivate var auctionLocal: PlazaAuctionLocal?
     /// Same for the obstacle race I hold.
     fileprivate var raceLocal: PlazaRaceLocal?
+    /// Same for the flag game I hold.
+    fileprivate var flagLocal: PlazaFlagLocal?
+    /// The id of the last game I saw recruiting (never of a game I closed my plaza on or left).
+    fileprivate var recruitingSeen: String?
     /// The word I chose as the drawer. Never part of `state` before the turn ends.
     fileprivate var secret: DrawSecret?
     /// The game I dropped out of because this Mac lost every teammate (the plaza says so instead of naming a loser).
@@ -502,6 +506,8 @@ struct PlazaGameEngine {
         observeChip(now: now)
         observeAuction(now: now)
         observeRace(now: now)
+        if let s = state, phase(now: now) == .recruiting { recruitingSeen = s.id }
+        observeFlags(now: now)
         let t = now.timeIntervalSince1970
         if let s = state, s.startsAt == nil, let ended = s.endedAt { cancelled[s.host] = max(cancelled[s.host] ?? ended, ended) }
         cancelled = cancelled.filter { t < $0.value + PlazaGame.reopenDelay }
@@ -557,6 +563,7 @@ struct PlazaGameEngine {
     /// I am leaving the plaza: out of the lobby, and out of a running game. Only a holder's leaving ends the round
     /// (the bomb goes off with them); anyone else just steps out and the bomb keeps ticking.
     mutating func leave(now: Date, present: Set<String>) {
+        recruitingSeen = nil
         guard var s = state else { return }
         switch phase(now: now) {
         case .recruiting:
@@ -581,6 +588,7 @@ struct PlazaGameEngine {
     /// My plaza opens again. A plaza that is closed follows nothing, so a running game I held through the close may have
     /// ended without me: I forget it, and take it again only from someone in the plaza.
     mutating func returned(now: Date) {
+        recruitingSeen = nil
         guard let s = state, s.startsAt != nil, s.endedAt == nil else { return }
         state = nil
         settle(now: now)
@@ -609,7 +617,8 @@ struct PlazaGameEngine {
     @discardableResult
     mutating func tick(now: Date, present: Set<String>, joins: Set<String>, connected: Bool = true, heard: Set<String>? = nil,
                        bells: [String: PlazaBerryBell] = [:], choices: [String: PlazaChipChoice] = [:],
-                       bids: [String: PlazaAuctionBid] = [:], runs: [String: PlazaRaceRun] = [:]) -> Bool {
+                       bids: [String: PlazaAuctionBid] = [:], runs: [String: PlazaRaceRun] = [:],
+                       flags: [String: PlazaFlagReport] = [:]) -> Bool {
         let before = state
         state = PlazaGame.accepted(state, now: now)
         settle(now: now)
@@ -635,6 +644,10 @@ struct PlazaGameEngine {
         }
         if s.kind == PlazaGameKind.race.rawValue, s.startsAt != nil {
             tickRace(now: now, joins: joins, connected: connected, heard: heard, runs: runs)
+            return state != before
+        }
+        if s.kind == PlazaGameKind.flags.rawValue, s.startsAt != nil {
+            tickFlags(now: now, joins: joins, connected: connected, heard: heard, flags: flags)
             return state != before
         }
         if phase == .countdown || phase == .playing, PlazaBomb.alive(s).contains(me) {
@@ -720,6 +733,7 @@ struct PlazaGameEngine {
         observeChip(now: now)
         observeAuction(now: now)
         observeRace(now: now)
+        observeFlags(now: now)
         return state != before
     }
 
@@ -1500,5 +1514,108 @@ extension PlazaGameEngine {
             return PlazaRaceMark(ms: run?.finishMs, row: run?.tile.y ?? PlazaRace.maxRows - 1)
         }
         if let next = PlazaRace.scored(s, marks: marks, playing: seatSet, at: t) { commit(next) }
+    }
+}
+
+// MARK: - 청기백기
+
+/// The flag game's engine. Each player's own PC judges its play and reports it on its presence; this engine only reads those reports. The dealer (the
+/// host while it plays, else the smallest id playing once the host has been out for `absenceGrace`) is the only writer, and writes once: the end.
+/// A seat not heard from yet is neither in nor out, so the end waits for it. A seat that has not played for `absenceGrace` has left, for good.
+extension PlazaGameEngine {
+    private var isFlagGame: Bool { state?.kind == PlazaGameKind.flags.rawValue && state?.startsAt != nil && state?.flags != nil }
+
+    /// My first sight of the lock, on my clock.
+    var flagLockSeen: Date? {
+        guard isFlagGame, let s = state, let c = flagLocal, c.game == s.id else { return nil }
+        return c.lockSeen.map { Date(timeIntervalSince1970: $0) }
+    }
+
+    /// This engine held the game while it recruited, so its own 3-2-1 can be taken from the lock.
+    var flagWatchable: Bool {
+        guard isFlagGame, let s = state, let c = flagLocal, c.game == s.id else { return false }
+        return c.watchable
+    }
+
+    /// Who deals, as this machine saw it at the last tick.
+    var flagDealer: String? { flagLocal?.dealer }
+
+    /// The seats that left, in seat order.
+    var flagLeft: [String] {
+        guard let s = state, let c = flagLocal, c.game == s.id else { return [] }
+        return s.players.filter { c.left.contains($0) }
+    }
+
+    /// Each seat's last standing this machine heard for this game.
+    var flagHeard: [String: PlazaFlagStanding] {
+        guard let s = state, let c = flagLocal, c.game == s.id else { return [:] }
+        return c.heard
+    }
+
+    /// My report of this game; my presence carries it. Only while I play.
+    var flagReport: PlazaFlagReport? {
+        guard isFlagGame, let s = state, s.endedAt == nil, joined == s.id, s.players.contains(me), flagLocal?.game == s.id else { return nil }
+        return flagLocal?.report
+    }
+
+    /// Keeps my report only for this game, and only while I play it; anything else clears it.
+    mutating func setFlagReport(_ r: PlazaFlagReport?) {
+        guard isFlagGame, let s = state, s.endedAt == nil, joined == s.id, s.players.contains(me), flagLocal?.game == s.id,
+              let r, r.game == s.id else {
+            flagLocal?.report = nil
+            return
+        }
+        flagLocal?.report = r
+    }
+
+    /// Remembers when this machine first saw the lock, and whether it held the game while it recruited; forgets everything of another game.
+    fileprivate mutating func observeFlags(now: Date) {
+        guard isFlagGame, let s = state else {
+            flagLocal = nil
+            return
+        }
+        guard flagLocal?.game != s.id else { return }
+        var c = PlazaFlagLocal(game: s.id)
+        c.lockSeen = now.timeIntervalSince1970
+        c.watchable = recruitingSeen == s.id
+        flagLocal = c
+    }
+
+    fileprivate mutating func tickFlags(now: Date, joins: Set<String>, connected: Bool, heard: Set<String>?, flags: [String: PlazaFlagReport]) {
+        // A state without its `flags` (an old app's relay) is passed on and never played or dealt.
+        guard let s = state, s.flags != nil, var c = flagLocal, c.game == s.id, s.endedAt == nil, s.players.contains(me), joined == s.id else { return }
+        let t = now.timeIntervalSince1970
+        let playing = joins.intersection(s.players).union([me])
+        c.playing = playing
+        // Cut off from everyone I cannot tell who is still here: I write nothing, and after a while I step out myself.
+        guard !isolated(s, playing: playing, connected: connected, heard: heard, at: t) else {
+            c.hostAbsentSince = nil
+            c.dealer = nil
+            flagLocal = c
+            return
+        }
+        c.hostAbsentSince = playing.contains(s.host) ? nil : (c.hostAbsentSince ?? t)
+        c.dealer = Self.dealer(host: s.host, playing: playing, hostAbsentSince: c.hostAbsentSince, at: t)
+        // Every player PC tracks who left and what each seat reported, so a hand-off loses nothing.
+        for id in s.players {
+            if playing.contains(id) {
+                c.absentSince[id] = nil
+                let report = id == me ? c.report : PlazaFlagReport.accepted(flags[id])
+                if let report, report.game == s.id { c.hear(id, report.standing) }
+            } else {
+                c.absentSince[id] = c.absentSince[id] ?? t
+                if Self.reached(c.absentSince[id], PlazaBomb.absenceGrace, t) { c.left.insert(id) }
+            }
+        }
+        flagLocal = c
+        guard c.dealer == me else { return }
+        let seats = s.players.map { id -> PlazaFlagEnd.Seat in
+            guard c.left.contains(id) else { return PlazaFlagEnd.Seat(id: id, standing: c.heard[id]) }
+            let known = c.heard[id] ?? PlazaFlagStanding(passed: 0, out: false)
+            return PlazaFlagEnd.Seat(id: id, standing: PlazaFlagStanding(passed: known.passed, out: known.out, left: true))
+        }
+        guard PlazaFlagEnd.ending(seats, lastRound: PlazaFlag.maxRounds - 1) != nil else { return }
+        state = PlazaFlag.ended(s, results: seats.map { $0.standing ?? PlazaFlagStanding(passed: 0, out: false) }, at: t)
+        observeFlags(now: now)
     }
 }
