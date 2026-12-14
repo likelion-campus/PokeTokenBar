@@ -3986,3 +3986,12 @@ Found before release by three independent read-only reviews (correctness, policy
 - **부류 스윕:** `finishable()` 이 유일한 다른 사용처이고 이미 모든 칸의 `good` 을 읽는다.
 - **고침:** 결승선 아래의 열린 얼음 칸이 `good` 이 아니면 `isRunnable` 이 거짓이다(`canFinish` 의 `good` 재사용).
 - **영구 캡처:** `PlazaRaceCourseTests.testAnIcePocketNoWalkReachesStillFailsTheCheck` (`iceHiddenPocket`). 검사를 주석 처리해 실패하는 것을 확인했다.
+
+## 달리기 코스 고정값이 코스 세 개만 보아 미로의 드문 가지를 지키지 못했다 (최종 리뷰, 2026-12-14, feat/plaza-race-launch)
+- **증상:** 얼음 미로의 제거 확률(`draw(4)` → `draw(3)`)이나 한도(`>` → `>=`)를 바꿔도 `testPinnedCourses` 의 세 고정값이 그대로 통과했다. 다른 코스는 달라지므로 판마다 코스가 갈린다(스펙 §10).
+- **직접 원인:** 고정한 코스가 셋뿐이고 얼음이 있는 것은 둘이다. 미로의 드문 가지(바위 제거·시도 한도·슬라이드 상한)는 이 셋을 결정한 적이 없다.
+- **왜 못 걸렀나:** 나머지 코스 테스트는 범위(슬라이드 5~7, 바위 20~34)를 검사하는데, 튜닝을 해도 범위는 유지된다.
+- **부류:** 생성기의 드문 가지를 몇 개 사례만으로 고정한 패리티 고정값.
+- **부류 스윕:** `Tests` 의 `sha256Hex(` 사용처를 훑었다. 연못 지도(`PlazaPondMapTests`)는 생성기가 아니라 고정된 지도 전체의 해시, 프리멀티플라이 표(`PlazaPremultiplyTests`)는 65,536쌍 전수, 나머지는 파일·이미지·설치 파일의 해시라 같은 부류의 얇은 고정값은 없었다.
+- **고침:** 캐시한 2,000개 코스의 글자 표현 해시를 이어 붙인 하나의 해시를 고정했다.
+- **영구 캡처:** `PlazaRaceCourseTests.testPinnedCourseDigest`. `draw(4)` → `draw(3)` 와 `>` → `>=` 를 각각 주입하면 실패하고 `testPinnedCourses` 는 통과한다. 시도 한도는 20·5 로 줄이면 실패하지만 40 은 이 2,000개에서 통과한다(그 한도에 닿는 코스가 없다).

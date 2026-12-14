@@ -5,7 +5,6 @@ import Foundation
 enum PlazaRaceIceMaze {
     static let fewestSlides = 5, mostSlides = 7, fewestRocks = 20, mostRocks = 34, budget = 200
 
-    private static let iceRows = PlazaRace.sectionRows
     private static let directions = [(0, -1), (0, 1), (-1, 0), (1, 0)]   // up, down, left, right
 
     /// Where the slide from `(x, y)` going `(dx, dy)` ends, or nil when the first step is blocked.

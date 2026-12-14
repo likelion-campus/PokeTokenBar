@@ -166,6 +166,14 @@ final class PlazaRaceCourseTests: XCTestCase {
         }
     }
 
+    /// One digest over the text of all 2,000 cached courses, because the three single pins above sample too few courses to see a change in a
+    /// rarely taken branch of the ice maze (its removal chance, budget and slide limit). IF THIS FAILS, players on different versions would
+    /// run different courses: once the game has shipped, a change here needs a new `PlazaGameKind` raw value (spec §10).
+    func testPinnedCourseDigest() {
+        let hashes = Self.courses.map { PlazaParityGoldens.sha256Hex(Array(Self.text($0).utf8)) }
+        XCTAssertEqual(PlazaParityGoldens.sha256Hex(Array(hashes.joined().utf8)), "b368f6d4216fceab00777f432b0526f3d5e3214f4a4cb2652efc3c3aecdd8f1f")
+    }
+
     // MARK: helpers
 
     /// One character per tile per row, then every cannon, gate and log hill, so a failure can be read.
