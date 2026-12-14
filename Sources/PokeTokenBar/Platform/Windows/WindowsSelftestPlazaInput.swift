@@ -310,21 +310,21 @@ extension WindowsSelftest {
             return
         }
         let round = play.rounds[0]
-        let shownAt = round.showAt + round.up / 2
-        _ = await waitUntil(timeout: Double(PlazaFlag.countdown + shownAt) / 1000 + 5) { play.gameMilliseconds >= shownAt }
         let presents0 = shell.stats.presents
-        await pumpFor(0.2)
+        // Wait for the frame that shows flag 0 up (the up window is only `round.up` ms), then draw at once: no pump in between, so the draw sees that frame.
+        _ = await waitUntil(timeout: Double(PlazaFlag.countdown + round.showAt + round.up) / 1000 + 5) { play.show.shown(seat: nil) == round.flags[0] }
         let shown = play.show.shown(seat: nil)
-        let presents = shell.stats.presents - presents0
+        let gameMs = play.gameMilliseconds
         shell.drawForTesting()
+        let presents = shell.stats.presents - presents0
         var written = false
         if let rgba = shell.frameRGBAForTesting(), let ws = shell.surfaceForTesting?.windowStats {
             written = writeFrame(rgba, Int(ws.bufferWidth), Int(ws.bufferHeight), "plaza-flag-game.png") == 0
         }
         let expectedZoom = PlazaFlagLayout.view(players: 8, viewport: scene.size).zoom
-        r.add("plaza.flagShot", c.flagPlay != nil && scene.keyFilter != nil && scene.zoom == expectedZoom && presents > 0 && written,
-              "game ms \(play.gameMilliseconds), the caller shows \(String(describing: shown)) (round 0 flag 0 is \(round.flags[0])), play \(c.flagPlay != nil), "
-              + "key filter \(scene.keyFilter != nil), zoom \(scene.zoom) (expected \(expectedZoom), was \(zoomBefore)), presents +\(presents) in 0.2 s, "
+        r.add("plaza.flagShot", shown == round.flags[0] && c.flagPlay != nil && scene.keyFilter != nil && scene.zoom == expectedZoom && presents > 0 && written,
+              "game ms \(gameMs), the caller shows \(String(describing: shown)) (round 0 flag 0 is \(round.flags[0])), play \(c.flagPlay != nil), "
+              + "key filter \(scene.keyFilter != nil), zoom \(scene.zoom) (expected \(expectedZoom), was \(zoomBefore)), presents +\(presents) by the capture, "
               + "plaza-flag-game.png written \(written) (FIXTURE colour blocks as the caller and the bots)")
 
         if onCI {
