@@ -789,4 +789,218 @@ final class PlazaRaceRunnerTests: XCTestCase {
         XCTAssertEqual(r.tile, TilePoint(x: 7, y: 31))
         XCTAssertFalse(s.isStunned(at: 3100))
     }
+
+    // MARK: slow, time bomb, gather (race rework)
+
+    func testSlowDoublesEveryStepButTheKnock() {
+        var land = R(start: TilePoint(x: 5, y: 30))
+        land.slowed(at: 0)
+        XCTAssertEqual(stepMs(&land, grass(), at: 0), 400, accuracy: 1)
+        var swim = R(start: TilePoint(x: 0, y: 10))
+        swim.slowed(at: 0)
+        XCTAssertEqual(stepMs(&swim, water(), at: 0), 660, accuracy: 1)
+        var c = ice()
+        c.rocks = [TilePoint(x: 5, y: 28)]
+        var slide = R(start: TilePoint(x: 5, y: 30))
+        slide.slowed(at: 0)
+        XCTAssertEqual(stepMs(&slide, c, at: 0), 240, accuracy: 1)
+        // a log knock keeps its pace
+        let lc = logCourse()
+        var k = R(start: TilePoint(x: 0, y: 14))
+        run(&k, lc, 0, 1000)
+        k.slowed(at: 1000)
+        run(&k, lc, 1000, 1716 + 260)
+        XCTAssertEqual(k.tile, TilePoint(x: 0, y: 17))
+        XCTAssertFalse(k.isMoving)
+        // over after 4000 ms, and a second one counts from its own time
+        var late = R(start: TilePoint(x: 5, y: 30))
+        late.slowed(at: 0)
+        late.advance(from: 0, to: 4000, course: grass())
+        XCTAssertFalse(late.isSlowed(at: 4000))
+        XCTAssertEqual(stepMs(&late, grass(), at: 4000), 200, accuracy: 1)
+        var again = R(start: TilePoint(x: 5, y: 30))
+        again.slowed(at: 0)
+        again.slowed(at: 3000)
+        XCTAssertTrue(again.isSlowed(at: 6999))
+        XCTAssertFalse(again.isSlowed(at: 7000))
+        again.advance(from: 0, to: 3000, course: grass())
+        XCTAssertEqual(stepMs(&again, grass(), at: 3000), 400, accuracy: 1)
+    }
+
+    func testATimeBombExplodesWhereIStandEvenWhileIRun() {
+        var r = R(start: TilePoint(x: 5, y: 60))
+        r.press(.up)
+        run(&r, grass(), 0, 1000)
+        XCTAssertTrue(r.bombed(at: 1000))
+        XCTAssertEqual(r.bombFuseEnd, 4000)
+        run(&r, grass(), 1000, 3999)
+        XCTAssertFalse(r.isStunned(at: 3999))
+        XCTAssertNil(r.blastedAt)
+        run(&r, grass(), 3999, 4000)
+        XCTAssertTrue(r.isStunned(at: 4000))
+        XCTAssertEqual(r.blastedAt, 4000)
+        XCTAssertTrue(r.isStunned(at: 5499))
+        XCTAssertFalse(r.isStunned(at: 5500))
+        XCTAssertTrue(r.isProtected(at: 5999))
+        XCTAssertFalse(r.isProtected(at: 6000))
+        XCTAssertNil(r.bombFuseEnd)
+    }
+
+    func testASecondTimeBombIsRefusedWhileOneTicks() {
+        var r = R(start: TilePoint(x: 5, y: 30))
+        XCTAssertTrue(r.bombed(at: 0))
+        XCTAssertFalse(r.bombed(at: 1000))
+        XCTAssertEqual(r.bombFuseEnd, 3000)
+        run(&r, grass(), 0, 3100)
+        XCTAssertEqual(r.blastedAt, 3000)
+        XCTAssertTrue(r.bombed(at: 3100))                                              // free again after the blast
+    }
+
+    func testATimeBombIgnoresProtection() {
+        var r = R(start: TilePoint(x: 5, y: 30))
+        run(&r, grass(), 0, 1000)
+        r.bumped(.down, tiles: 1, stun: 100, at: 1000)
+        XCTAssertTrue(r.isProtected(at: 1000))
+        XCTAssertTrue(r.bombed(at: 1000))
+        run(&r, grass(), 1000, 4100)
+        XCTAssertEqual(r.blastedAt, 4000)
+        XCTAssertTrue(r.isStunned(at: 4100))
+    }
+
+    func testFinishingBeforeTheFuseRemovesTheBomb() {
+        var r = R(start: TilePoint(x: 5, y: 10))
+        r.press(.up)
+        XCTAssertTrue(r.bombed(at: 0))
+        run(&r, grass(), 0, 600)
+        XCTAssertNotNil(r.finishedAt)
+        XCTAssertNil(r.bombFuseEnd)
+        run(&r, grass(), 600, 4000)
+        XCTAssertFalse(r.isStunned(at: 3100))
+        XCTAssertNil(r.blastedAt)
+        XCTAssertFalse(r.bombed(at: 700))
+    }
+
+    func testAGatherSlidesInAStraightLineAndLands() {
+        let c = logCourse()
+        let from = TilePoint(x: 3, y: 100), to = TilePoint(x: 7, y: 20)
+        XCTAssertEqual(R.gatherMs(from: from, to: to), 1333)
+        var r = R(start: from)
+        r.gathered(to: to, at: 1000)
+        XCTAssertTrue(r.isGathering(at: 1000))
+        XCTAssertTrue(r.isGathering(at: 2332))
+        XCTAssertFalse(r.isGathering(at: 2333))
+        run(&r, c, 1000, 1000 + 1333 / 2)                                              // 666 of 1333 ms
+        let p = Double(1333 / 2) / 1333
+        XCTAssertEqual(r.tile, to)
+        XCTAssertEqual(r.bodyTile, to)
+        XCTAssertEqual(r.foot.x, 3.5 + 4 * p, accuracy: 0.001)
+        XCTAssertEqual(r.foot.y, 100.875 - 80 * p, accuracy: 0.001)
+        run(&r, c, 1000 + 1333 / 2, 2333 + 300)
+        XCTAssertEqual(r.foot, CGPoint(x: 7.5, y: 20.875))
+        XCTAssertEqual(r.tile, to)
+        XCTAssertFalse(r.isMoving)
+        var again = R(start: from)
+        again.gathered(to: to, at: 0)
+        again.gathered(to: TilePoint(x: 0, y: 50), at: 100)                            // ignored while one runs
+        again.advance(from: 0, to: 2000, course: c)
+        XCTAssertEqual(again.tile, to)
+    }
+
+    func testNothingJudgesARunnerOnItsGatherSlide() {
+        let c = grass()
+        let d = PlazaRaceHazards.Drops(rolls: [PlazaRaceHazards.roll(from: TilePoint(x: 6, y: 40), at: 1000)])
+        var plain = R(start: TilePoint(x: 6, y: 45)), g = R(start: TilePoint(x: 6, y: 60))
+        g.gathered(to: TilePoint(x: 6, y: 45), at: 1400)                               // 500 ms, over the log's pass at ~1700
+        for t in stride(from: 0, to: 3000, by: 16) {
+            plain.advance(from: t, to: t + 16, course: c, drops: d)
+            g.advance(from: t, to: t + 16, course: c, drops: d)
+        }
+        XCTAssertTrue(plain.isStunned(at: 1800), "the log does reach that tile")
+        XCTAssertFalse(g.isStunned(at: 1800))
+        XCTAssertFalse(g.isStunned(at: 2000))
+        XCTAssertEqual(g.tile, TilePoint(x: 6, y: 45))
+    }
+
+    func testGatherDurationIsClamped() {
+        XCTAssertEqual(R.gatherMs(from: TilePoint(x: 3, y: 30), to: TilePoint(x: 3, y: 25)), 500)
+        XCTAssertEqual(R.gatherMs(from: TilePoint(x: 3, y: 230), to: TilePoint(x: 3, y: 30)), 1500)
+    }
+
+    func testABombFuseEndingMidGatherExplodesOnTime() {
+        let c = grass()
+        var r = R(start: TilePoint(x: 5, y: 130))
+        r.bombed(at: 0)
+        r.gathered(to: TilePoint(x: 5, y: 30), at: 2500)                               // 100 tiles: 1500 ms, till 4000
+        for t in stride(from: 2500, to: 3016, by: 16) { r.advance(from: t, to: t + 16, course: c) }
+        XCTAssertTrue(r.isStunned(at: 3016))
+        XCTAssertEqual(r.blastedAt, 3000)
+        XCTAssertTrue(r.isGathering(at: 3016))
+        XCTAssertEqual(r.tile, TilePoint(x: 5, y: 30))
+        r.advance(from: 3016, to: 4000, course: c)
+        XCTAssertFalse(r.isGathering(at: 4000))
+        XCTAssertTrue(r.isStunned(at: 4499))
+        XCTAssertFalse(r.isStunned(at: 4500))
+        XCTAssertEqual(r.foot, CGPoint(x: 5.5, y: 30.875))
+    }
+
+    func testAGatherOntoWaterLeavesTheRunnerSwimming() {
+        let c = water()
+        var r = R(start: TilePoint(x: 0, y: 50))
+        r.gathered(to: TilePoint(x: 0, y: 10), at: 0)
+        run(&r, c, 0, 400)
+        XCTAssertTrue(r.isGathering(at: 400))
+        run(&r, c, 400, 1000)
+        XCTAssertFalse(r.isGathering(at: 1000))
+        XCTAssertTrue(r.isSwimming(c))
+        XCTAssertEqual(stepMs(&r, c, at: 1000), 330, accuracy: 1)
+    }
+
+    func testAGatherDuringAKnockOrASlideLandsAndWalksOnWithTheHeldKey() {
+        let land = TilePoint(x: 5, y: 26)
+        // mid knock: the landing is at 530, the stun runs till 800
+        var k = R(start: TilePoint(x: 5, y: 32))
+        k.press(.up)
+        k.bumped(.down, tiles: 3, stun: 800, at: 0)
+        run(&k, grass(), 0, 30)
+        XCTAssertTrue(k.isMoving)
+        k.gathered(to: land, at: 30)
+        let kEnd = 30 + R.gatherMs(from: TilePoint(x: 5, y: 32), to: land)
+        run(&k, grass(), 30, kEnd)
+        XCTAssertEqual(k.tile, land)
+        XCTAssertFalse(k.isMoving)
+        run(&k, grass(), kEnd, 800 + 250)                                            // walks once the stun is over
+        XCTAssertLessThan(k.tile.y, land.y)
+        // mid ice slide
+        var s = R(start: TilePoint(x: 5, y: 37))
+        s.press(.up)
+        run(&s, ice(), 0, 300)
+        XCTAssertTrue(s.isMoving)
+        s.gathered(to: land, at: 300)
+        let sEnd = 300 + R.gatherMs(from: TilePoint(x: 5, y: 37), to: land)
+        run(&s, ice(), 300, sEnd)
+        XCTAssertEqual(s.tile, land)
+        run(&s, ice(), sEnd, sEnd + 250)
+        XCTAssertLessThan(s.tile.y, land.y)
+        // swimming
+        var w = R(start: TilePoint(x: 0, y: 10))
+        w.press(.up)
+        run(&w, water(), 0, 100)
+        w.gathered(to: TilePoint(x: 0, y: 17), at: 100)
+        run(&w, water(), 100, 600)
+        XCTAssertEqual(w.tile, TilePoint(x: 0, y: 17))
+        run(&w, water(), 600, 900)
+        XCTAssertLessThan(w.tile.y, 17)
+        // stunned: the stun runs on and walking follows it
+        var u = R(start: TilePoint(x: 5, y: 32))
+        u.press(.up)
+        run(&u, grass(), 0, 100)
+        u.stopped(for: 1500, at: 100)                                                  // until 1600
+        u.gathered(to: land, at: 100)                                                  // lands at 600
+        run(&u, grass(), 100, 1500)
+        XCTAssertEqual(u.tile, land)
+        run(&u, grass(), 1500, 1600)
+        XCTAssertEqual(u.tile, land)
+        run(&u, grass(), 1600, 2100)
+        XCTAssertLessThan(u.tile.y, land.y)
+    }
 }
