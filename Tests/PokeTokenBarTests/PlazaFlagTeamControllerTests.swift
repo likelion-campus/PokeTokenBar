@@ -237,7 +237,7 @@ final class PlazaFlagTeamControllerTests: XCTestCase {
         let all = try XCTUnwrap(w.me.session.makePresence().gameFlag)
         XCTAssertEqual(all.passed, 1)
         XCTAssertEqual(all.presses, round.flags.count)
-        XCTAssertNotNil(play)
+        XCTAssertEqual(play.report(game: w.id)?.passed, 1, "the play's own report agrees with the presence")
     }
 
     func testTeammatesFlagsComeFromTheirPresence() async throws {

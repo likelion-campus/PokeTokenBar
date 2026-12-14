@@ -3096,8 +3096,6 @@ import Observation
     private var flagArt: PlazaFlagArt?
     /// The team game the shown play belongs to; nil for the solo try.
     private var teamFlagGame: String?
-    /// The game whose written end the play has been handed.
-    private var flagEndGiven: String?
 
     private func makeFlagArt() -> PlazaFlagArt? {
         if let flagArt { return flagArt }
@@ -4138,16 +4136,12 @@ extension PlazaWindowController {
                 self.publishGame()
             }
             teamFlagGame = s.id   // with `flagPlay` and before `start()`: the seat teleport must reach teammates
-            flagEndGiven = nil
             presentFlagPlay(play, zero: uptime() - now.timeIntervalSince(lock))
         }
         guard let play = flagPlay, teamFlagGame == s.id else { return }
         let here = members.values.filter { $0.inPlaza && $0.gameJoin == s.id }
         play.take(playing: Set(here.map(\.memberID)),
                   reports: Dictionary(uniqueKeysWithValues: here.compactMap { m in m.gameFlag.map { (m.memberID, $0) } }))
-        if s.endedAt != nil, flagEndGiven != s.id {
-            flagEndGiven = s.id
-            play.end(with: s.flags?.results ?? [])
-        }
+        if s.endedAt != nil { play.end(with: s.flags?.results ?? []) }   // the end is final, so handing it over each step changes nothing
     }
 }
