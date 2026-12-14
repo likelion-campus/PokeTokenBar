@@ -77,7 +77,7 @@
   - `testThereIsNoResultPhase`: after the scoring write the phase is `.over`.
   - `PlazaRaceBoardTests.testTheFinalBoardListsTimesThenNoRecordThenLeavers`: lines are the winner line, `"1등 가 1:01.0"`, `"2등 나 1:12.3"`, `"3등 다 기록 없음"`, then `"라 나감"`.
   - `PlazaRaceSceneTests.testTheTopTextIsTheClockThenTheSecondsLeft`: `"0:23"` at 23_000 ms; after a first finish at 40_000, at 50_000 ms `"15초 남음"`.
-  - `TeamHostilePeerTests`: round `2` is now out of range; a run on row 141 and `finishMs` 180_000 are accepted (row 142 and 180_001 are not).
+  - `TeamHostilePeerTests`: round `2` is now out of range; `finishMs` 180_000 is accepted and 180_001 is not. (Rows grow in Task 3.)
 - [ ] **Step 2: Run** `swift build --build-tests && swift test --skip-build --filter "PlazaRaceGameTests|PlazaRaceEngineTests|PlazaRaceBoardTests|PlazaRaceSceneTests|TeamHostilePeerTests"`. Expected: FAIL (compile errors on the removed strings count as fail).
 - [ ] **Step 3: Implement.** `rounds = 1`; drop the result branch of `racePhase`, the `.result` case of `PlazaRacePhase` and of `syncRace` (the scene of the only round is built during the countdown); `PlazaRaceLocal.runStart` is the lock's sight + `PlazaGame.countdownSeconds`; standings sum without a factor; `PlazaRaceBoard.final` writes times; `syncRaceFinal` unchanged. Delete what only rounds used. Update every existing test that asserted rounds, doubling or round boards to the one-round rule (delete the ones that only tested rounds). The engine tests for a race shrinking below two players, the dealer handing over, and the ±45 s clock stay, adapted to one round (spec §9).
 - [ ] **Step 4: Run** the Step 2 command, then the plaza filter. Expected: PASS.
@@ -97,6 +97,8 @@
   - `testNoFloorFollowsItselfAndNoneComesMoreThanTwice`: for 2,000 seeds, adjacent sections differ in floor and every floor count is ≤ 2.
   - `testTwoThousandCoursesPassTheCheck` (existing, now on 8 sections): every course `isRunnable`; print how many fell back to `bare`. If any did, stop and report the count instead of tuning.
   - Ice maze tests: every ice section of the 2,000 courses keeps 20–34 rocks and 5–7 slides (the existing helper, now over two ice sections per course where they occur).
+  - `testRepeatedFloorsEachGetTheirOwnBridgesAndHazards`: find a seed whose course has two water, two log-hill and two cannon sections among the 2,000 (or the nearest such: at least two pairs); each water section has its bridge row, and a runner standing in each repeated hazard section is hit by that section's own hazards (logs or balls) within its cycle.
+  - `TeamHostilePeerTests`: a run on row 141 is accepted, row 142 is not.
   - `PlazaRaceSceneTests.testTheProgressBarFitsEightFlagsInTheSmallestWindow`: at 600×372, `hudBarFrame` lies inside `viewRect` and no two `hudTextFrames` overlap.
 - [ ] **Step 2: Run** `swift build --build-tests && swift test --skip-build --filter "PlazaRaceCourseTests|PlazaRaceIceMazeTests|PlazaRaceSceneTests/testTheProgressBar"`. Expected: FAIL.
 - [ ] **Step 3: Implement `generate`'s floor pick** — the one algorithm the tests do not fix, so every PC agrees:
@@ -128,6 +130,8 @@ Additive: the old shield, sprint and hold stay until Task 5.
   - `@discardableResult mutating func bombed(at ms: Int) -> Bool` (false and no change when one already ticks or I finished), `var bombFuseEnd: Int? { get }`, `private(set) var blastedAt: Int?` (the fuse end of the last explosion)
   - `mutating func gathered(to t: TilePoint, at ms: Int)`, `func isGathering(at ms: Int) -> Bool`, `static func gatherMs(from: TilePoint, to: TilePoint) -> Int`
   - While gathering: `tile` and `bodyTile` are the landing tile, `foot` moves in a straight line from the foot at the start to the landing foot; no walking, no hazard, no finish check. A gather while one runs is ignored.
+  - A time bomb whose fuse ends during a gather explodes on time, mid-slide: the stun starts then, the slide still finishes, and the stun runs on after the landing (the bomb cannot be dodged, spec §5.2). Rivals' drawings in Task 6 do the same.
+  - After the landing the tile is judged as usual: a water or pit landing (`course.isSoft`) leaves the runner swimming.
 
 - [ ] **Step 1: Write the failing tests:**
   - `testSlowDoublesEveryStepButTheKnock`: land step 0.4 s, swim 0.66 s, ice 0.24 s while slowed; a log knock keeps `knockStep`; after 4000 ms a land step is 0.2 s again; a second `slowed` at 3000 ms keeps it slow until 7000.
@@ -136,6 +140,8 @@ Additive: the old shield, sprint and hold stay until Task 5.
   - `testFinishingBeforeTheFuseRemovesTheBomb`: no stun, `blastedAt == nil`.
   - `testAGatherSlidesInAStraightLineAndLands`: from (3, 100) to (7, 20) → `gatherMs == 1333` (80 / 60, rounded); at half time `foot` is the midpoint; during it `tile == (7, 20)` and nothing judges (a log wave over its rows does not knock); after it the runner stands on (7, 20).
   - `testGatherDurationIsClamped`: 5 tiles → 500, 200 tiles → 1500.
+  - `testABombFuseEndingMidGatherExplodesOnTime`: bombed at 0, gathered at 2500 over 1500 ms → stunned at 3000 while still sliding, lands at 4000, stunned until 4500.
+  - `testAGatherOntoWaterLeavesTheRunnerSwimming`.
   - `testAGatherDuringAKnockOrASlideLandsAndWalksOnWithTheHeldKey` (Review Focus 1): mid-knock, mid-ice-slide, swimming and stunned cases; up held throughout → one tile up within 0.25 s of the landing (0.5 s if still stunned until then).
 - [ ] **Step 2: Run** `swift build --build-tests && swift test --skip-build --filter PlazaRaceRunnerTests`. Expected: FAIL.
 - [ ] **Step 3: Implement** in `PlazaRaceRunner` (`advance` explodes a due bomb before judging hazards, skips everything while gathering, and multiplies the non-knock `stepDuration` by `slowFactor` while slowed; the rank bonus divides as today).
@@ -182,6 +188,7 @@ Additive: the old shield, sprint and hold stay until Task 5.
 - [ ] **Step 3: Implement.** In the scene: on my use, a `bigLog` is added to my drops (`mine: true`); every other item only sends. `receive` (still dropping everything but its own game/round, and everything while hidden) handles: `bigLog` → `drops.add(bigLog(from: signal.tile, at: ms), mine: false)`; for the other four, only when `signal.targets` contains `me` and I have not finished: `timeBomb` → `runner.bombed`, `slow` → `runner.slowed`, `blackout` → `darkUntil = ms + blackoutTime` (no immunity check any more; `darkens` goes), `gather` → `runner.gathered(to: landings(...)[me])`. Protection: the time bomb's blast and a big-log knock start the usual 2 s protection like any hit; slow, blackout and gather start none. My own big log never hits me (it rolls away below me; `mine: true` drops are drawn only). Each frame: `if let r = runner.advance(...) { drops.spend(r) }`; `runnerActor.setBomb(runner.bombFuseEnd != nil, urgent: fuse end - ms <= timeBombUrgent)`; when `runner.blastedAt` changes, `runnerActor.blast()` and one `PlazaFireworks.blast` burst at my body from a `PlazaFireworkLayer` made with the scene; my stars show while stunned **or** slowed. Windows selftest: `giveItemForTesting(.bigLog)` and the expected list ends in `.bigLog`.
 - [ ] **Step 4: Run** the Step 2 command, then the plaza filter. Expected: PASS. Then inject two faults one at a time and see a test fail: restore the old `mayAct` gate on Z (stunned case fails); judge rolls only after protection (the protected big-log test fails). Restore. Then run the race tests with `--enable-code-coverage` and `xcrun llvm-cov show <test binary> -instr-profile=.build/debug/codecov/default.profdata Sources/PokeTokenBar/Team/Plaza/Race/PlazaRaceScene.swift Sources/PokeTokenBar/Team/Plaza/Race/PlazaRaceItems.swift --show-regions | grep -n '\^0'` and report every `^0` region inside `pressZ`, `receive` and `use` (spec §9).
 - [ ] **Step 5: Commit** `feat(team): replace the race items with the big log, time bomb, gather, slow and blackout`.
+- [ ] **Step 6 (controller):** push the branch and dispatch `windows.yml` and `windows-app.yml` with `-f level=light -f fast=true`; the Mac build never compiles `Platform/Windows`, so this is the first check of the selftest change.
 
 ### Task 6: What the other runners' items look like on my screen
 
@@ -199,6 +206,7 @@ Additive: the old shield, sprint and hold stay until Task 5.
   - `testATimeBombHangsOverTheVictimOnBothScreensAndBlastsOnBoth`: A uses it on moving B; for 3 s `a.scene.rivals… hasBomb("b")` and B's own actor has the bomb; at 3 s both draw the blast; B is stunned on B's PC.
   - `testGatherSlidesTheVictimOnBothScreensToTheSameTile`: A (behind) uses gather; B's PC and A's drawing end on the same landing tile; on A's screen the rival never jumps more than its slide step in one 16 ms frame; after the slide a told tile from B's presence does not restart the motion from the old place.
   - `testASlowedRivalShowsStarsUntilTheEnd`.
+  - `testIDrawAnotherRunnersItemThatHitsATeammate` (one scene, two rivals "a" and "b", both moving): receive from "a" a `timeBomb`, then a `slow`, then a `gather` with targets `["b", "me"]` → `hasBomb("b")`, `showsStars("b")`, `isGathering("b")`, and b's drawn slide ends on `landings(...)["b"]`; my own runner is hit too. This is the third racer's view, which two-scene tests never reach.
   - `testGatherDustComesFromThePool`: during a gather some dust sprites are visible and the scene's node count is unchanged.
 - [ ] **Step 2: Run** `swift build --build-tests && swift test --skip-build --filter PlazaRaceSceneTests`. Expected: FAIL.
 - [ ] **Step 3: Implement** in `PlazaRaceRivals` (per-entry state, no new nodes: the actor already has a bomb node and the entry its stars) and wire the scene.
@@ -269,7 +277,7 @@ Additive: the old shield, sprint and hold stay until Task 5.
 ## After the tasks (controller, not an implementer)
 
 1. Final whole-branch review (opus) against both specs and this plan.
-2. `git fetch origin && git merge origin/main` (the 청기백기 session may have landed: expect conflicts in `PlazaGame.swift`, `TeamLocalization.swift`, `TEAM.md`, `PlazaGameTests`; never reorder or re-measure the M menu), re-run the plaza filter and the full suite.
+2. `git fetch origin && git merge origin/main` (after it, the payload-listing guards at `PlazaGame.swift` ~144, ~253, ~841 must name both `legacyRace` and any payload the 청기백기 kind added) (the 청기백기 session may have landed: expect conflicts in `PlazaGame.swift`, `TeamLocalization.swift`, `TEAM.md`, `PlazaGameTests`; never reorder or re-measure the M menu), re-run the plaza filter and the full suite.
 3. Dispatch `windows.yml` and `windows-app.yml` on the branch (`-f level=light -f fast=true` while iterating, `level=full` before merge); read `plaza.raceShot`, `plaza.raceKeys`, `plaza.raceEnd`; take the Windows capture for `assets/windows/plaza-obstacle-race.png` per `docs/reference/team-release.md`.
 4. Render a frame sheet of a gather slide (several frames of one slide, offscreen, real sprites) and show it to the owner (spec §7, "결정 대기"); adjust the dust knobs if they ask.
 5. PR per `.agents/skills/prepare-pr/SKILL.md` with before/after images in the gist (unused round prefix), merge, then release per `docs/reference/team-release.md` after checking no other release is in flight.
