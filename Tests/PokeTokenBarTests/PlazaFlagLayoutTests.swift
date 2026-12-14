@@ -2,19 +2,50 @@ import XCTest
 @testable import PokeTokenBar
 
 final class PlazaFlagLayoutTests: XCTestCase {
-    func testSeatsLineUpUnderTheCampfire() {
-        XCTAssertEqual(PlazaFlagLayout.seats(8), (20...27).map { TilePoint(x: $0, y: 19) })
-        XCTAssertEqual(PlazaFlagLayout.seats(2), [TilePoint(x: 23, y: 19), TilePoint(x: 24, y: 19)])
-        for n in 1...8 { XCTAssertEqual(PlazaFlagLayout.seats(n).count, n) }
+    func testTheSeatsFormAHalfRingRoundTheCampfireAndTheCallerStandsBehindIt() {
+        for n in 0...8 { XCTAssertEqual(PlazaFlagLayout.seats(n).count, n) }
+        XCTAssertEqual(PlazaFlagLayout.seats(9).count, 8)
+        let seats = PlazaFlagLayout.seats(8)
         let map = PlazaMapData.map
-        for p in PlazaFlagLayout.seats(8) + [TilePoint(x: 23, y: 17), TilePoint(x: 24, y: 17)] {
+        for p in seats + [TilePoint(x: 23, y: 14), TilePoint(x: 24, y: 14)] {
             XCTAssertTrue(map.isWalkable(p), "\(p)")
             XCTAssertNotEqual(map.tile(at: p), .campfire)
         }
-        XCTAssertEqual(PlazaFlagLayout.callerFoot.x, 768)
+        XCTAssertEqual(Set(seats.map { "\($0.x),\($0.y)" }).count, 8)
+        XCTAssertEqual(seats[3], TilePoint(x: 22, y: 17), "me: the bottom seat left of centre")
+        XCTAssertEqual(PlazaFlagLayout.callerFoot, CGPoint(x: 768, y: 14.875 * 32), "row 14, between columns 23 and 24")
+        XCTAssertLessThan(PlazaFlagLayout.callerFoot.y, CGFloat(15 * PlazaMap.tileSize), "north of the fire")
+        for p in seats { XCTAssertGreaterThanOrEqual(p.y, 15); XCTAssertLessThanOrEqual(p.y, 17) }
     }
 
-    func testTheZoomFitsTheRowLeftOfTheRoster() {
+    func testSeatsAreAtLeastTwoTilesApart() {
+        let seats = PlazaFlagLayout.seats(8)
+        for (i, a) in seats.enumerated() {
+            for b in seats[(i + 1)...] {
+                XCTAssertGreaterThanOrEqual(hypot(Double(a.x - b.x), Double(a.y - b.y)), 2, "\(a) \(b)")
+            }
+        }
+    }
+
+    func testEverySeatFacesTheFire() {
+        let seats = PlazaFlagLayout.seats(8)
+        XCTAssertEqual(seats.map(PlazaFlagLayout.facing(of:)), [.right, .right, .right, .up, .up, .left, .left, .left],
+                       "the left arm faces right, the bottom up, the right arm left")
+        let centre = PlazaFlagLayout.fireCentre
+        func distance(_ p: TilePoint) -> Double { hypot(Double(centre.x) - Double(p.x) - 0.5, Double(centre.y) - Double(p.y) - 0.5) }
+        for p in seats { XCTAssertLessThan(distance(PlazaWalker.offset(p, PlazaFlagLayout.facing(of: p))), distance(p), "\(p)") }
+    }
+
+    func testFewerPlayersGrowFromTheBottomCentreAndEvenNumbersAreMirrored() {
+        XCTAssertEqual(PlazaFlagLayout.seats(2), [TilePoint(x: 22, y: 17), TilePoint(x: 25, y: 17)])
+        for n in stride(from: 2, through: 8, by: 2) {
+            let seats = PlazaFlagLayout.seats(n)
+            XCTAssertEqual(Set(seats.map { "\($0.x),\($0.y)" }), Set(seats.map { "\(47 - $0.x),\($0.y)" }), "\(n)")
+        }
+        for n in 1..<8 { XCTAssertEqual(PlazaFlagLayout.seats(n), Array(PlazaFlagLayout.seats(8).filter { PlazaFlagLayout.seats(n).contains($0) })) }
+    }
+
+    func testTheZoomFitsTheRingLeftOfTheRoster() {
         func z(_ w: CGFloat, _ h: CGFloat) -> Int { PlazaFlagLayout.view(players: 8, viewport: CGSize(width: w, height: h)).zoom }
         XCTAssertEqual(z(600, 372), 1)
         XCTAssertEqual(z(960, 640), 2)

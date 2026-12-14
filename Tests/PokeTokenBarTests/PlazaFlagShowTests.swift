@@ -185,14 +185,26 @@ final class PlazaFlagShowTests: XCTestCase {
         XCTAssertEqual(seat.actor.characterY, PlazaMapData.map.pixelSize.height - foot.y, accuracy: 0.5)
     }
 
-    func testPlatesStaggerAtZoomOne() async throws {
-        let r = try await rig(zoom: 1, names: "AAAAAA")
-        for k in 0..<2 { r.show.show(frame(), clock: 1 + Double(k), dt: 0.016); r.scene.update(1001 + Double(k) / 60) }
-        let ys = r.seats.map(\.actor.namePlatePosition.y)
-        for i in stride(from: 1, to: 8, by: 2) where i != 3 { XCTAssertGreaterThan(ys[i], ys[i - 1] + 1) }
-        let wide = try await rig(zoom: 3, names: "A")
+    /// The rig's seats are the ring's. Plates rise only when an earlier seat on the same row is near enough to touch: long names at zoom 1
+    /// touch along the rows; short names, or a wider zoom, do not.
+    func testPlatesRiseOnlyWhenSameRowNeighboursWouldTouch() async throws {
+        let long = try await rig(zoom: 1, names: "AAAAAAAAAAAAAAAA")
+        for k in 0..<2 { long.show.show(frame(), clock: 1 + Double(k), dt: 0.016); long.scene.update(1001 + Double(k) / 60) }
+        let tiles = long.seats.map(\.tile)
+        let widths = long.seats.map(\.actor.namePlateWidth)
+        XCTAssertGreaterThan((widths[1] + widths[0]) / 2 + 4, 64, "test precondition: the long plates touch two tiles apart")
+        var lifted = 0
+        for i in 0..<8 {
+            let touches = (0..<i).contains { j in tiles[j].y == tiles[i].y && (widths[j] + widths[i]) / 2 + 4 > CGFloat(abs(tiles[j].x - tiles[i].x) * 32) }
+            XCTAssertEqual(long.seats[i].actor.plateLift > 0, touches, "seat \(i)")
+            if touches { lifted += 1 }
+        }
+        XCTAssertGreaterThan(lifted, 0)
+        let short = try await rig(zoom: 1, names: "봇")
+        for k in 0..<2 { short.show.show(frame(), clock: 1 + Double(k), dt: 0.016); short.scene.update(1001 + Double(k) / 60) }
+        XCTAssertTrue(short.seats.filter { $0.ownsActor }.allSatisfy { $0.actor.plateLift == 0 })
+        let wide = try await rig(zoom: 3, names: "AAAAAAAAAAAAAAAA")
         for k in 0..<2 { wide.show.show(frame(), clock: 1 + Double(k), dt: 0.016); wide.scene.update(1001 + Double(k) / 60) }
-        let flat = wide.seats.filter { $0.ownsActor }.map(\.actor.namePlatePosition.y)
-        XCTAssertEqual(Set(flat).count, 1)
+        XCTAssertTrue(wide.seats.filter { $0.ownsActor }.allSatisfy { $0.actor.plateLift == 0 }, "at zoom 3 two tiles are 192 points")
     }
 }

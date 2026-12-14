@@ -14,13 +14,15 @@ import Foundation
         var seats: [PlazaFlagSeat] = []
         for i in tiles.indices {
             if i == soloSeat {
-                seats.append(PlazaFlagSeat(id: me.id, name: me.name, tile: tiles[i], actor: scene.myActor, ownsActor: false))
+                seats.append(PlazaFlagSeat(id: me.id, name: me.name, tile: tiles[i], actor: scene.myActor, ownsActor: false,
+                                           facing: PlazaFlagLayout.facing(of: tiles[i])))
                 presses.append(nil)
             } else {
                 let b = i < soloSeat ? i : i - 1
                 let id = "flag-bot-\(b + 1)", name = L(.ko).plazaFlagBot(b + 1)
                 seats.append(PlazaFlagSeat(id: id, name: name, tile: tiles[i],
-                                           actor: PlazaActor(name: name, color: PlazaNameColor.color(forMemberID: id)), ownsActor: true))
+                                           actor: PlazaActor(name: name, color: PlazaNameColor.color(forMemberID: id)), ownsActor: true,
+                                           facing: PlazaFlagLayout.facing(of: tiles[i])))
                 presses.append(PlazaFlagBots.presses(seed: seed, bot: b, calls: calls))
             }
         }
@@ -29,8 +31,7 @@ import Foundation
 
     /// `presses[i]`: seat i's presses known in advance; nil for me.
     init(seed: UInt64, seats: [PlazaFlagSeat], me: Int, presses: [[PlazaFlagPress?]?], scene: PlazaScene, art: PlazaFlagArt,
-         uptime: @escaping () -> TimeInterval, reduceMotion: Bool, plateSpacing: CGFloat = 1,
-         heldView: ((CGSize) -> (zoom: Int, focus: CGPoint))? = nil) {
+         uptime: @escaping () -> TimeInterval, reduceMotion: Bool) {
         let calls = PlazaFlagCalls.make(seed: seed)
         self.calls = calls
         self.seats = seats
@@ -41,8 +42,7 @@ import Foundation
             if i != me, i < presses.count, let known = presses[i] { return PlazaFlagRun(presses: known) }
             return PlazaFlagRun(calls: calls.count)
         }
-        show = PlazaFlagShow(scene: scene, art: art, seats: seats, reduceMotion: reduceMotion, plateSpacing: plateSpacing)
-        self.heldView = heldView
+        show = PlazaFlagShow(scene: scene, art: art, seats: seats, reduceMotion: reduceMotion)
         remaining = seats.count
     }
 
@@ -58,7 +58,6 @@ import Foundation
     private let me: Int
     private let scene: PlazaScene
     private let uptime: () -> TimeInterval
-    private let heldView: ((CGSize) -> (zoom: Int, focus: CGPoint))?   // test-only: another layout's view
     private var zero: TimeInterval = 0
     private var started = false, stopped = false
     private var savedZoom = 1
@@ -188,7 +187,7 @@ import Foundation
 
     /// The row in view at the largest zoom that fits (written only when changed).
     private func holdView() {
-        let view = heldView?(scene.size) ?? PlazaFlagLayout.view(players: seats.count, viewport: scene.size)
+        let view = PlazaFlagLayout.view(players: seats.count, viewport: scene.size)
         if scene.zoom != view.zoom { scene.zoom = view.zoom }
         if scene.cameraFocus != view.focus { scene.cameraFocus = view.focus }
     }

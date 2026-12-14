@@ -39,12 +39,12 @@ final class PlazaFlagPlayTests: XCTestCase {
         let tiles = PlazaFlagLayout.seats(8)
         var presses: [[PlazaFlagPress?]?] = []
         let seats = (0..<8).map { i -> PlazaFlagSeat in
-            if i == 3 { presses.append(nil); return PlazaFlagSeat(id: "me", name: "나", tile: tiles[i], actor: scene.myActor, ownsActor: false) }
+            if i == 3 { presses.append(nil); return PlazaFlagSeat(id: "me", name: "나", tile: tiles[i], actor: scene.myActor, ownsActor: false, facing: PlazaFlagLayout.facing(of: tiles[i])) }
             let b = i < 3 ? i : i - 1
             presses.append(bots(b, calls))
             let actor = PlazaActor(name: "봇 \(b + 1)", color: PlazaColor(hex: 0xFFFFFF))
             actor.setFrames(frames)
-            return PlazaFlagSeat(id: "bot\(b + 1)", name: "봇 \(b + 1)", tile: tiles[i], actor: actor, ownsActor: true)
+            return PlazaFlagSeat(id: "bot\(b + 1)", name: "봇 \(b + 1)", tile: tiles[i], actor: actor, ownsActor: true, facing: PlazaFlagLayout.facing(of: tiles[i]))
         }
         let baseRoot = scene.root.children, baseCamera = scene.stage.camera?.children ?? []
         let play = PlazaFlagPlay(seed: seed, seats: seats, me: 3, presses: presses, scene: scene, art: art,

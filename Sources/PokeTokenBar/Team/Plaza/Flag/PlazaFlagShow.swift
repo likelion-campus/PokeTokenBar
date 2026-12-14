@@ -34,7 +34,6 @@ struct PlazaFlagFrame: Equatable {
     private let scene: PlazaScene
     private let seats: [PlazaFlagSeat]
     private let reduceMotion: Bool
-    private let plateSpacing: CGFloat   // tiles between neighbours' plates
     private var callerPicture = false
     private var removed = false
     private let cameraNode: PlazaNode
@@ -51,9 +50,8 @@ struct PlazaFlagFrame: Equatable {
     private var callerShown = PlazaFlagCall.Shown(blue: false, white: false)
     private var seatShown: [PlazaFlagCall.Shown]
 
-    init(scene: PlazaScene, art: PlazaFlagArt, seats: [PlazaFlagSeat], reduceMotion: Bool, plateSpacing: CGFloat = 1) {
+    init(scene: PlazaScene, art: PlazaFlagArt, seats: [PlazaFlagSeat], reduceMotion: Bool) {
         self.scene = scene
-        self.plateSpacing = plateSpacing
         self.seats = seats
         self.reduceMotion = reduceMotion
         cameraNode = scene.stage.camera ?? PlazaNode()
@@ -216,13 +214,16 @@ struct PlazaFlagFrame: Equatable {
         }
     }
 
-    /// Odd seats' plates rise past the even seats' tallest when neighbours would touch (known from the plates of the last frame).
+    /// A plate rises one plate height when an earlier seat on the same row is near enough for the two to touch (known from the plates of the
+    /// last frame). Seats on other rows stand at least two tiles apart up or down.
     private func plateLift(_ i: Int, zoom: Int) -> CGFloat {
-        let widths = seats.map { $0.actor.namePlateWidth }
-        guard i % 2 == 1, PlazaFlagLayout.staggers(plateWidths: widths, spacing: 32 * plateSpacing * CGFloat(zoom)) else { return 0 }
-        let tallest = seats.enumerated().filter { $0.offset % 2 == 0 }
-            .map { $0.element.actor.namePlateTop - $0.element.actor.namePlatePosition.y - $0.element.actor.plateLift }.max() ?? 0
-        return tallest + 2
+        let mine = seats[i]
+        let touches = (0..<i).contains { j in
+            seats[j].tile.y == mine.tile.y
+                && PlazaFlagLayout.staggers(plateWidths: [seats[j].actor.namePlateWidth, mine.actor.namePlateWidth],
+                                            spacing: CGFloat(abs(seats[j].tile.x - mine.tile.x) * PlazaMap.tileSize * zoom))
+        }
+        return touches ? mine.actor.namePlateTop - mine.actor.namePlatePosition.y + 2 : 0
     }
 
     private static func rect(of actor: PlazaActor) -> CGRect {
