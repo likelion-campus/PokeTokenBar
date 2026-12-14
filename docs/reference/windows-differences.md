@@ -21,7 +21,7 @@ tasks and `parity-report.md` in the Windows port ledger.
 
 Last reviewed against: the popover with Home, Settings, Recap, Shop, Bag, Collection and the Pokémon detail page, dark mode
 and high contrast, the in-app update, the installer and the floating pet with its bubbles, hearts, prayers, hover readout
-and agent reactions, the `poketokenbar:` link and the plaza obstacle race.
+and agent reactions, the `poketokenbar:` link and the plaza obstacle race and the plaza flag game.
 
 ## Approved by the user
 
