@@ -31,6 +31,20 @@ final class PlazaActorTests: XCTestCase {
         XCTAssertTrue(w.allSatisfy(\.isHidden), "nothing shows in the world before frames arrive")
     }
 
+    func testAGreyedActorPhotographsGrey() async throws {
+        let actor = PlazaActor(name: "a", color: PlazaNameColor.palette[0])
+        actor.setFrames(frames())
+        let pose = PlazaPose.choice(facing: .down, isWalking: false, clock: 0)
+        let foot = CGPoint(x: 100, y: 100)
+        let frame = try XCTUnwrap(actor.photoActor(foot: foot, pose: pose)).image
+        XCTAssertNotEqual(PlazaFlagArt.greyed(frame).pixels, frame.pixels, "test precondition: the picture has colour to lose")
+        actor.greyed = true
+        let grey = try XCTUnwrap(actor.photoActor(foot: foot, pose: pose)).image
+        XCTAssertEqual(grey.pixels, PlazaFlagArt.greyed(frame).pixels, "a photo shows the fallen as the plaza does")
+        actor.greyed = false
+        XCTAssertEqual(try XCTUnwrap(actor.photoActor(foot: foot, pose: pose)).image.pixels, frame.pixels, "and in colour again once cleared")
+    }
+
     func testDetachTakesEveryNodeOutAndLeavesTheRest() async {
         let world = PlazaNode(), camera = PlazaCameraNode()
         let stays = PlazaActor(name: "stays", color: PlazaNameColor.palette[0])

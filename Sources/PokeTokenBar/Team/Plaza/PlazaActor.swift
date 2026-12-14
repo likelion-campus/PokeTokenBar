@@ -604,8 +604,9 @@ struct PlazaActorContext {
         // 춤의 옆걸음은 그림자도 함께 간다(화면의 `place`와 같다).
         let dancePose = dancePose
         let foot = CGPoint(x: rawFoot.x + dancePose.offsetX, y: rawFoot.y)
-        let image = list[frameIndex % list.count].image
-        let flushStep = PlazaHotSpring.flushStep(forBlend: flush)
+        let frameImage = list[frameIndex % list.count].image
+        let image = greyed ? greyTexture(for: frameImage).image : frameImage   // the fallen of a flag game are grey in a photo too
+        let flushStep = greyed ? 0 : PlazaHotSpring.flushStep(forBlend: flush)   // as on screen, the grey body wins over the flush
         if flushStep > 0 { flushedImage = flushImage(for: image, step: flushStep).image }
         var shadow: PlazaImage?
         var shadowRect = CGRect.zero

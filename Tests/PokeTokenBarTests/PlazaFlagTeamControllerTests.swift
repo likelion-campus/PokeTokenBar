@@ -423,4 +423,137 @@ final class PlazaFlagTeamControllerTests: XCTestCase {
         XCTAssertTrue(w.c.chatInputForTesting.isOpen)
         XCTAssertFalse(shell.focus.contains("scene"), "and at the end")
     }
+
+    // MARK: a watcher
+
+    /// b and d play, I saw the invitation and did not join: I watch the same game.
+    private func watching(_ w: World) async {
+        await lock(w, dJoins: true, meJoins: false)
+        XCTAssertFalse(w.c.gameState?.players.contains(w.me.id) ?? true, "test precondition: I am not a player")
+    }
+
+    /// b perfect, d reports its own fall: b's engine writes the end.
+    private func endWithBWinningOverD(_ w: World) async {
+        await runTo(w, ms: 200)
+        w.b.report(passed: 1)
+        w.d.report(passed: 0, out: true)   // a seat's fall is its own report (spec 2)
+        await until(w) { w.c.gameState?.endedAt != nil }
+    }
+
+    func testAWatcherWhoSawTheInvitationSeesTheShowAndKeepsTheirKeys() async throws {
+        let w = await world()
+        let scene = try XCTUnwrap(w.c.scene)
+        let zoom = scene.zoom, tile = scene.walker.tile
+        await watching(w)
+        let play = try XCTUnwrap(w.c.flagPlay, "a watcher builds the show")
+        XCTAssertEqual(play.isPlayer, false)
+        XCTAssertFalse(w.c.isFlagSeated)
+        XCTAssertNil(scene.keyFilter)
+        XCTAssertNil(scene.cameraFocus)
+        XCTAssertEqual(scene.zoom, zoom)
+        XCTAssertTrue(w.c.hud.suppressed.isEmpty)
+        XCTAssertEqual(scene.walker.tile, tile, "no seat for me")
+        XCTAssertNil(w.me.session.makePresence().gameFlag, "a watcher reports nothing")
+        await runTo(w, ms: 200)
+        XCTAssertEqual(w.c.hint, L(.ko).plazaFlagStatus(round: 1, remaining: 2))
+        XCTAssertNil(w.c.gameStatus, "the play's line replaces the status pill")
+        key(PlazaKeyCode.right, w.c)
+        await run(w, seconds: 1)
+        XCTAssertNotEqual(scene.walker.tile, tile, "an arrow still walks me")
+        w.d.report(passed: 0, out: true)
+        await run(w, seconds: 0.2)
+        XCTAssertTrue(try XCTUnwrap(scene.memberActor(w.d.id)).greyed, "d's fall greys d for me too")
+    }
+
+    func testAWatcherCanBePushedAndTakePhotos() async throws {
+        let w = await world()
+        let scene = try XCTUnwrap(w.c.scene)
+        let beside = TilePoint(x: scene.walker.tile.x + 1, y: scene.walker.tile.y)
+        w.b.session.updatePlazaPosition(inPlaza: true, tile: beside, facing: .left, isWalking: false, isFlushed: false)
+        await settle()
+        await watching(w)
+        await run(w, seconds: 0.3)
+        XCTAssertEqual(scene.memberTiles[w.b.id], beside, "test precondition: the plaza sees the teammate")
+        XCTAssertEqual(w.c.flagPlay?.isPlayer, false)
+        let before = scene.walker.tile
+        w.c.showTackle(from: w.b.id, on: w.me.id)
+        for i in 1...20 { scene.update(Double(i) * 0.05) }
+        XCTAssertNotEqual(scene.walker.tile, before, "a teammate's tackle moves me")
+        key(PlazaKeyCode.p, w.c)
+        XCTAssertTrue(w.c.isPhotoMode)
+        await run(w, seconds: 1)
+        XCTAssertNotNil(w.c.flagPlay, "the game runs on behind the photo")
+        XCTAssertTrue(w.c.isPhotoMode)
+    }
+
+    func testAWatcherWhoOpenedThePlazaMidGameSeesOnlyTheStatusLine() async throws {
+        // A pin of R5: this engine never saw the game recruit, so it cannot take its 3-2-1 from the lock.
+        let w = await world()
+        w.c.handleClose()   // my plaza is shut while the others recruit and lock
+        await settle()
+        w.b.engine.makeSeed = { 348 }
+        XCTAssertTrue(w.b.engine.open(.flags, now: now))
+        w.b.step(now)
+        w.d.step(now)
+        w.d.engine.answer(join: true, now: now)
+        w.d.tell()
+        for _ in 0..<3 { w.b.step(now); w.d.step(now); await settle() }
+        now += PlazaGame.recruitSeconds
+        up += PlazaGame.recruitSeconds
+        for _ in 0..<3 { w.b.step(now); w.d.step(now); await settle() }
+        w.c.prepareScene()
+        w.c.advanceGame()
+        await settle()
+        XCTAssertNotNil(w.c.gameState?.flags, "test precondition: my plaza first sees the game locked")
+        XCTAssertNil(w.c.flagPlay)
+        XCTAssertEqual(w.c.gameStatus, L(.ko).plazaFlagWatching)
+        let shown = w.c.bannersShown
+        await run(w, seconds: 1)
+        await runLate(w)
+        XCTAssertEqual(w.c.bannersShown, shown + 1, "the end shows one banner, from the game change")
+        XCTAssertEqual(w.c.banner, L(.ko).plazaFlagWinners(["가"]))
+        XCTAssertNil(w.c.flagPlay)
+    }
+
+    /// The late opener has no play and so no clock of its own: run time until b's report and d's silence end the game.
+    private func runLate(_ w: World) async {
+        w.b.report(passed: 1)
+        w.d.report(passed: 0, out: true)
+        await until(w, limit: 1500) { w.c.gameState?.endedAt != nil }
+        await run(w, seconds: 0.3)
+    }
+
+    func testWatchersAndPlayersGetTheSameBanner() async throws {
+        // A pin: the banner text is one function of the results (spec 5.3); a player's test above reads the same line.
+        let w = await world()
+        await watching(w)
+        XCTAssertEqual(w.c.flagPlay?.isPlayer, false)
+        let shown = w.c.bannersShown
+        await endWithBWinningOverD(w)
+        await run(w, seconds: 0.3)
+        XCTAssertEqual(w.c.banner, L(.ko).plazaFlagWinners(["가"]))
+        XCTAssertEqual(w.c.bannersShown, shown + 1, "one banner, from the watcher's own play")
+        XCTAssertNotNil(w.c.flagPlay, "the result stays for five seconds")
+        XCTAssertEqual(w.c.flagPlay?.isPlayer, false)
+    }
+
+    func testTheWatchersViewIsGoneAfterTheEnd() async throws {
+        let w = await world()
+        let scene = try XCTUnwrap(w.c.scene)
+        let root = scene.root.children
+        await watching(w)
+        XCTAssertEqual(w.c.flagPlay?.isPlayer, false)
+        XCTAssertNotNil(scene.onFrame)
+        await endWithBWinningOverD(w)
+        XCTAssertNotNil(w.c.gameState?.endedAt, "test precondition: the game ended")
+        let shown = w.c.bannersShown
+        await run(w, seconds: 5.5)
+        XCTAssertNil(w.c.flagPlay)
+        XCTAssertNil(scene.onFrame)
+        XCTAssertNil(scene.keyFilter)
+        XCTAssertTrue(scene.root.children.elementsEqual(root, by: ===))
+        await run(w, seconds: 2)
+        XCTAssertNil(w.c.flagPlay, "an ended game is not shown again")
+        XCTAssertEqual(w.c.bannersShown, shown)
+    }
 }

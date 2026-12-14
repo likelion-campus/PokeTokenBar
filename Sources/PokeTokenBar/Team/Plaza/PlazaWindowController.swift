@@ -2107,7 +2107,7 @@ import Observation
         }
         if overlayModel.hint != text { overlayModel.hint = text }
         // 미니게임 명단은 다른 안내와 상관없이 판이 도는 동안 늘 보인다(사진 모드에서는 안내 줄과 함께 숨는다).
-        let status = isPhotoMode ? nil : gameView.status
+        let status = isPhotoMode || flagPlay != nil ? nil : gameView.status   // a flag play's own line says the same
         if overlayModel.gameStatus != status { overlayModel.gameStatus = status }
     }
 
@@ -3122,15 +3122,17 @@ import Observation
     /// A team play's `teamFlagGame` is set by the caller before this, so that the seat reaches teammates.
     private func presentFlagPlay(_ play: PlazaFlagPlay, zero: TimeInterval?) {
         guard let scene else { return }
-        groupPhoto?.task.cancel()
-        groupPhoto = nil
-        overlayModel.countdown = nil
-        if isPhotoMode { scene.exitPhotoMode() }
-        closeTable()
-        if overlayModel.content != .none { closeOverlay() }
-        if isFocusing { endFocusSilently() }
+        if play.isPlayer {   // a watcher keeps whatever it was doing: its plaza, its keys and its photo
+            groupPhoto?.task.cancel()
+            groupPhoto = nil
+            overlayModel.countdown = nil
+            if isPhotoMode { scene.exitPhotoMode() }
+            closeTable()
+            if overlayModel.content != .none { closeOverlay() }
+            if isFocusing { endFocusSilently() }
+        }
         flagPlay = play   // before `start()`: its teleport meets the position guard
-        hud.suppressed = [.shortcuts]
+        if play.isPlayer { hud.suppressed = [.shortcuts] }
         play.onHintChange = { [weak self] in self?.refreshHint() }
         play.onEnded = { [weak self] text in self?.showBanner(text, for: .milliseconds(PlazaFlag.endShow)) }
         play.onFinished = { [weak self] in self?.endFlagGame() }
@@ -4118,15 +4120,22 @@ extension PlazaWindowController {
     /// when the game is gone or no longer mine.
     fileprivate func syncFlags(now: Date) {
         let me = memberID()
-        guard let s = game.state, s.kind == PlazaGameKind.flags.rawValue, s.startsAt != nil, s.flags != nil, game.isPlayer, s.players.contains(me) else {
+        // A member the game lists plays it or has lost it; a watcher saw it recruit and is not in it (a lost connection ends my play, never turns it into a watch).
+        guard let s = game.state, s.kind == PlazaGameKind.flags.rawValue, s.startsAt != nil, s.flags != nil,
+              s.players.contains(me) ? game.isPlayer : game.flagWatchable else {
             if teamFlagGame != nil { endFlagGame() }
             return
         }
+        let playing = s.players.contains(me)
         if let team = teamFlagGame, team != s.id { endFlagGame() }
         if teamFlagGame == nil {
             guard s.endedAt == nil, let lock = game.flagLockSeen, let scene, let art = makeFlagArt() else { return }
-            if raceScene != nil, teamRace == nil { endRace() }   // a solo race on the stage ends when a team game seats me
-            if flagPlay != nil { endFlagGame() }                  // so does a solo try
+            if playing {
+                if raceScene != nil, teamRace == nil { endRace() }   // a solo race on the stage ends when a team game seats me
+                if flagPlay != nil { endFlagGame() }                  // so does a solo try
+            } else if flagPlay != nil {
+                return   // a solo try is mine to finish; a watcher joins no show over it
+            }
             let names = s.players.map { id in id == me ? nickname() : (members[id]?.nickname ?? L(.ko).plazaGroupPhotoSomeone) }
             let play = PlazaFlagPlay.team(seed: s.seed, players: s.players, names: names, me: me, scene: scene, art: art,
                                           uptime: uptime, reduceMotion: PlatformPlaza.reduceMotion())
