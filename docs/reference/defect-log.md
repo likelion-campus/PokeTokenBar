@@ -3995,3 +3995,12 @@ Found before release by three independent read-only reviews (correctness, policy
 - **부류 스윕:** `Tests` 의 `sha256Hex(` 사용처를 훑었다. 연못 지도(`PlazaPondMapTests`)는 생성기가 아니라 고정된 지도 전체의 해시, 프리멀티플라이 표(`PlazaPremultiplyTests`)는 65,536쌍 전수, 나머지는 파일·이미지·설치 파일의 해시라 같은 부류의 얇은 고정값은 없었다.
 - **고침:** 캐시한 2,000개 코스의 글자 표현 해시를 이어 붙인 하나의 해시를 고정했다.
 - **영구 캡처:** `PlazaRaceCourseTests.testPinnedCourseDigest`. `draw(4)` → `draw(3)` 와 `>` → `>=` 를 각각 주입하면 실패하고 `testPinnedCourses` 는 통과한다. 시도 한도는 20·5 로 줄이면 실패하지만 40 은 이 2,000개에서 통과한다(그 한도에 닿는 코스가 없다).
+
+## 청기백기 칸에 앉은 선수가 핫스프링의 물귀신에 끌려갈 수 있었다: `showPull` 만 공용 술어 대신 달리기 플래그를 직접 썼다 (2026-12-15, feat/plaza-flag-game)
+- **증상:** 6·7·8명 판에서 6번 칸(29,16, 링의 6번이며 6명 판에서는 5번 칸)에 앉은 선수가 핫스프링(32,16)에 선 팀원의 물귀신에 끌려 물에 빠진다. 스펙 §5.1(참가자는 밀리거나 끌리지 않는다) 위반이다. 샘이 세 번째 칸이고 사이에 땅이 두 칸이며, 핫스프링은 얼지 않는다. 다른 칸은 첫 물 칸이 4칸 이상 멀다.
+- **직접 원인:** `showPull` 이 `canBePushed` 가 아니라 `!isRacing` 으로 막았다. 1단계의 `canBePushed` 는 플래그 게임을 덮지만 `showPull` 은 그것을 거치지 않았다.
+- **왜 못 걸렀나:** 1단계 테스트는 태클과 명단 클릭만 시험했고, 혼자 해 보기에서는 내가 6번 칸에 앉지 않아 물이 닿는 거리가 아니었다. 통과한 경로가 결함 트리거와 달랐다.
+- **부류:** "참가자는 움직이지 않는다" 가드가 공용 술어(`canBePushed`) 대신 모드 플래그 하나에 걸림.
+- **부류 스윕:** 나를 팀원 때문에 움직이는 경로를 모두 보았다. `showTackle`, `showSnowball`, `showDrag`, `showDecoyTackle` 은 이미 `canBePushed` 를 쓴다. `showGroupPhoto` 와 `showMimicTackle` 은 나를 옮기지 않는다. 내 J·끌기·당기기 키는 앉은 선수의 키 필터가 삼킨다. 더 나온 것은 없다.
+- **고침:** `showPull` 이 `canBePushed` 로 막는다(달리기도 이미 거기에 들어 있다).
+- **영구 캡처:** `PlazaFlagControllerTests.testAPullUnderOnTheSeatBesideTheHotSpringIsIgnored` (전제: 6번 칸이 (29,16)이고 `PlazaPullUnder.drag` 가 (.right, 3), 게임 없는 대조군은 샘으로 끌려 들어감). 옛 가드로 되돌리면 실패하는 것을 확인했다.

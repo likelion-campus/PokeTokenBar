@@ -385,4 +385,35 @@ final class PlazaFlagControllerTests: XCTestCase {
         c.endFlagGame()
         XCTAssertEqual(c.minimapView, scene.visibleWorldRect)
     }
+
+    /// A teammate in the spring pulls me from the reachable seat 6; where I end up.
+    private func pulled(game: Bool) async -> (before: TilePoint, after: TilePoint) {
+        let w = await world()
+        let scene = w.c.scene!
+        let seat = PlazaFlagLayout.seats(8)[6]
+        if game { start(w.c) }
+        scene.sit(at: PlazaCampfire.Seat(tile: seat, facing: .right))
+        let spring = TilePoint(x: 32, y: 16)
+        w.b.session.updatePlazaPosition(inPlaza: true, tile: spring, facing: .left, isWalking: false, isFlushed: false)
+        for _ in 0..<40 where scene.memberTiles[w.b.id] != spring { await settle() }
+        XCTAssertEqual(scene.memberTiles[w.b.id], spring, "test precondition: the plaza sees the teammate")
+        let before = scene.walker.tile
+        w.c.showPull(from: w.b.id, on: w.me.id)
+        for i in 1...120 { scene.update(Double(i) / 60) }
+        let after = scene.walker.tile
+        w.c.handleClose()
+        return (before, after)
+    }
+
+    func testAPullUnderOnTheSeatBesideTheHotSpringIsIgnored() async {
+        let map = PlazaMapData.map
+        XCTAssertEqual(PlazaFlagLayout.seats(8)[6], TilePoint(x: 29, y: 16))
+        let drag = PlazaPullUnder.drag(victim: TilePoint(x: 29, y: 16), puller: TilePoint(x: 32, y: 16), isWater: map.isWater, isWalkable: map.isWalkable)
+        XCTAssertEqual(drag?.direction, .right)
+        XCTAssertEqual(drag?.tiles, 3)
+        let control = await pulled(game: false)
+        XCTAssertNotEqual(control.after, control.before, "control: without the game the pull takes me into the spring")
+        let game = await pulled(game: true)
+        XCTAssertEqual(game.after, game.before)
+    }
 }

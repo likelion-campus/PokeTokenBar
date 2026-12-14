@@ -587,7 +587,7 @@ import Observation
         if let session {
             sendPosition(inPlaza: true, scene: s)
             s.onLocalPositionChange = { [weak self] _, _, _ in
-                guard let self, self.flagPlay == nil, let scene = self.scene else { return }   // a solo flag game sends nothing
+                guard let self, !(self.flagPlay != nil && self.teamFlagGame == nil), let scene = self.scene else { return }   // a solo flag game sends nothing; a team game sends my seat
                 self.sendPosition(inPlaza: true, scene: scene)
                 self.refreshMinimap()
                 self.refreshHint()
@@ -1387,6 +1387,8 @@ import Observation
                PlazaGameKind(rawValue: g.kind)?.leavingKeepsTheGame == true || g.id != game.state?.id { continue }
             game.learn(m.game, from: m.memberID, now: now)
         }
+        // My late fall goes out with no frame: the report is mine at this moment, and the tick below sees it.
+        if let play = flagPlay, let s = game.state, teamFlagGame == s.id { game.setFlagReport(play.report(game: s.id)) }
         let present = gamePresent
         let id = game.state?.id
         game.tick(now: now, present: present, joins: Set(members.values.filter { $0.inPlaza && id != nil && $0.gameJoin == id }.map(\.memberID)),
@@ -1404,6 +1406,7 @@ import Observation
         syncChipTable(now: now)
         syncAuctionTable(now: now)
         syncRace(now: now)
+        syncFlags(now: now)
         if overlayModel.content.isGameTable {
             tableChat.expire(at: uptime())   // the only clock a bubble has
             countUnplacedBubbles()
@@ -1483,6 +1486,10 @@ import Observation
                 // A player reads the result on the table and gets the banner when it closes; a watcher gets it now.
                 if let winner = s.winner { scene.showEmote(memberID: winner == me ? nil : winner, kind: .party) }
                 if !iPlay { showBanner(berryResultBanner(s)) }
+            } else if s.kind == PlazaGameKind.flags.rawValue, s.startsAt != nil {
+                // A play shows its own banner after its last frame; anyone else gets it now.
+                for winner in PlazaFlag.ending(of: s)?.winners ?? [] { scene.showEmote(memberID: winner == me ? nil : winner, kind: .party) }
+                if teamFlagGame != s.id { showBanner(flagResultBanner(s), for: .milliseconds(PlazaFlag.endShow)) }
             } else if let winner = s.winner {
                 scene.showEmote(memberID: winner == me ? nil : winner, kind: .party)
                 if iPlay {
@@ -1898,7 +1905,7 @@ import Observation
 
     /// 집중 중이거나 모닥불 메뉴를 연 나는 밀리지 않는다.
     /// A participant of a race is neither pushed nor pulled in the plaza while it runs (spec §4): such moves are dropped, never queued.
-    private var canBePushed: Bool { !isFocusing && !isCampfireMenuOpen && !isRacing && flagPlay == nil }
+    private var canBePushed: Bool { !isFocusing && !isCampfireMenuOpen && !isRacing && !isFlagSeated }
 
     /// 물속(헤엄치거나 잠수)의 내가 지금 C로 끌어들일 수 있는 팀원과 그 모양. 물 밖이면 nil.
     private func pullTarget(_ scene: PlazaScene) -> (id: String, pull: PlazaPullUnder.Pull)? {
@@ -1928,7 +1935,7 @@ import Observation
     /// 런타임이 부른다. 물귀신이 나를 끌어들였다. 내가 땅에 서 있고 그 팀원이 같은 줄 4칸 안 물속에 있으며 그 사이가 모두 땅일 때만
     /// 첫 물 칸까지(3칸 안) 미끄러져 빠진다. 사진 모드에서는 끌려가지 않는다. 창이 닫혀 있으면 아무것도 안 한다.
     func showPull(from sender: String, on target: String?) {
-        guard !isRacing, let scene, target == memberID(), !isPhotoMode, let from = scene.memberTiles[sender],
+        guard canBePushed, let scene, target == memberID(), !isPhotoMode, let from = scene.memberTiles[sender],
               let drag = PlazaPullUnder.drag(victim: scene.walker.tile, puller: from, isWater: { scene.isWaterNow($0) },
                                              isWalkable: { scene.isWalkableNow($0) }) else { return }
         // 끄는 팀원은 물러나는 중이라 그 칸이 비었는지 따지지 않는다
@@ -2193,7 +2200,7 @@ import Observation
             shell.focusScene()
             return
         }
-        if flagPlay != nil { shell.focusScene(); return }   // the flag game holds me on my seat
+        if isFlagSeated { shell.focusScene(); return }   // the flag game holds me on my seat
         standUp()
         scene?.walk(toMember: id)
         shell.focusScene()
@@ -2278,7 +2285,7 @@ import Observation
 
     /// 가장 가까운 빈 자리에 앉아 집중을 시작한다. 이미 앉아 있거나 빈 자리가 없으면 아무것도 안 한다.
     func startFocus(minutes: Int) {
-        guard let scene, focus == nil, flagPlay == nil,   // a flag game holds me on my seat
+        guard let scene, focus == nil, !isFlagSeated,   // a flag game holds me on my seat
               let seat = PlazaCampfire.nearestFreeSeat(from: scene.walker.tile, occupied: scene.occupiedTiles()) else { return }
         let started = PlazaFocus(endsAt: clock().addingTimeInterval(TimeInterval(minutes * 60)), minutes: minutes, seat: seat.tile)
         focus = started
@@ -3084,7 +3091,13 @@ import Observation
 
     /// The flag game that holds the plaza's camera and keys; nil outside one. A solo game sends nothing to teammates.
     private(set) var flagPlay: PlazaFlagPlay?
+    /// Seated at a flag game as a player: held on my seat, not pushed, pulled or walked away.
+    var isFlagSeated: Bool { flagPlay?.isPlayer == true }
     private var flagArt: PlazaFlagArt?
+    /// The team game the shown play belongs to; nil for the solo try.
+    private var teamFlagGame: String?
+    /// The game whose written end the play has been handed.
+    private var flagEndGiven: String?
 
     private func makeFlagArt() -> PlazaFlagArt? {
         if let flagArt { return flagArt }
@@ -3102,6 +3115,15 @@ import Observation
         guard flagPlay == nil, !isRacing else { AppLog.write("plaza flags: a game or a race is already running"); return }
         guard subject().speciesID != nil else { AppLog.write("plaza flags: an egg cannot play"); return }
         guard let art = makeFlagArt() else { return }
+        let play = PlazaFlagPlay.solo(seed: seed, me: (id: memberID(), name: nickname()), scene: scene, art: art,
+                                      uptime: uptime, reduceMotion: PlatformPlaza.reduceMotion())
+        presentFlagPlay(play, zero: nil)
+    }
+
+    /// The one place a play takes the plaza (solo, team player, watcher): the start chores, the hooks, the seat and the pictures.
+    /// A team play's `teamFlagGame` is set by the caller before this, so that the seat reaches teammates.
+    private func presentFlagPlay(_ play: PlazaFlagPlay, zero: TimeInterval?) {
+        guard let scene else { return }
         groupPhoto?.task.cancel()
         groupPhoto = nil
         overlayModel.countdown = nil
@@ -3109,14 +3131,12 @@ import Observation
         closeTable()
         if overlayModel.content != .none { closeOverlay() }
         if isFocusing { endFocusSilently() }
-        let play = PlazaFlagPlay.solo(seed: seed, me: (id: memberID(), name: nickname()), scene: scene, art: art,
-                                      uptime: uptime, reduceMotion: PlatformPlaza.reduceMotion())
         flagPlay = play   // before `start()`: its teleport meets the position guard
         hud.suppressed = [.shortcuts]
         play.onHintChange = { [weak self] in self?.refreshHint() }
         play.onEnded = { [weak self] text in self?.showBanner(text, for: .milliseconds(PlazaFlag.endShow)) }
         play.onFinished = { [weak self] in self?.endFlagGame() }
-        play.start()
+        play.start(zero: zero)
         refreshHint()
         play.loadPictures(with: loader)
     }
@@ -3125,6 +3145,7 @@ import Observation
         guard let play = flagPlay else { return }
         play.stop()
         flagPlay = nil
+        teamFlagGame = nil
         hud.suppressed = []
         refreshHint()
         if let scene { sendPosition(inPlaza: true, scene: scene) }
@@ -4078,5 +4099,55 @@ extension PlazaWindowController {
         seen.last = now
         raceFinalSeen = seen
         if seen.shown >= PlazaRace.finalSeconds - 1e-6 { endRace(automatic: true) }
+    }
+}
+
+// MARK: - 청기백기 (team)
+
+extension PlazaWindowController {
+    /// The same text as the play's own banner (spec §5.3): the winners, a draw, or the plain "game over" for a result nobody can read.
+    fileprivate func flagResultBanner(_ s: PlazaGameState) -> String {
+        let l = L(.ko), me = memberID()
+        func name(_ id: String) -> String { (id == me ? nickname() : members[id]?.nickname) ?? l.plazaGroupPhotoSomeone }
+        guard let ending = PlazaFlag.ending(of: s) else { return l.plazaGameOverBanner(game: l.plazaFlagGameName) }
+        switch ending.outcome {
+        case .winners(let ids): return l.plazaFlagWinners(ids.map(name))
+        case .draw: return l.plazaFlagDraw
+        }
+    }
+
+    /// Takes the plaza for a player of a started flag game, feeds the play what teammates report, hands it the end, and gives the plaza back
+    /// when the game is gone or no longer mine.
+    fileprivate func syncFlags(now: Date) {
+        let me = memberID()
+        guard let s = game.state, s.kind == PlazaGameKind.flags.rawValue, s.startsAt != nil, s.flags != nil, game.isPlayer, s.players.contains(me) else {
+            if teamFlagGame != nil { endFlagGame() }
+            return
+        }
+        if let team = teamFlagGame, team != s.id { endFlagGame() }
+        if teamFlagGame == nil {
+            guard s.endedAt == nil, let lock = game.flagLockSeen, let scene, let art = makeFlagArt() else { return }
+            if raceScene != nil, teamRace == nil { endRace() }   // a solo race on the stage ends when a team game seats me
+            if flagPlay != nil { endFlagGame() }                  // so does a solo try
+            let names = s.players.map { id in id == me ? nickname() : (members[id]?.nickname ?? L(.ko).plazaGroupPhotoSomeone) }
+            let play = PlazaFlagPlay.team(seed: s.seed, players: s.players, names: names, me: me, scene: scene, art: art,
+                                          uptime: uptime, reduceMotion: PlatformPlaza.reduceMotion())
+            play.onReport = { [weak self] in
+                guard let self, let play = self.flagPlay, let s = self.game.state, self.teamFlagGame == s.id else { return }
+                self.game.setFlagReport(play.report(game: s.id))
+                self.publishGame()
+            }
+            teamFlagGame = s.id   // with `flagPlay` and before `start()`: the seat teleport must reach teammates
+            flagEndGiven = nil
+            presentFlagPlay(play, zero: uptime() - now.timeIntervalSince(lock))
+        }
+        guard let play = flagPlay, teamFlagGame == s.id else { return }
+        let here = members.values.filter { $0.inPlaza && $0.gameJoin == s.id }
+        play.take(playing: Set(here.map(\.memberID)),
+                  reports: Dictionary(uniqueKeysWithValues: here.compactMap { m in m.gameFlag.map { (m.memberID, $0) } }))
+        if s.endedAt != nil, flagEndGiven != s.id {
+            flagEndGiven = s.id
+            play.end(with: s.flags?.results ?? [])
+        }
     }
 }
