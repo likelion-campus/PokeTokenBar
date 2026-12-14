@@ -1567,11 +1567,6 @@ final class PlazaRaceSceneTests: XCTestCase {
         PlazaRaceScene.teamTexts(ms: ms, finishedAt: finishedAt, finishRank: finishRank, rank: rank, firstFinishMs: first, board: board)
     }
 
-    /// A board that is not the final one: no race writes one any more, but the HUD's cover rule still tells the two apart.
-    private func plainBoard(lines: [String] = ["1등 가 0:20.0", "2등 나 0:21.3"]) -> PlazaRaceBoard {
-        PlazaRaceBoard(head: "h", lines: lines, foot: nil)
-    }
-
     private func scoredState(players: Int, ended: Bool = false) -> PlazaGameState {
         var s = PlazaGameState(id: "a@1", kind: "race2", host: "p0", opensAt: 1_800_000_000)
         s.players = (0..<players).map { "p\($0)" }
@@ -1604,22 +1599,14 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertEqual(teamTexts(ms: 170_000, first: 140_000).top, "0초 남음")
     }
 
-    func testTheBoardShowsBeforeTheCountdownOnly() async throws {
-        let board = plainBoard()
-        XCTAssertEqual(teamTexts(ms: -3100, board: board).board, board)
-        XCTAssertNil(teamTexts(ms: -2900, board: board).board)
-        XCTAssertEqual(teamTexts(ms: -2900, board: board).center, "3")
-        XCTAssertNil(teamTexts(ms: -3100, board: board).top, "under the cover nothing else shows")
-        let r = try teamRig()
-        r.scene.setBoard(board)
-        r.frame(-3100)
-        XCTAssertEqual(r.scene.hudTexts.board, board)
-        XCTAssertEqual(r.scene.hudTextFrames.count, board.lines.count + 1, "the head and the lines")
-        r.frame(-2900)
-        XCTAssertNil(r.scene.hudTexts.board)
-        XCTAssertEqual(r.scene.hudTexts.center, "3")
-        r.frame(3000)
-        XCTAssertNil(r.scene.hudTexts.board)
+    func testTheFinalBoardShowsAtAnyTimeAndNothingElseDoes() async throws {
+        let final = try XCTUnwrap(PlazaRaceBoard.final(scoredState(players: 3, ended: true), me: "p0", name: { $0 }))
+        for ms in [-3100, -2900, 3000] {
+            let texts = teamTexts(ms: ms, board: final)
+            XCTAssertEqual(texts.board, final)
+            XCTAssertNil(texts.top, "under the cover nothing else shows")
+            XCTAssertNil(texts.banner)
+        }
     }
 
     func testTheProgressBarOrdersRunnersByRow() async throws {
@@ -1732,8 +1719,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertEqual(box.list.count, 1, "the same key works without a board")
     }
 
-    func testSpaceOrEscCloseOnlyTheFinalBoard() async throws {
-        let round = plainBoard()
+    func testSpaceOrEscCloseTheFinalBoard() async throws {
         let final = try XCTUnwrap(PlazaRaceBoard.final(scoredState(players: 3, ended: true), me: "p0", name: { $0 }))
         let r = try teamRig(players: 3)
         var closed = 0, signals = 0
@@ -1742,11 +1728,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         r.frame(-3500)
         r.scene.stageKeyDown(key(PlazaKeyCode.space))
         r.scene.stageKeyDown(key(PlazaKeyCode.escape))
-        r.scene.setBoard(round)
-        r.frame(-3400)
-        r.scene.stageKeyDown(key(PlazaKeyCode.space))
-        r.scene.stageKeyDown(key(PlazaKeyCode.escape))
-        XCTAssertEqual(closed, 0, "no board, or a round's board: the keys do nothing")
+        XCTAssertEqual(closed, 0, "no board: the keys do nothing")
         r.scene.setBoard(final)
         r.frame(4000)
         XCTAssertNotNil(r.scene.hudTexts.board, "the final board shows over the course in play")
@@ -1762,23 +1744,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertEqual(closed, 2)
     }
 
-    func testARoundBoardWithTheCloseHintAsItsFootDoesNotClose() async throws {
-        var board = plainBoard()
-        board.foot = L(.ko).plazaRaceCloseHint
-        let r = try teamRig(players: 3)
-        var closed = 0
-        r.scene.onCloseResult = { closed += 1 }
-        r.scene.setBoard(board)
-        r.frame(-3400)
-        r.scene.stageKeyDown(key(PlazaKeyCode.space))
-        r.scene.stageKeyDown(key(PlazaKeyCode.escape))
-        XCTAssertEqual(closed, 0, "the flag decides, not the foot's text")
-        r.frame(4000)
-        XCTAssertNil(r.scene.hudTexts.board, "a round board does not stay over the course")
-    }
-
     func testEightLongNamesFitTheSmallestWindow() async throws {
-        let round = plainBoard(lines: (0..<8).map { "\($0 + 1)등 \(longName("p\($0)")) 0:2\($0).0" })
         let final = try XCTUnwrap(PlazaRaceBoard.final(scoredState(players: 8, ended: true), me: "p1", name: longName))
         for size in [small, big] {
             for backing in [CGFloat(1), 2] {
@@ -1786,7 +1752,7 @@ final class PlazaRaceSceneTests: XCTestCase {
                 r.scene.backingOverride = backing
                 let y = r.scene.course.startRow
                 r.scene.setRivals((1..<8).map { rival("r\($0)", seat: $0, at: TilePoint(x: $0, y: y - $0 * 3)) })
-                for (label, ms, board) in [("running", 5_000, nil), ("round", -3_500, round), ("final", 4_000, final)] as [(String, Int, PlazaRaceBoard?)] {
+                for (label, ms, board) in [("running", 5_000, nil), ("final", 4_000, final)] as [(String, Int, PlazaRaceBoard?)] {
                     r.scene.setBoard(board)
                     r.frame(ms)
                     let where_ = "\(size) x\(backing) \(label)"
@@ -1908,7 +1874,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         for other in rows.dropLast() { XCTAssertEqual(other, Array(repeating: 1, count: 6)) }
         XCTAssertEqual(try XCTUnwrap(r.scene.effects(nil)).shownTag, .picked(.bigLog))
         XCTAssertFalse(try XCTUnwrap(r.scene.effects(nil)).tag.isHidden)
-        XCTAssertEqual(r.scene.hudTexts.hint, "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 큰 통나무")
+        XCTAssertEqual(r.scene.hudTexts.hint, "Z 점프 · 스페이스 큰 통나무")
         r.run(from: ms + 16, to: ms + 1200)
         XCTAssertNil(try XCTUnwrap(r.scene.effects(nil)).shownTag, "the name shows for one second")
         XCTAssertTrue(try XCTUnwrap(r.scene.effects(nil)).tag.isHidden)
@@ -2029,6 +1995,126 @@ final class PlazaRaceSceneTests: XCTestCase {
         r.scene.giveItemForTesting(.slow)
         r.scene.stageKeyDown(key(PlazaKeyCode.space))
         assertUsed(r, box, .slow, .slow, "being gathered")
+    }
+
+    // MARK: the banner
+
+    private func bannerRig(size: CGSize? = nil) throws -> Rig {
+        let r = try teamRig(players: 3, size: size)
+        r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 8, y: r.scene.runner.tile.y)), rival("b", seat: 2, at: TilePoint(x: 9, y: r.scene.runner.tile.y))])
+        return r
+    }
+
+    func testTheHintNamesTheJumpAndTheHeldItem() async throws {
+        let l = L(.ko)
+        XCTAssertEqual(PlazaRaceScene.teamTexts(ms: 5_000, finishedAt: nil, finishRank: nil, rank: 1, firstFinishMs: nil, board: nil).hint, "Z 점프 · 상자를 밟으면 아이템")
+        XCTAssertEqual(PlazaRaceScene.teamTexts(ms: 5_000, finishedAt: nil, finishRank: nil, rank: 1, firstFinishMs: nil, board: nil, item: .timeBomb).hint,
+                       "Z 점프 · 스페이스 \(l.plazaRaceItemName(.timeBomb))")
+        XCTAssertEqual(l.plazaRaceItemName(.timeBomb), "시한폭탄")
+    }
+
+    func testNoRaceTextMentionsTheHiddenKeys() async throws {
+        let banned = ["C ", "V ", "밀치기", "던지기", "앞지르기"]
+        let l = L(.ko)
+        var texts = l.plazaGameRules(.race) + [l.plazaRaceTeamHint]
+        texts += PlazaRaceItem.allCases.map { l.plazaRaceItemHint(l.plazaRaceItemName($0)) }
+        for ms in [-2500, 200, 5_000] {
+            for item in [nil] + PlazaRaceItem.allCases.map(Optional.some) {
+                let t = PlazaRaceScene.teamTexts(ms: ms, finishedAt: nil, finishRank: nil, rank: 1, firstFinishMs: nil, board: nil, item: item)
+                texts += [t.hint, t.top, t.rank, t.center].compactMap { $0 }
+            }
+        }
+        for text in texts { for word in banned { XCTAssertFalse(text.contains(word), "\(text) mentions \(word)") } }
+    }
+
+    func testMyUseAndATeammatesUseShowTheBannerForTwoSeconds() async throws {
+        let r = try bannerRig()
+        r.frame(500)
+        XCTAssertNil(r.scene.hudTexts.banner)
+        r.scene.giveItemForTesting(.slow)
+        r.scene.stageKeyDown(key(PlazaKeyCode.space))
+        r.frame(516)
+        XCTAssertEqual(r.scene.hudTexts.banner, .used(name: "나", color: PlazaColor(hex: 0xFFFFFF), item: .slow), "my own nickname in my own colour")
+        r.frame(1_500)
+        XCTAssertNotNil(r.scene.hudTexts.banner)
+        r.frame(2_600)
+        XCTAssertNil(r.scene.hudTexts.banner, "gone after two seconds")
+        r.scene.receive(item(.gather, at: TilePoint(x: 6, y: r.scene.runner.tile.y - 20), naming: ["b"]), from: "a")
+        r.frame(2_616)
+        XCTAssertEqual(r.scene.hudTexts.banner, .used(name: "a", color: PlazaColor(hex: 0xFFAA00), item: .gather))
+        XCTAssertEqual(r.scene.bannerFrames.count, 2, "the name and the tail")
+        r.frame(4_400)
+        XCTAssertNotNil(r.scene.hudTexts.banner)
+        r.frame(4_700)
+        XCTAssertNil(r.scene.hudTexts.banner)
+        XCTAssertTrue(r.scene.bannerFrames.isEmpty)
+    }
+
+    func testTheNewestBannerReplacesTheOlder() async throws {
+        let r = try bannerRig()
+        r.frame(500)
+        let far = TilePoint(x: 6, y: r.scene.runner.tile.y - 20)
+        r.scene.receive(item(.slow, at: far, naming: ["b"]), from: "a")
+        r.frame(516)
+        r.scene.receive(item(.blackout, at: far, naming: ["a"]), from: "b")
+        r.frame(1_000)
+        XCTAssertEqual(r.scene.hudTexts.banner, .used(name: "b", color: PlazaColor(hex: 0xFFAA00), item: .blackout))
+        r.frame(2_400)
+        XCTAssertNotNil(r.scene.hudTexts.banner, "the newer one runs its own two seconds")
+    }
+
+    func testTheNoticeShowsForOneSecond() async throws {
+        let r = try bannerRig()
+        r.scene.setRivals([])
+        r.scene.giveItemForTesting(.slow)
+        r.frame(500)
+        r.scene.stageKeyDown(key(PlazaKeyCode.space))
+        r.frame(516)
+        XCTAssertEqual(r.scene.hudTexts.banner, .nobody)
+        XCTAssertEqual(r.scene.bannerFrames.count, 1)
+        r.frame(1_400)
+        XCTAssertEqual(r.scene.hudTexts.banner, .nobody)
+        r.frame(1_700)
+        XCTAssertNil(r.scene.hudTexts.banner)
+    }
+
+    func testTheBannerShowsOverTheBlackout() async throws {
+        let r = try bannerRig()
+        r.frame(500)
+        let me = r.scene.runner.tile
+        r.scene.receive(item(.blackout, at: TilePoint(x: 6, y: me.y - 20), naming: ["me"]), from: "a")
+        r.frame(516)
+        XCTAssertTrue(r.scene.isDark)
+        XCTAssertFalse(r.scene.darknessFrames.isEmpty)
+        XCTAssertEqual(r.scene.bannerFrames.count, 2)
+        let dark = try XCTUnwrap(r.scene.darkness.map(\.zPosition).max())
+        for sprite in r.scene.bannerSprites { XCTAssertGreaterThan(sprite.zPosition, dark) }
+    }
+
+    func testTheBannerFitsTheSmallestWindowWithALongName() async throws {
+        for backing in [CGFloat(1), 2] {
+            let r = try teamRig(players: 3, size: small)
+            r.scene.backingOverride = backing
+            let y = r.scene.course.startRow
+            r.scene.setRivals([PlazaRaceRival(id: "a", seat: 1, nickname: "가나다라마바사아", color: PlazaColor(hex: 0xFFAA00),
+                                              run: PlazaRaceRun(game: "g", round: 1, tile: TilePoint(x: 8, y: y), facing: .up, stunned: nil, jumping: nil,
+                                                                protected: nil, away: nil, finishMs: nil))])
+            r.frame(900)
+            r.scene.receive(item(.gather, at: TilePoint(x: 6, y: y - 20), naming: ["me"]), from: "a")
+            r.frame(916)
+            let banner = r.scene.bannerFrames, rect = r.scene.viewRect
+            XCTAssertEqual(banner.count, 2)
+            for f in banner { XCTAssertTrue(PlazaTestGeometry.inside(f, rect), "x\(backing): \(f) outside \(rect)") }
+            let others = r.scene.hudPillFrames + [r.scene.hudBarFrame].filter { !$0.isEmpty }
+            for f in banner { for o in others { XCTAssertFalse(PlazaTestGeometry.overlaps(f, o), "x\(backing): banner \(f) over \(o)") } }
+            let texts = r.scene.hudTextFrames
+            XCTAssertEqual(texts.count, 7, "top, rank, hint, bar's two and the banner's two")
+            for i in texts.indices { for j in texts.indices where j > i {
+                XCTAssertFalse(PlazaTestGeometry.overlaps(texts[i], texts[j]), "x\(backing): \(texts[i]) over \(texts[j])")
+            } }
+            let hint = try XCTUnwrap(r.scene.hudTexts.hint)
+            XCTAssertEqual(hint, L(.ko).plazaRaceTeamHint)
+        }
     }
 
     func testTheItemKeyKeepsTheItemAndSaysNobodyIsLeftWhenEveryRivalFinished() async throws {

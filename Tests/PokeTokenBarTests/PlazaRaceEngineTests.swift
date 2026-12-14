@@ -345,7 +345,7 @@ final class PlazaRaceEngineTests: XCTestCase {
         XCTAssertEqual(room.race("b"), room.race("c"))
     }
 
-    func testAHandOffAfterTheFirstFinishDoesNotRestartTheTwentySeconds() throws {
+    func testAHandOffAfterTheFirstFinishDoesNotRestartTheTwentyFiveSeconds() throws {
         var room = Room(["a", "b", "c"])
         room.start()
         room.drive(limit: 60, stop: { $0.phase("b") == .running(round: 1) })

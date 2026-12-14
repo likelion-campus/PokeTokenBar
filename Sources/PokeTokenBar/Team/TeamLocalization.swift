@@ -677,7 +677,7 @@ extension L {
         case .berry: ["탁자에 보이는 같은 열매가 딱 5개면 스페이스로 종을 쳐요", "가장 먼저 치면 +1점, 잘못 치면 −1점이고 1초 쉬어요", "먼저 5점을 내면 이겨요 · 한 판 1~2분"]
         case .chip: ["내 차례에 칩 1개를 올리고 넘기거나(←), 가운데 카드를 가져가요(→)", "카드는 숫자만큼 벌점, 칩은 개당 -1점 · 이어진 숫자는 가장 작은 것만 세요", "숨긴 카드 1장도 벌점(끝에 공개) · 점수가 가장 낮으면 이겨요 · 한 판 4~6분"]
         case .auction: ["점수 카드를 걸고 모두 1~15 카드를 몰래 한 장씩 내요", "플러스는 가장 큰 수, 마이너스는 가장 작은 수가 가져가요", "같은 수끼리는 꽝 · 점수가 가장 높으면 이겨요 · 한 판 2~4분"]
-        case .race: ["장애물을 피해 위로 달려요 · 코스는 매번 달라요", "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 아이템", "한 판 2분 · 먼저 도착하면 이겨요"]
+        case .race: ["장애물을 피해 위로 달려요 · 코스는 매번 달라요", "Z로 통나무를 뛰어넘고, 상자의 아이템은 스페이스로 써요", "한 판 2분 · 먼저 도착하면 이겨요"]
         }
     }
     func plazaGameMenuRow(_ kind: PlazaGameKind) -> String { "\(plazaGameName(kind)) 열기" }
@@ -917,9 +917,11 @@ extension L {
     func plazaRaceLeft(seconds: Int) -> String { "\(seconds)초 남음" }
     func plazaRaceRankNow(_ rank: Int) -> String { "지금 \(rank)등" }
     func plazaRaceFinishRank(_ rank: Int) -> String { "\(rank)등!" }
-    var plazaRaceTeamHint: String { "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 아이템" }
-    /// The hint while holding an item: Z names it.
-    func plazaRaceItemHint(_ name: String) -> String { "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z \(name)" }
+    var plazaRaceTeamHint: String { "Z 점프 · 상자를 밟으면 아이템" }
+    /// The hint while holding an item: Space names it.
+    func plazaRaceItemHint(_ name: String) -> String { "Z 점프 · 스페이스 \(name)" }
+    /// The banner's tail after the user's name (drawn white): "이름 → 아이템!". `item` is the item's name.
+    func plazaRaceBannerTail(_ item: String) -> String { " → \(item)!" }
     func plazaRaceItemName(_ item: PlazaRaceItem) -> String {
         switch item {
         case .bigLog: "큰 통나무"

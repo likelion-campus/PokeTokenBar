@@ -226,6 +226,7 @@ struct PlazaRaceEffectArt {
 
     private let world: PlazaNode, camera: PlazaNode
     private var entries: [Entry] = []
+    private var names: [String: (name: String, color: PlazaColor)] = [:]
     private var clock: TimeInterval = 0
     /// A rival's bomb went off at this foot (tile units): the scene bursts the firework.
     var onBlast: ((CGPoint) -> Void)?
@@ -269,9 +270,12 @@ struct PlazaRaceEffectArt {
             gone.fx.detach()
         }
         entries = kept
+        names = Dictionary(rivals.map { ($0.id, ($0.nickname, $0.color)) }, uniquingKeysWith: { _, last in last })
     }
 
     func setFrames(_ id: String, _ frames: PlazaCharacterFrames) { actor(id)?.setFrames(frames) }
+    /// A rival's nickname and name colour as the last `set` told them (nil: it is not here).
+    func look(_ id: String) -> (name: String, color: PlazaColor)? { names[id] }
     func actor(_ id: String) -> PlazaActor? { entries.first { $0.id == id }?.actor }
     func stars(_ id: String) -> PlazaRaceStars? { entries.first { $0.id == id }?.stars }
     func effects(_ id: String) -> PlazaRaceEffects? { entries.first { $0.id == id }?.fx }

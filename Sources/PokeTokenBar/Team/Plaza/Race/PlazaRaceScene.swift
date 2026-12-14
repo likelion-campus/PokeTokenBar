@@ -55,9 +55,9 @@ extension PlazaRace {
     static let openedCrateAlpha: CGFloat = 0.35
     private var bag = PlazaRaceBag()
     var heldItem: PlazaRaceItem? { bag.held }
-    /// The last item anyone used, as my screen knows it: `by` nil is me, `at` is the scene's frame clock. Task 7 draws "who → what".
+    /// The last item anyone used, as my screen knows it: `by` nil is me, `at` is the scene's frame clock. The banner draws "who → what".
     private(set) var lastUse: (by: String?, item: PlazaRaceItem, at: TimeInterval)?
-    /// The notice the item key leaves when nobody is left to aim at, shown until `until` (the frame clock). Task 7 draws it.
+    /// The notice the item key leaves when nobody is left to aim at, shown until `until` (the frame clock) as the banner.
     var lastNotice: (text: String, until: TimeInterval)?
     static let noticeShown: TimeInterval = 1
     func giveItemForTesting(_ item: PlazaRaceItem) { bag.held = item }
@@ -66,6 +66,7 @@ extension PlazaRace {
     /// My member id: a signal is aimed at me only when it names it (team; solo has none).
     private let me: String
     private let myColor: PlazaColor
+    private let myName: String
     /// Team: the words and pictures of the HUD, the board over the course (if any) and what the texts said at the last frame.
     private var hud: PlazaRaceHUD?
     private var board: PlazaRaceBoard?
@@ -143,6 +144,7 @@ extension PlazaRace {
         self.mode = mode
         self.me = me
         myColor = color
+        myName = nickname
         self.course = course
         self.art = art
         self.stage = stage
@@ -641,12 +643,12 @@ extension PlazaRace {
     }
 
     /// Team: what the HUD says. `rank` is "지금 N등" (mine now); `finishRank` is mine among the finishers; `firstFinishMs` is this scene's own first
-    /// sight of a finish in my run's ms. A board shows with the dark cover before the countdown (and a final one at any time), and then
-    /// nothing else does.
+    /// sight of a finish in my run's ms. The final board shows over the course at any time, and then nothing else does. `banner` is who used
+    /// what (or the nobody-left notice) while it shows.
     static func teamTexts(ms: Int, finishedAt: Int?, finishRank: Int?, rank: Int, firstFinishMs: Int?, board: PlazaRaceBoard?,
-                          item: PlazaRaceItem? = nil) -> PlazaRaceHUDTexts {
+                          item: PlazaRaceItem? = nil, banner: PlazaRaceBanner? = nil) -> PlazaRaceHUDTexts {
         let l = L(.ko)
-        if let board, ms < -PlazaRace.countdown || board.isFinal { return PlazaRaceHUDTexts(board: board) }
+        if let board { return PlazaRaceHUDTexts(board: board) }
         let time: String
         if let first = firstFinishMs {
             let end = min(first + Int(PlazaRace.afterFirstFinish * 1000), Int(PlazaRace.roundSeconds * 1000))
@@ -655,9 +657,9 @@ extension PlazaRace {
             time = l.plazaRaceClock(time: clockText(max(ms, 0), tenths: false))
         }
         if let done = finishedAt {
-            return PlazaRaceHUDTexts(top: time, center: l.plazaRaceFinishRank(finishRank ?? rank), sub: clockText(done, tenths: true))
+            return PlazaRaceHUDTexts(top: time, center: l.plazaRaceFinishRank(finishRank ?? rank), sub: clockText(done, tenths: true), banner: banner)
         }
-        var texts = PlazaRaceHUDTexts(top: time, rank: l.plazaRaceRankNow(rank), hint: item.map { l.plazaRaceItemHint(l.plazaRaceItemName($0)) } ?? l.plazaRaceTeamHint)
+        var texts = PlazaRaceHUDTexts(top: time, rank: l.plazaRaceRankNow(rank), hint: item.map { l.plazaRaceItemHint(l.plazaRaceItemName($0)) } ?? l.plazaRaceTeamHint, banner: banner)
         if ms < 0 { texts.center = String((-ms + 999) / 1000) } else if ms < goShown { texts.center = l.plazaRaceGo }
         return texts
     }
@@ -673,6 +675,9 @@ extension PlazaRace {
     var shownTexts: (center: String?, top: String?, hint: String?) { (centerText.shown, topText.shown, hintText.shown) }
     /// Test hooks: where the team HUD put its texts, pills, bar and progress markers (camera space).
     var hudTextFrames: [CGRect] { hud?.textFrames ?? [] }
+    /// The banner's visible texts' frames and sprites (test hooks).
+    var bannerFrames: [CGRect] { hud?.bannerFrames ?? [] }
+    var bannerSprites: [PlazaSprite] { hud?.bannerSprites ?? [] }
     var hudPillFrames: [CGRect] { hud?.pillFrames ?? [] }
     var hudBarFrame: CGRect { hud?.barPillFrame ?? .zero }
     var progressMarkers: [String: CGRect] { hud?.markerFrames ?? [:] }
@@ -905,13 +910,26 @@ extension PlazaRace {
         }
     }
 
+    /// How long "who → what" shows; the nobody-left notice shows `noticeShown`. The newer of the two replaces the older.
+    static let bannerShown: TimeInterval = 2
+
+    private func currentBanner() -> PlazaRaceBanner? {
+        var shown: (at: TimeInterval, banner: PlazaRaceBanner)?
+        if let use = lastUse, clock < use.at + Self.bannerShown {
+            let who = use.by.map { rivals.look($0) } ?? (myName, myColor)
+            if let who { shown = (use.at, .used(name: who.name, color: who.color, item: use.item)) }
+        }
+        if let notice = lastNotice, clock < notice.until, notice.until - Self.noticeShown >= (shown?.at ?? -.infinity) { shown = (0, .nobody) }
+        return shown?.banner
+    }
+
     private func placeTeamHUD(ms: Int, s: CGFloat, backing: CGFloat, size: CGSize) {
         guard let hud else { return }
         let finish = runner.finishedAt
         let field = self.field
         guard case .team = mode else { return }
         hudTexts = Self.teamTexts(ms: ms, finishedAt: finish, finishRank: finish.map { field.finishRank(ms: $0) },
-                                  rank: field.rank(row: runner.tile.y), firstFinishMs: firstFinishMs, board: board, item: bag.held)
+                                  rank: field.rank(row: runner.tile.y), firstFinishMs: firstFinishMs, board: board, item: bag.held, banner: currentBanner())
         var rows = Dictionary(uniqueKeysWithValues: field.rivals.map { ($0.id, $0.finishMs == nil ? $0.tile.y : 0) })
         rows[me] = finish == nil ? runner.tile.y : 0
         hud.layout(hudTexts, view: viewRect, side: s, backing: backing, size: size, course: course, rows: rows, mine: me)

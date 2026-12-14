@@ -8,6 +8,13 @@ struct PlazaRaceHUDTexts: Equatable {
     var sub: String?
     var hint: String?
     var board: PlazaRaceBoard?
+    var banner: PlazaRaceBanner?
+}
+
+/// "Who used what" on every racer's screen, or the notice that nobody is left to aim at.
+enum PlazaRaceBanner: Equatable {
+    case used(name: String, color: PlazaColor, item: PlazaRaceItem)
+    case nobody
 }
 
 /// A text on the camera: its picture is drawn again only when the text or the scale changes. Wider than `maxWidth` it is shown smaller.
@@ -54,6 +61,7 @@ struct PlazaRaceHUDTexts: Equatable {
 
     private let top = CameraText(), rank = CameraText(), center = CameraText(), sub = CameraText(), hint = CameraText()
     private let barFinish = CameraText(), barStart = CameraText()
+    private let bannerName = CameraText(), bannerTail = CameraText()
     private let boardTexts = (0..<boardLines).map { _ in CameraText() }
     private let dim = PlazaSprite(), topPill = PlazaSprite(), rankPill = PlazaSprite(), hintPill = PlazaSprite(), barPill = PlazaSprite()
     private let track = PlazaSprite()
@@ -75,7 +83,7 @@ struct PlazaRaceHUDTexts: Equatable {
             sprite.isHidden = true
             camera.addChild(sprite)
         }
-        for text in [top, rank, center, sub, hint, barFinish, barStart] + boardTexts {
+        for text in [top, rank, center, sub, hint, barFinish, barStart, bannerName, bannerTail] + boardTexts {
             text.sprite.zPosition = Self.textZ
             camera.addChild(text.sprite)
         }
@@ -110,8 +118,10 @@ struct PlazaRaceHUDTexts: Equatable {
 
     /// The visible text sprites' frames and the pills' and the bar's, in camera space (test hooks).
     var textFrames: [CGRect] {
-        ([top, rank, center, sub, hint, barFinish, barStart] + boardTexts).filter { !$0.sprite.isHidden }.map { Self.frame($0.sprite) }
+        ([top, rank, center, sub, hint, barFinish, barStart, bannerName, bannerTail] + boardTexts).filter { !$0.sprite.isHidden }.map { Self.frame($0.sprite) }
     }
+    var bannerSprites: [PlazaSprite] { [bannerName.sprite, bannerTail.sprite] }
+    var bannerFrames: [CGRect] { [bannerName, bannerTail].filter { !$0.sprite.isHidden }.map { Self.frame($0.sprite) } }
     var pillFrames: [CGRect] { [topPill, rankPill, hintPill].filter { !$0.isHidden }.map(Self.frame) }
     var barPillFrame: CGRect { barPill.isHidden ? .zero : barFrame }
 
@@ -153,7 +163,7 @@ struct PlazaRaceHUDTexts: Equatable {
         canvas = size
         scale = backing * s / 32
         let white = PlazaColor(hex: 0xFFFFFF), gold = PlazaColor(hex: 0xFFE14D)
-        let allTexts = [top, rank, center, sub, hint, barFinish, barStart]
+        let allTexts = [top, rank, center, sub, hint, barFinish, barStart, bannerName, bannerTail]
 
         if let board = texts.board {
             for sprite in [topPill, rankPill, hintPill, barPill, track] + ticks + markers.values.map(\.sprite) { sprite.isHidden = true }
@@ -186,7 +196,32 @@ struct PlazaRaceHUDTexts: Equatable {
         show(sub, texts.sub, white, at: CGPoint(x: r.midX, y: r.midY + 0.5 * s))
         show(hint, texts.hint, white, at: CGPoint(x: r.midX, y: r.minY + 0.7 * s), maxWidth: r.width - 4.2 * s)   // never reaches the bar: its edge 1.75 tiles in, the pill 0.3 more
         pill(hintPill, around: hint, side: s)
+        layoutBanner(texts.banner, view: r, side: s)
         layoutBar(view: r, side: s, course: course, rows: rows, mine: mine)
+    }
+
+    /// Under the top pill: the name in its colour, then the white tail, side by side and centred; wider than the view minus the bar, both shrink.
+    private func layoutBanner(_ banner: PlazaRaceBanner?, view r: CGRect, side s: CGFloat) {
+        let white = PlazaColor(hex: 0xFFFFFF)
+        let y = r.maxY - 1.9 * s
+        switch banner {
+        case nil:
+            bannerName.show(nil, color: white, scale: scale, backing: backing)
+            bannerTail.show(nil, color: white, scale: scale, backing: backing)
+        case .nobody?:
+            bannerTail.show(nil, color: white, scale: scale, backing: backing)
+            show(bannerName, L(.ko).plazaRaceNobodyLeft, white, at: CGPoint(x: r.midX, y: y), maxWidth: r.width - 4.2 * s)
+        case .used(let name, let color, let item)?:
+            let l = L(.ko), limit = r.width - 4.2 * s
+            bannerName.show(name, color: color, scale: scale, backing: backing)
+            bannerTail.show(l.plazaRaceBannerTail(l.plazaRaceItemName(item)), color: white, scale: scale, backing: backing)
+            let natural = bannerName.sprite.size.width + bannerTail.sprite.size.width
+            let k = natural > limit && natural > 0 ? limit / natural : 1
+            let nameW = bannerName.sprite.size.width * k, tailW = bannerTail.sprite.size.width * k
+            let left = r.midX - (nameW + tailW) / 2
+            show(bannerName, name, color, at: CGPoint(x: left + nameW / 2, y: y), maxWidth: nameW)
+            show(bannerTail, l.plazaRaceBannerTail(l.plazaRaceItemName(item)), white, at: CGPoint(x: left + nameW + tailW / 2, y: y), maxWidth: tailW)
+        }
     }
 
     /// The bar stands in the left forest margin: 도착 at its top, 출발 at its bottom, the track and its ticks between. A runner's marker

@@ -226,7 +226,7 @@ final class PlazaGameControllerTests: XCTestCase {
         XCTAssertEqual(w.b.session.members[w.me.id]?.game, w.c.gameState, "the teammate's Mac got it")
         let rules = [L(.ko).plazaGameRules(.race)[0], L(.ko).plazaGameRules(.race)[1], L(.ko).plazaGameRules(.race)[2]]
         XCTAssertEqual(rules, ["장애물을 피해 위로 달려요 · 코스는 매번 달라요",
-                               "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 아이템",
+                               "Z로 통나무를 뛰어넘고, 상자의 아이템은 스페이스로 써요",
                                "한 판 2분 · 먼저 도착하면 이겨요"])
         XCTAssertEqual(Array(w.c.gameCard?.lines.prefix(3) ?? []), rules, "the three rule lines are on the card")
         await sync(w)

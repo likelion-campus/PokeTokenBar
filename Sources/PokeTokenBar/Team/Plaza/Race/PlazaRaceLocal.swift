@@ -7,11 +7,11 @@ enum PlazaRacePhase: Equatable, Sendable {
     case over
 }
 
-/// What one machine remembers about an obstacle race and never sends: when it first saw the lock, each count of scored rounds, the first finish
+/// What one machine remembers about an obstacle race and never sends: when it first saw the lock, when it first saw the round scored (the count is 0 or 1), the first finish
 /// of the round in play and the end (all on its own clock), and my own run. A pure value: no stamp from another machine is in it.
 struct PlazaRaceLocal: Equatable, Sendable {
     var game: String
-    /// My first sight of the lock and of each count of scored rounds (the lock for none), and of a finish in the round in play.
+    /// My first sight of the lock and of the scored round (the lock until then), and of a finish in the round in play.
     var lockSeen: Double?, scored: Int?, roundSeen: Double?
     var finishSeen: Double?
     var endSeen: Double?, hostAbsentSince: Double?, lackSince: Double?
