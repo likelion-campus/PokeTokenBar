@@ -280,6 +280,86 @@ extension WindowsSelftest {
               + "\(countWhileOpen) -> \(afterClose) (expected +1)")
     }
 
+    /// plaza.flagShot / plaza.flagKeys / plaza.flagEnd: the solo flag game on the real plaza window (seed 7; the caller and the bots wear a FIXTURE colour block, nothing is loaded
+    /// or sent). `flagShot` (CI and PC) waits for the first flag to be up, draws and writes `plaza-flag-game.png`. `flagKeys` (CI only: real input) taps ← for blue and → for
+    /// white through round 0's flags: they are pressed and recorded, and my walker does not walk. `flagEnd` (CI and PC) ends the game and asks whether the camera, the keys and
+    /// the zoom are back and the plaza draws; on CI a ← tap then turns my walker, so the keys are back with the plaza. The game is ended on every way out.
+    @MainActor static func plazaFlagChecks(_ r: Recorder, _ c: PlazaWindowController, _ shell: WinPlazaWindow, _ hwnd: HWND) async {
+        guard let router = shell.input, let scene = c.scene else {
+            r.add("plaza.flagShot", false, "the window has no input router or no scene")
+            return
+        }
+        defer { c.endFlagGame() }
+        router.forwardToStage = true
+        if onCI {
+            forceForeground(hwnd)
+            _ = SetFocus(hwnd)
+        }
+        func blockFrames(_ colour: PlazaRGBA) -> PlazaCharacterFrames {   // FIXTURE: as plazaRaceCourseChecks'
+            var block = PlazaBitmap(width: 28, height: 32)
+            for y in 2..<30 { for x in 3..<25 { block[x, y] = colour } }
+            return PlazaCharacterFrames(front: [PlazaFrame(image: PlazaImage(bitmap: block), delay: 0.2)],
+                                        back: [PlazaFrame(image: PlazaImage(bitmap: block), delay: 0.2)])
+        }
+        let zoomBefore = scene.zoom
+        c.startFlagSolo(seed: 7, pictures: blockFrames(PlazaRGBA(r: 90, g: 130, b: 220, a: 255)))
+        guard let play = c.flagPlay else {
+            r.add("plaza.flagShot", false, "the solo flag game did not start (no tile sheet, an egg, or another game)")
+            r.add("plaza.flagKeys", false, "no flag game")
+            r.add("plaza.flagEnd", false, "no flag game")
+            return
+        }
+        let round = play.rounds[0]
+        let shownAt = round.showAt + round.up / 2
+        _ = await waitUntil(timeout: Double(PlazaFlag.countdown + shownAt) / 1000 + 5) { play.gameMilliseconds >= shownAt }
+        let presents0 = shell.stats.presents
+        await pumpFor(0.2)
+        let shown = play.show.shown(seat: nil)
+        let presents = shell.stats.presents - presents0
+        shell.drawForTesting()
+        var written = false
+        if let rgba = shell.frameRGBAForTesting(), let ws = shell.surfaceForTesting?.windowStats {
+            written = writeFrame(rgba, Int(ws.bufferWidth), Int(ws.bufferHeight), "plaza-flag-game.png") == 0
+        }
+        let expectedZoom = PlazaFlagLayout.view(players: 8, viewport: scene.size).zoom
+        r.add("plaza.flagShot", c.flagPlay != nil && scene.keyFilter != nil && scene.zoom == expectedZoom && presents > 0 && written,
+              "game ms \(play.gameMilliseconds), the caller shows \(String(describing: shown)) (round 0 flag 0 is \(round.flags[0])), play \(c.flagPlay != nil), "
+              + "key filter \(scene.keyFilter != nil), zoom \(scene.zoom) (expected \(expectedZoom), was \(zoomBefore)), presents +\(presents) in 0.2 s, "
+              + "plaza-flag-game.png written \(written) (FIXTURE colour blocks as the caller and the bots)")
+
+        if onCI {
+            let tile = scene.walker.tile
+            _ = await waitUntil(timeout: Double(round.inputAt + 100) / 1000 + 5) { play.gameMilliseconds >= round.inputAt + 100 }
+            for side in round.flags {
+                await tap(side == .blue ? PlazaKeyCode.left : PlazaKeyCode.right, hold: 0.05)
+                await pumpFor(0.15)
+            }
+            let pressed = play.runs[PlazaFlagPlay.soloSeat]?.presses[0].map(\.side) ?? []
+            let after = scene.walker.tile
+            r.add("plaza.flagKeys", pressed == round.flags && after == tile,
+                  "round 0 asks \(round.flags.map(\.rawValue)), pressed and recorded \(pressed.map(\.rawValue)), my tile \(tileText(tile)) -> \(tileText(after)) (expected unchanged)")
+        } else {
+            r.add("plaza.flagKeys", true, "skipped: real keys are injected on CI only")
+        }
+
+        c.endFlagGame()
+        let presents1 = shell.stats.presents
+        await pumpFor(0.3)
+        let back = c.flagPlay == nil && scene.keyFilter == nil && scene.onFrame == nil && scene.cameraFocus == nil && scene.zoom == zoomBefore
+        var turned = true
+        var turnText = "the ← tap is CI only"
+        if onCI {
+            await tap(PlazaKeyCode.left, hold: 0.05)
+            await pumpFor(0.2)
+            turned = scene.walker.facing == .left
+            turnText = "a ← tap turns my walker to \(scene.walker.facing) (expected left)"
+        }
+        let drawn = shell.stats.presents - presents1
+        r.add("plaza.flagEnd", back && turned && drawn > 0,
+              "play ended \(c.flagPlay == nil), key filter \(scene.keyFilter == nil ? "nil" : "set"), onFrame \(scene.onFrame == nil ? "nil" : "set"), camera focus "
+              + "\(scene.cameraFocus == nil ? "nil" : "set"), zoom \(scene.zoom) (expected \(zoomBefore)), \(turnText), presents +\(drawn) (expected > 0)")
+    }
+
     /// Holds the fixture race weakly, so `plaza.raceEnd` can ask whether its scene was released.
     private final class WeakRace { weak var race: PlazaRaceScene? }
 

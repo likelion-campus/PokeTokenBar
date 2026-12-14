@@ -3129,7 +3129,8 @@ import Observation
     }
 
     /// Hidden dev start (--flags-solo): me in seat 3 against seven bots.
-    func startFlagSolo(seed: UInt64 = .random(in: .min ... .max)) {
+    /// `pictures` nil: load Mr. Mime and the bots' species. Given: the caller and every bot wear it and nothing is loaded (the Windows selftest's FIXTURE blocks, R10).
+    func startFlagSolo(seed: UInt64 = .random(in: .min ... .max), pictures: PlazaCharacterFrames? = nil) {
         guard let scene else { AppLog.write("plaza flags: no plaza, no game"); return }
         guard flagPlay == nil, !isRacing else { AppLog.write("plaza flags: a game or a race is already running"); return }
         guard subject().speciesID != nil else { AppLog.write("plaza flags: an egg cannot play"); return }
@@ -3141,12 +3142,12 @@ import Observation
         }
         let play = PlazaFlagPlay.solo(seed: seed, me: (id: memberID(), name: nickname()), scene: scene, art: art,
                                       uptime: uptime, reduceMotion: PlatformPlaza.reduceMotion())
-        presentFlagPlay(play, zero: nil)
+        presentFlagPlay(play, zero: nil, pictures: pictures)
     }
 
     /// The one place a play takes the plaza (solo, team player, watcher): the start chores, the hooks, the seat and the pictures.
     /// A team play's `teamFlagGame` is set by the caller before this, so that the seat reaches teammates.
-    private func presentFlagPlay(_ play: PlazaFlagPlay, zero: TimeInterval?) {
+    private func presentFlagPlay(_ play: PlazaFlagPlay, zero: TimeInterval?, pictures: PlazaCharacterFrames? = nil) {
         guard let scene else { return }
         if play.isPlayer {   // a watcher keeps whatever it was doing: its plaza, its keys and its photo
             groupPhoto?.task.cancel()
@@ -3164,7 +3165,12 @@ import Observation
         play.onFinished = { [weak self] in self?.endFlagGame() }
         play.start(zero: zero)
         refreshHint()
-        play.loadPictures(with: loader)
+        if let pictures {
+            play.show.setCallerFrames(pictures)
+            for seat in play.seats { if case .bot(let actor, _) = seat.kind { actor.setFrames(pictures) } }
+        } else {
+            play.loadPictures(with: loader)
+        }
     }
 
     func endFlagGame() {

@@ -291,6 +291,8 @@ extension WindowsSelftest {
         await plazaAuctionKeysCheck(r, c, shell, hwnd)
         // plaza.raceShot / raceKeys / raceItemShot / raceEnd: a fixture team race on the stage (the course capture; arrows, C, V, Space and Z with real input on CI; a rival's item).
         await plazaRaceChecks(r, c, shell, hwnd)
+        // plaza.flagShot / flagKeys / flagEnd: the solo flag game with FIXTURE pictures (the campfire capture; ← and → with real input on CI; zoom and keys back after the end).
+        await plazaFlagChecks(r, c, shell, hwnd)
         // plaza.chat* / plaza.imeChar: Task 11's chat line (the native field, the IME path, focus moves, the tray menu).
         let afterChat = await plazaChatChecks(r, c, shell, hwnd, app: app)
         scene = nil   // the selftest's own reference: the close check below asks whether the controller let go of it

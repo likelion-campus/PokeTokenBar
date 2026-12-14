@@ -9,15 +9,21 @@ import XCTest
     func open() { isOpen = true; waiting.forEach { $0.resume() }; waiting = [] }
 }
 
+/// The species a fetcher was asked for.
+@MainActor private final class AskedSpecies { var ids: Set<Int> = [] }
+
 private struct FlagPictureFetcher: PlazaSpriteFetching {
     var missing: Set<Int> = []
     var gate: PictureGate?
+    var asked: AskedSpecies?
     private func image() -> PlazaImage { characterTestImage(width: 20, height: 30, opaque: [(2, 2), (17, 27)]) }
     func animated(speciesID: Int, shiny: Bool, form: PokemonForm?, back: Bool) async -> [(image: PlazaImage, delay: TimeInterval)] {
+        asked?.ids.insert(speciesID)
         await gate?.wait()
         return missing.contains(speciesID) ? [] : [(image(), 0.1)]
     }
     func still(speciesID: Int, shiny: Bool, form: PokemonForm?, back: Bool) async -> PlazaImage? {
+        asked?.ids.insert(speciesID)
         await gate?.wait()
         return missing.contains(speciesID) ? nil : image()
     }
@@ -161,6 +167,56 @@ final class PlazaFlagControllerTests: XCTestCase {
         let bots = play.seats.indices.filter { $0 != play.me }
         XCTAssertEqual(bots.count, 7)
         for i in bots { XCTAssertGreaterThan(try XCTUnwrap(play.show.actor(i)).fullSpriteHeight, 0, play.seats[i].name) }
+    }
+
+    /// The Windows selftest's sequence (`plazaFlagChecks`): given pictures, the capture, the arrows, the end.
+    func testTheSelftestSequenceRunsTheSoloTryWithGivenPictures() async throws {
+        let asked = AskedSpecies()
+        let me = node("나", id: "m-me"), b = node("가", id: "a-host")
+        let c = controller(session: me.session, id: me.id, fetcher: FlagPictureFetcher(asked: asked))
+        c.prepareScene()
+        hub.connect(me.transport, to: b.transport)
+        await settle()
+        let scene = try XCTUnwrap(c.scene)
+        let block = characterFrames()
+        let zoomBefore = scene.zoom
+
+        // 1. Start: every picture is the given one; the caller holds up flags[0].
+        gameStart = up
+        c.startFlagSolo(seed: 7, pictures: block)
+        await settle()
+        let play = try XCTUnwrap(c.flagPlay)
+        let round = play.rounds[0]
+        let sentBefore = me.transport.sent.count
+        drive(c) { play.gameMilliseconds >= round.showAt + round.up / 2 }
+        XCTAssertEqual(play.show.shown(seat: nil), round.flags[0])
+        XCTAssertGreaterThan(play.show.caller.fullSpriteHeight, 0)
+        for i in play.seats.indices where i != play.me { XCTAssertGreaterThan(try XCTUnwrap(play.show.actor(i)).fullSpriteHeight, 0, play.seats[i].name) }
+        XCTAssertTrue(asked.ids.isDisjoint(with: [122, 4, 7, 94, 133, 1, 39]), "the loader was never asked for the caller or the bots: \(asked.ids)")
+
+        // 2. Arrows: blue is ←, white is →; they press and do not walk.
+        let tile = scene.walker.tile
+        drive(c, from: play.gameMilliseconds) { play.gameMilliseconds >= round.inputAt + 100 }
+        for side in round.flags {
+            key(side == .blue ? PlazaKeyCode.left : PlazaKeyCode.right, c)
+            at(c, play.gameMilliseconds + 150)
+        }
+        XCTAssertEqual(play.runs[PlazaFlagPlay.soloSeat]?.presses[0].map(\.side), round.flags)
+        XCTAssertEqual(scene.walker.tile, tile)
+        XCTAssertEqual(me.transport.sent.count, sentBefore, "nothing was sent")
+
+        // 3. End: the plaza has its camera, keys and zoom back.
+        c.endFlagGame()
+        XCTAssertNil(c.flagPlay)
+        XCTAssertNil(scene.keyFilter)
+        XCTAssertNil(scene.onFrame)
+        XCTAssertNil(scene.cameraFocus)
+        XCTAssertEqual(scene.zoom, zoomBefore)
+    }
+
+    private func characterFrames() -> PlazaCharacterFrames {
+        let frame = PlazaFrame(image: characterTestImage(width: 20, height: 30, opaque: [(2, 2), (17, 27)]), delay: 0.2)
+        return PlazaCharacterFrames(front: [frame], back: [frame])
     }
 
     func testWithoutMrMimeTheGameStillRuns() async throws {
