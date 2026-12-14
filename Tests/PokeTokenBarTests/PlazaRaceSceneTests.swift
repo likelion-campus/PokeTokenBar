@@ -3050,8 +3050,6 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertLessThanOrEqual(most, before + 2, "only the two bomb nodes come and go")
     }
 
-    /// A presence that has not caught up (it still says the pre-gather tile) never walks the rival back from the landing; once it says another
-    /// tile, the rival follows it (spec §5.6).
     /// A bomb that has not gone off when its runner finishes (or its window hides) just vanishes on my screen: no blast, no spin, no burst
     /// (rework spec §5.3).
     func testABombOnARivalWhoFinishesOrGoesAwayBeforeTheFuseNeverBlasts() async throws {
@@ -3211,6 +3209,8 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertTrue(r.scene.runner.isStunned(at: 132), "a sender not on my screen is judged by the tile the signal carries")
     }
 
+    /// A presence that has not caught up (it still says the pre-gather tile) never walks the rival back from the landing; once it says another
+    /// tile, the rival follows it (spec §5.6).
     func testAStalePresenceNeverWalksAGatheredRivalBackAndAFreshOneIsFollowed() async throws {
         let (r, step) = try threeRacers()
         let user = TilePoint(x: 6, y: r.scene.runner.tile.y - 6)
