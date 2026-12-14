@@ -34,7 +34,6 @@ final class PlazaRaceEngineTests: XCTestCase {
             engines = Dictionary(uniqueKeysWithValues: ids.map { id in
                 var e = PlazaGameEngine(me: id)
                 e.makeSeed = { seed }
-                e.racesUnlocked = true
                 return (id, e)
             })
             self.skew = skew

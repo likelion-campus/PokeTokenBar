@@ -428,8 +428,6 @@ struct PlazaGameEngine {
     var drawPlayers: ([String], UInt64) -> [String] = PlazaGame.drawn
     /// A chip pass game I lock as its host deals every seat a hidden card (`PlazaChipState.hidden`). Tests of the rules without them clear it.
     var dealsHiddenCards = true
-    /// The hidden obstacle race can be joined (`--race-unlock`). Without it the race's invitation says to update.
-    var racesUnlocked = false
     /// Draws my word when my turn to draw comes (given the words already used in this game). Tests replace it.
     var drawWord: (_ used: Set<String>) -> String = { PlazaDraw.pickWord(excluding: $0, roll: UInt64.random(in: .min ... .max)) }
 
@@ -439,8 +437,7 @@ struct PlazaGameEngine {
 
     /// The invitation's kind, when this build can be joined in it; nil for a kind it does not know (the invitation says to update).
     func joinableKind(_ raw: String) -> PlazaGameKind? {
-        guard let kind = PlazaGameKind(rawValue: raw), kind != .race || racesUnlocked else { return nil }
-        return kind
+        PlazaGameKind(rawValue: raw)
     }
 
     var isHost: Bool { state?.host == me }

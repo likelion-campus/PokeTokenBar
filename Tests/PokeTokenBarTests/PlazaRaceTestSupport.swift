@@ -17,6 +17,15 @@ enum PlazaRaceTestCourses {
         return c
     }
 
+    /// `iceTrap()` plus a rock at (5, y - 1): the pocket (0, y), (5, y), (9, y) can no longer be entered from above (column 5 stops
+    /// at y - 2) or from below ((5, y + 1) is a rock), so no voluntary move from the start reaches it. A ball, a tackle or a rival
+    /// that stops a slide on row y still can.
+    static func iceHiddenPocket() -> PlazaRaceCourse {
+        var c = iceTrap()
+        c.rocks.insert(TilePoint(x: 5, y: iceTrapRow(c) - 1))
+        return c
+    }
+
     /// The row `iceTrap`'s pocket lies on.
     static func iceTrapRow(_ c: PlazaRaceCourse) -> Int { c.sections[2].rows.lowerBound + 6 }
 }

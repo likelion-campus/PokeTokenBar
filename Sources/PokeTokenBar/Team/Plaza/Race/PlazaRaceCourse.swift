@@ -53,14 +53,14 @@ struct PlazaRaceCourse: Equatable, Sendable {
         var g = PlazaSplitMix64(seed: seed ^ (UInt64(truncatingIfNeeded: round) &* 0x9E37_79B9_7F4A_7C15) ^ 0x5241_4345)
         var floors: [Floor] = []
         for _ in 0..<PlazaRace.maxTries {
-            let c = generate(&g)
-            if c.isRunnable { return c }
+            let (c, built) = generate(&g)
+            if built, c.isRunnable { return c }
             floors = c.sections.map(\.floor)
         }
         return bare(floors: floors)
     }
 
-    private static func draw(_ n: Int, _ g: inout PlazaSplitMix64) -> Int { Int(g.next() % UInt64(n)) }
+    static func draw(_ n: Int, _ g: inout PlazaSplitMix64) -> Int { Int(g.next() % UInt64(n)) }
 
     /// `count` distinct values of 0..<total.
     private static func distinct(_ count: Int, of total: Int, _ g: inout PlazaSplitMix64) -> [Int] {
@@ -69,18 +69,21 @@ struct PlazaRaceCourse: Equatable, Sendable {
         return Array(pool.prefix(count))
     }
 
-    private static func generate(_ g: inout PlazaSplitMix64) -> PlazaRaceCourse {
+    /// `built` is false when an ice section's maze ran out of budget: that try is lost like an unrunnable course.
+    private static func generate(_ g: inout PlazaSplitMix64) -> (course: PlazaRaceCourse, built: Bool) {
         let order = distinct(Floor.allCases.count, of: Floor.allCases.count, &g)
         var c = layout(floors: order.prefix(PlazaRace.sections).map { Floor.allCases[$0] }) { rows in
             let p = distinct(2, of: 3, &g).map { [1, 5, 9][$0] }
             return Bridge(rows: rows, wood: p[0] + 1, stone: p[1])
         }
-        for i in c.sections.indices where c.sections[i].floor != .water { c.fill(section: i, &g) }
-        return c
+        var built = true
+        for i in c.sections.indices where c.sections[i].floor != .water { built = c.fill(section: i, &g) && built }
+        return (c, built)
     }
 
     /// Picks the section's two obstacles and puts them on its four slots (rows +1, +4, +7, +10).
-    private mutating func fill(section i: Int, _ g: inout PlazaSplitMix64) {
+    /// An ice section's rocks come from the maze afterwards; false when the maze could not be built.
+    private mutating func fill(section i: Int, _ g: inout PlazaSplitMix64) -> Bool {
         let r = sections[i].rows, list = Self.allowed[sections[i].floor]!
         let pair = sections[i].floor == .ice ? [0, 1] : Self.distinct(2, of: list.count, &g)
         let kinds = pair.map { list[$0] }
@@ -107,7 +110,7 @@ struct PlazaRaceCourse: Equatable, Sendable {
                 let a = Self.draw(6, &g), b = 7 + Self.draw(6, &g)
                 for x in 0..<PlazaRace.columns where ![a, a + 1, b, b + 1].contains(x) { hedges.insert(TilePoint(x: x, y: y)) }
             case .rock:
-                placeRocks(rows: [y, y + 1], &g)
+                if sections[i].floor != .ice { placeRocks(rows: [y, y + 1], &g) }
             case .pit:
                 for lane in Self.distinct(2 + Self.draw(3, &g), of: 7, &g) {
                     for dy in 0...1 { for dx in 0...1 { pits.insert(TilePoint(x: 2 * lane + dx, y: y + dy)) } }
@@ -123,7 +126,10 @@ struct PlazaRaceCourse: Equatable, Sendable {
                 break
             }
         }
-        if sections[i].floor == .ice { placeRocks(rows: [r.lowerBound + 12], &g) }
+        guard sections[i].floor == .ice else { return true }
+        guard let maze = PlazaRaceIceMaze.rocks(rows: r, cannons: cannons.map(\.tile).filter { r.contains($0.y) }, &g) else { return false }
+        rocks.formUnion(maze)
+        return true
     }
 
     /// 2–4 rocks in distinct columns, each on one of `rows`.

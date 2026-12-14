@@ -280,6 +280,130 @@ extension WindowsSelftest {
               + "\(countWhileOpen) -> \(afterClose) (expected +1)")
     }
 
+    /// Holds the fixture race weakly, so `plaza.raceEnd` can ask whether its scene was released.
+    private final class WeakRace { weak var race: PlazaRaceScene? }
+
+    /// plaza.raceShot / plaza.raceKeys / plaza.raceEnd: a FIXTURE team race on the real plaza window's stage (`startRaceFixtureForTesting`: no game behind it,
+    /// nothing sent; every runner a FIXTURE colour block). `raceShot` draws and writes the course (CI and PC). `raceKeys` (CI only: real input) holds the four
+    /// arrows (each moves at least a tile and stops when released), then C (a tap and a 0.9 s hold), V, Space and Z with an item, and the race's own signals are
+    /// recorded. `raceEnd` ends the race and asks whether its scene is released and the plaza has its stage back and draws. The race is ended on every way out.
+    @MainActor static func plazaRaceChecks(_ r: Recorder, _ c: PlazaWindowController, _ shell: WinPlazaWindow, _ hwnd: HWND) async {
+        guard let router = shell.input else {
+            r.add("plaza.raceShot", false, "the window has no input router")
+            return
+        }
+        defer { c.endRace() }
+        router.forwardToStage = true
+        if onCI {
+            forceForeground(hwnd)
+            _ = SetFocus(hwnd)
+        }
+        let held = WeakRace()
+        if await plazaRaceCourseChecks(r, c, shell, held) {
+            c.endRace()
+            let presents0 = shell.stats.presents
+            await pumpFor(0.3)
+            let racing = c.isRacing, stageBack = c.scene?.stage.delegate === c.scene, presents = shell.stats.presents - presents0
+            let released = held.race == nil
+            r.add("plaza.raceEnd", !racing && stageBack && released && presents > 0,
+                  "racing \(racing) (expected false), the stage's delegate is the plaza's scene \(stageBack), the race's scene is released \(released), "
+                  + "presents +\(presents) in 0.3 s (expected > 0)")
+        } else {
+            r.add("plaza.raceEnd", false, "no fixture race to end")
+        }
+    }
+
+    /// The race on the stage for `plaza.raceShot` and `plaza.raceKeys`; false when it never started. Its strong references end with this call.
+    @MainActor private static func plazaRaceCourseChecks(_ r: Recorder, _ c: PlazaWindowController, _ shell: WinPlazaWindow, _ held: WeakRace) async -> Bool {
+        func blockFrames(_ colour: PlazaRGBA) -> PlazaCharacterFrames {   // FIXTURE: as `shoot`'s
+            var block = PlazaBitmap(width: 28, height: 32)
+            for y in 2..<30 { for x in 3..<25 { block[x, y] = colour } }
+            return PlazaCharacterFrames(front: [PlazaFrame(image: PlazaImage(bitmap: block), delay: 0.2)],
+                                        back: [PlazaFrame(image: PlazaImage(bitmap: block), delay: 0.2)])
+        }
+        let seed: UInt64 = 7
+        let startRow = PlazaRaceCourse.make(seed: seed, round: 1).startRow
+        func startTile(_ seat: Int, ahead: Int) -> TilePoint {
+            let t = PlazaRace.startTile(seat: seat, of: 4, row: startRow)
+            return TilePoint(x: t.x, y: t.y - ahead)
+        }
+        func rival(_ i: Int, _ tile: TilePoint, stunned: Bool = false) -> PlazaRaceRival {
+            PlazaRaceRival(id: "fixture-\(i)", seat: i, nickname: "Fixture \(i)", color: PlazaColor(hex: 0xFF8A80),
+                           run: PlazaRaceRun(game: PlazaWindowController.raceFixtureGame, round: 1, tile: tile, facing: .up, stunned: stunned ? true : nil))
+        }
+        c.startRaceFixtureForTesting(seed: seed, rivals: [rival(1, startTile(1, ahead: 0)), rival(2, startTile(2, ahead: 2), stunned: true),
+                                                          rival(3, startTile(3, ahead: 4))])
+        guard let race = c.raceScene else {
+            r.add("plaza.raceShot", false, "the fixture race did not start (no scene or tile sheet)")
+            r.add("plaza.raceKeys", false, "no fixture race")
+            return false
+        }
+        held.race = race
+        race.giveItemForTesting(.sprint)
+        race.setCharacter(blockFrames(PlazaRGBA(r: 200, g: 80, b: 80, a: 255)))
+        let colours = [PlazaRGBA(r: 90, g: 130, b: 220, a: 255), PlazaRGBA(r: 90, g: 190, b: 120, a: 255), PlazaRGBA(r: 220, g: 190, b: 80, a: 255)]
+        for i in 1...3 { race.setRivalFrames("fixture-\(i)", blockFrames(colours[i - 1])) }
+        let presents0 = shell.stats.presents, updates0 = race.updateCount
+        await pumpFor(0.6)
+        let presents = shell.stats.presents - presents0, updates = race.updateCount - updates0
+        shell.drawForTesting()
+        var written = false
+        if let rgba = shell.frameRGBAForTesting(), let ws = shell.surfaceForTesting?.windowStats {
+            written = writeFrame(rgba, Int(ws.bufferWidth), Int(ws.bufferHeight), "plaza-obstacle-race.png") == 0
+        }
+        let atStage = c.scene?.stage.delegate === race
+        r.add("plaza.raceShot", c.isRacing && atStage && presents > 0 && updates > 0 && written,
+              "racing \(c.isRacing), the stage's delegate is the race \(atStage), presents +\(presents) and race updates +\(updates) in 0.6 s, "
+              + "plaza-obstacle-race.png written \(written) (FIXTURE colour blocks named Fixture 1..3, me with a sprint item)")
+
+        guard onCI else {
+            r.add("plaza.raceKeys", true, "skipped: real keys are injected on CI only; the PC checklist has the arrows, C, V, Space and Z on the course")
+            return true
+        }
+        // The arrows, with the rivals ten rows ahead of me.
+        let ahead = race.runner.tile.y - 10
+        race.setRivals((1...3).map { rival($0, TilePoint(x: 2 + 4 * ($0 - 1), y: ahead)) })
+        await pumpFor(0.3)
+        var arrowsOK = true
+        var arrowLog: [String] = []
+        for (code, name, dx, dy) in [(PlazaKeyCode.up, "up", 0, -1), (PlazaKeyCode.down, "down", 0, 1),
+                                     (PlazaKeyCode.left, "left", -1, 0), (PlazaKeyCode.right, "right", 1, 0)] {
+            let from = race.runner.tile
+            await tap(code, hold: 0.3)   // returns 0.04 s after the release
+            let moved = race.runner.tile
+            await pumpFor(0.21)
+            let stopped = race.runner.tile
+            await pumpFor(0.4)
+            let later = race.runner.tile
+            let ok = (moved.x - from.x) * dx + (moved.y - from.y) * dy >= 1 && later == stopped
+            arrowsOK = arrowsOK && ok
+            arrowLog.append("\(name) \(tileText(from)) -> \(tileText(moved)), stopped \(tileText(stopped)) -> \(tileText(later)) \(ok ? "ok" : "FAIL")")
+        }
+        // C, V, Space and Z, with Fixture 1 on the tile to my right.
+        let me = race.runner.tile
+        race.setRivals([rival(1, TilePoint(x: me.x + 1, y: me.y)), rival(2, TilePoint(x: 0, y: me.y - 10)), rival(3, TilePoint(x: 13, y: me.y - 10))])
+        await pumpFor(1.5)
+        var actions: [PlazaRaceSignal.Action] = []
+        race.onSignal = { actions.append($0.action) }
+        await tap(PlazaKeyCode.c)
+        await pumpFor(0.4)
+        await tap(PlazaKeyCode.c, hold: 0.9)
+        await pumpFor(0.4)
+        await tap(PlazaKeyCode.v)
+        await pumpFor(0.4)
+        await tap(PlazaKeyCode.space)
+        await pumpFor(0.4)
+        race.giveItemForTesting(.roll)
+        await tap(PlazaKeyCode.z)
+        await pumpFor(0.4)
+        let expected: [PlazaRaceSignal.Action] = [.tackle, .tackle, .hit, .overtake, .roll]
+        r.add("plaza.raceKeys", arrowsOK && actions == expected && race.heldItem == nil,
+              "arrows (0.3 s hold, tiles before -> after, then while stopped): " + arrowLog.joined(separator: "; ")
+              + "; recorded actions \(actions.map(\.rawValue)) (expected \(expected.map(\.rawValue))), item left \(String(describing: race.heldItem)) (expected nil), "
+              + "Fixture 1 beside me at \(tileText(me))")
+        return true
+    }
+
     /// plaza.keys, plaza.repeat, plaza.walk, plaza.altAlone, plaza.altGr, plaza.resignReleasesKeys, plaza.imeOff, plaza.click.
     @MainActor static func plazaInputChecks(_ r: Recorder, _ shell: WinPlazaWindow, _ hwnd: HWND, scene: PlazaScene) async {
         guard let router = shell.input else {

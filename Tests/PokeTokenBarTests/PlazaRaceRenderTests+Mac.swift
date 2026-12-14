@@ -96,4 +96,74 @@ final class PlazaRaceRenderTests: XCTestCase {
         XCTAssertTrue(CGImageDestinationFinalize(dest))
         print("race courses: seeds \(seeds()) -> \(url.path)")
     }
+
+    // MARK: the screenshot (TEAM.md)
+
+    /// The picture the `TEAM.md` shows: a four-runner race in the middle of the course (960x640 at one pixel a point, sample names), drawn offscreen by
+    /// `SKRenderer` with no window. Written to `PTB_PLAZA_SHOT_OUT/screenshot-plaza-obstacle-race.png` and only then; `PTB_PLAZA_RENDER_SPRITES` gives real sprites.
+    @MainActor func testWriteRaceScreenshot() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["PTB_PLAZA_SHOT_OUT"] else { throw XCTSkip("PTB_PLAZA_SHOT_OUT not set") }
+        let sheet = try XCTUnwrap(PlatformPlaza.tileSheet(), "bundled plaza-tiles.png missing")
+        let art = try XCTUnwrap(PlazaRaceArt(sheet: sheet, iceGloss: PlazaResources.iceGlossSheet(in: PlazaResources.resourceBundle()).map { PlazaIceArt.gloss(fromSheet: PlazaImage(cgImage: $0)) }))
+        let renderer = try XCTUnwrap(PlazaOffscreenRenderer(), "no Metal device")
+        let size = CGSize(width: 960, height: 640)
+        let names = ["하늘", "지아", "민수", "도윤"], species = [25, 6, 4, 39]
+        let real = species.map { PlazaRenderScenes.realFrames($0) }
+        let usingReal = real.allSatisfy { $0 != nil }
+        print("race screenshot: \(usingReal ? "real sprites from PTB_PLAZA_RENDER_SPRITES" : "fixture sprite blocks (PlazaRenderScenes.frames)")")
+        let looks: [PlazaRenderLook] = [.me, .ash, .brock, .misty]
+        let frames = (0..<4).map { (usingReal ? real[$0] : nil) ?? PlazaRenderScenes.frames(looks[$0]) }
+        let colors = [0xFFFFFF, 0xFFAA00, 0x66CCFF, 0xFF7799].map { PlazaColor(hex: $0) }
+        let g = "shot"
+
+        /// One seed's picture after holding up for `seconds`: nil unless it shows at least two kinds of obstacle.
+        func attempt(seed: UInt64, seconds: Int) -> (scene: PlazaRaceScene, stage: SpriteKitStage, kinds: Int)? {
+            var now: TimeInterval = PlazaOffscreenRenderer.clockBase
+            let course = PlazaRaceCourse.make(seed: seed, round: 3)
+            let stage = SpriteKitStage(size: size)
+            let scene = PlazaRaceScene(course: course, art: art, stage: stage, nickname: names[0], color: colors[0], uptime: { now }, reduceMotion: true,
+                                       mode: .team(game: g, round: 3, seat: 0, players: 4, stage: 2), me: "me")
+            scene.backingOverride = 1
+            scene.currentModifiers = { [] }
+            scene.setCharacter(frames[0])
+            scene.takeStage()
+            scene.stageKeyDown(PlazaKeyEvent(keyCode: PlazaKeyCode.up, characters: nil, isRepeat: false, modifiers: []))
+            let zero = now
+            var ms = -PlazaRace.countdown
+            while ms <= seconds * 1000 { now = zero + Double(ms + PlazaRace.countdown) / 1000; scene.stageUpdate(now); ms += 16 }
+            let top = Int(scene.cameraTopRow)
+            let shown = course.sections.filter { $0.rows.lowerBound < top + PlazaRace.viewRows && $0.rows.upperBound > top }
+            let kinds = Set(shown.flatMap(\.obstacles)).count
+            return kinds >= 2 ? (scene, stage, kinds) : nil
+        }
+        var found: (scene: PlazaRaceScene, stage: SpriteKitStage, kinds: Int, seed: UInt64)?
+        search: for seed in UInt64(1)...200 { for seconds in [6, 9, 12, 15] where found == nil {
+            if let a = attempt(seed: seed, seconds: seconds) { found = (a.scene, a.stage, a.kinds, seed); break search }
+        } }
+        let shot = try XCTUnwrap(found, "no seed shows two obstacle kinds")
+        let scene = shot.scene, me = scene.runner.tile
+        print("race screenshot: seed \(shot.seed), \(shot.kinds) obstacle kinds, me at \(me)")
+        // Three rivals on told tiles around me, one stunned, and a sprint in my hand.
+        let spots = [TilePoint(x: me.x + 4, y: me.y + 1), TilePoint(x: me.x + 6, y: me.y - 1), TilePoint(x: me.x + 9, y: me.y - 1)]
+        let rivals = (1...3).map { i in
+            PlazaRaceRival(id: names[i], seat: i, nickname: names[i], color: colors[i],
+                           run: PlazaRaceRun(game: g, round: 3, tile: spots[i - 1], facing: .up, stunned: i == 2 ? true : nil, protected: nil, away: nil, finishMs: nil))
+        }
+        scene.setRivals(rivals)
+        for i in 1...3 { scene.setRivalFrames(names[i], frames[i]) }
+        scene.giveItemForTesting(.sprint)
+        let sk = shot.stage.skScene
+        let pixels = (width: Int(size.width), height: Int(size.height))
+        for pass in 0..<PlazaRenderRun.warmUpPasses {
+            renderer.pass(sk, points: size, pixels: pixels, time: TimeInterval(pass) * 0.016)
+        }
+        XCTAssertEqual(scene.progressMarkers.count, 4)
+        XCTAssertEqual(scene.hudPillFrames.count, 3, "three rivals' pills")
+        XCTAssertTrue(scene.hudTexts.hint?.hasSuffix("Z 질주") == true, "\(scene.hudTexts.hint ?? "no hint")")
+        let png = try XCTUnwrap(PlazaRenderRun.png(bgra: renderer.bytes(), width: pixels.width, height: pixels.height))
+        let url = URL(fileURLWithPath: dir).appendingPathComponent("screenshot-plaza-obstacle-race.png")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try png.write(to: url)
+        print("RACE screenshot written to \(url.path)")
+    }
 }

@@ -1573,7 +1573,6 @@ import Observation
     private func openGameMenu() {
         guard scene != nil, overlayModel.content == .none, !isPhotoMode else { return }
         var menu = PlazaGameMenu()
-        menu.kinds = PlazaGameKind.offered(racesUnlocked: racesUnlocked)
         if subject().speciesID == nil {
             menu.blocked = L(.ko).plazaGameMenuEgg
         } else if let wait = game.opensIn(now: clock()) {
@@ -2103,11 +2102,6 @@ import Observation
     }
 
     func refreshHintForTesting() { refreshHint() }
-    /// Opens a game of `kind` as its host, with the seed it will lock with (the menu does not offer a hidden kind).
-    func hostGameForTesting(_ kind: PlazaGameKind, seed: UInt64) {
-        game.makeSeed = { seed }
-        stepGame { game, now in _ = game.open(kind, now: now) }
-    }
 
     /// 앱이 앞이고 광장 창이 키 창이다. 알림 대신 광장 안 안내를 쓸지 가른다.
     var isFrontmost: Bool { frontmostOverride?() ?? shell.isFrontmost }
@@ -2992,8 +2986,6 @@ import Observation
     private var shownRivals: [PlazaRaceRival]?
     /// The final board's seconds on screen: only the steps while the HUD renders add to it. `last` is the previous step's time.
     private var raceFinalSeen: (game: String, last: Date, shown: TimeInterval)?
-    /// The hidden race kind can be joined (`--race-unlock`).
-    var racesUnlocked = false { didSet { game.racesUnlocked = racesUnlocked } }
 
     private func makeRaceArt() -> PlazaRaceArt? {
         if let raceArt { return raceArt }
@@ -3014,6 +3006,27 @@ import Observation
         race.onAgain = { [weak self] newCourse in self?.startSoloRace(seed: newCourse ? .random(in: .min ... .max) : seed) }
         race.onExit = { [weak self] in self?.endRace() }
         presentRace(race, runningAt: nil)
+    }
+
+    /// The game id the fixture's scene and its rivals' runs carry.
+    static let raceFixtureGame = "fixture-race"
+
+    /// The Windows selftest's race (and its Mac test): a team scene of `seed`'s round 1 running at once (`presentRace(_:runningAt: uptime())`),
+    /// me in seat 0 of `rivals.count + 1`, `rivals` set as given, the plaza's season ball for V. No game is behind it and `teamRace` stays nil,
+    /// so game steps leave it, `onSignal`/`onRun` are nil (nothing reaches the session), and `endRace()` ends it. Nothing without a scene or a tile sheet.
+    func startRaceFixtureForTesting(seed: UInt64, rivals: [PlazaRaceRival]) {
+        guard let scene, let art = makeRaceArt() else { return }
+        endRace()
+        let race = PlazaRaceScene(course: .make(seed: seed, round: 1), art: art, stage: scene.stage, nickname: nickname(),
+                                  color: PlazaNameColor.color(forMemberID: memberID(), chosen: nameColor()),
+                                  uptime: uptime, reduceMotion: PlatformPlaza.reduceMotion(),
+                                  mode: .team(game: Self.raceFixtureGame, round: 1, seat: 0, players: rivals.count + 1, stage: evolutionStage()),
+                                  me: memberID())
+        race.onCloseResult = { [weak self] in self?.endRace() }
+        race.onChat = { [weak self] in self?.openChat() }
+        race.setThrowBall(scene.currentBall)
+        presentRace(race, runningAt: uptime())
+        race.setRivals(rivals)
     }
 
     /// The one place a race takes the stage. The first one of a race clears the plaza's screen; a later round's scene only replaces the one before.

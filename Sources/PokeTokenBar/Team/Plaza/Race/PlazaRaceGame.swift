@@ -171,10 +171,3 @@ extension PlazaRace {
         return (try? encoder.encode(r)).flatMap { String(data: $0, encoding: .utf8) } ?? ""
     }
 }
-
-extension PlazaGameKind {
-    /// What the M menu offers: every kind but the hidden race, unless this build unlocked it.
-    static func offered(racesUnlocked: Bool) -> [PlazaGameKind] {
-        racesUnlocked ? allCases : allCases.filter { $0 != .race }
-    }
-}

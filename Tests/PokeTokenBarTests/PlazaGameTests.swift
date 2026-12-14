@@ -824,23 +824,33 @@ extension PlazaGameTests {
         XCTAssertEqual(PlazaGameKind.bomb.maxPlayers, 20)
     }
 
-    func testTheMenuOffersTheRaceOnlyWhenUnlocked() {
-        XCTAssertEqual(PlazaGameMenu().kinds, [.bomb, .draw, .berry, .chip, .auction])
-        XCTAssertEqual(PlazaGameKind.offered(racesUnlocked: false), [.bomb, .draw, .berry, .chip, .auction])
-        XCTAssertEqual(PlazaGameKind.offered(racesUnlocked: true), PlazaGameKind.allCases)
+    func testTheMenuOffersEveryGame() {
+        XCTAssertEqual(PlazaGameMenu().kinds, [.bomb, .draw, .berry, .chip, .auction, .race])
+        XCTAssertEqual(PlazaGameMenu().kinds, PlazaGameKind.allCases)
     }
 
-    func testOnlyAnUnlockedBuildJoinsARace() {
+    func testEveryBuildJoinsARace() {
         var e = PlazaGameEngine(me: "b")
-        XCTAssertNil(e.joinableKind("race"))
+        XCTAssertEqual(e.joinableKind("race"), .race)
         let s = PlazaGameState(id: "a@1", kind: "race", host: "a", opensAt: t0.timeIntervalSince1970)
         XCTAssertTrue(e.learn(s, now: at(1)))
         e.answer(join: true, now: at(2))
-        XCTAssertNil(e.joined, "an invitation to a race this build cannot play")
-        e.racesUnlocked = true
-        XCTAssertEqual(e.joinableKind("race"), .race)
-        e.answer(join: true, now: at(3))
         XCTAssertEqual(e.joined, s.id)
+    }
+
+    /// Pins the wire, so it passes before and after the launch (L4): a build before the launch refuses a race by its own rule.
+    func testAPreLaunchBuildCannotJoinTheLaunchedRace() {
+        // The pre-launch rule, frozen: 5b8ea8f4 PlazaGame.swift:441-443 (a race is joinable only when unlocked, and nothing unlocks it
+        // in a shipped build). Spec §8 and §10: the kind stays "race" on the wire; any later change to the course or movement numbers
+        // needs a new kind (race2), because builds that read "race" must not be handed a course they cannot play.
+        func preLaunchJoinable(_ raw: String) -> Bool { PlazaGameKind(rawValue: raw).map { $0 != .race } ?? false }
+        var e = PlazaGameEngine(me: "a")
+        XCTAssertTrue(e.open(.race, now: t0))
+        let data = try? JSONEncoder().encode(e.state)
+        let object = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]
+        XCTAssertEqual(object?["kind"] as? String, "race")
+        XCTAssertFalse(preLaunchJoinable("race"), "a pre-launch build shows the update card")
+        XCTAssertTrue(preLaunchJoinable(PlazaGameKind.chip.rawValue), "the frozen rule still joins the other kinds")
     }
 
     func testLeavingKeepsTheGameForEveryKindButTheBomb() {

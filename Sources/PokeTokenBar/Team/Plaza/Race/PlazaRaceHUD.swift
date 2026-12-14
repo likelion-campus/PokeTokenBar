@@ -48,7 +48,7 @@ struct PlazaRaceHUDTexts: Equatable {
 /// The team race's flat-colour HUD (the mockup's pills, the progress bar, the dark cover) and its texts, all on the camera and made
 /// once. `PlazaRaceScene` gives it the words and the rows; it places everything inside the 18 × 11 tiles.
 @MainActor final class PlazaRaceHUD {
-    private static let coverZ: CGFloat = 26, backZ: CGFloat = 27, markerZ: CGFloat = 28, textZ: CGFloat = 30
+    static let coverZ: CGFloat = 26, backZ: CGFloat = 27, markerZ: CGFloat = 28, textZ: CGFloat = 30
     private static let markerSide: CGFloat = 0.6   // tiles
     private static let boardLines = 11              // the head, a winner line, eight seats, the foot
 
