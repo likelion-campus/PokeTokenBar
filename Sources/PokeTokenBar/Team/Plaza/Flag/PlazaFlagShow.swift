@@ -8,6 +8,7 @@ struct PlazaFlagSeat {
     let tile: TilePoint
     let actor: PlazaActor
     let ownsActor: Bool
+    var facing: PlazaDirection = .up
 }
 
 /// What the game wants on screen at one moment; `PlazaFlagShow.show` draws exactly this.
@@ -33,6 +34,7 @@ struct PlazaFlagFrame: Equatable {
     private let scene: PlazaScene
     private let seats: [PlazaFlagSeat]
     private let reduceMotion: Bool
+    private let plateSpacing: CGFloat   // tiles between neighbours' plates
     private var callerPicture = false
     private var removed = false
     private let cameraNode: PlazaNode
@@ -49,8 +51,9 @@ struct PlazaFlagFrame: Equatable {
     private var callerShown = PlazaFlagCall.Shown(blue: false, white: false)
     private var seatShown: [PlazaFlagCall.Shown]
 
-    init(scene: PlazaScene, art: PlazaFlagArt, seats: [PlazaFlagSeat], reduceMotion: Bool) {
+    init(scene: PlazaScene, art: PlazaFlagArt, seats: [PlazaFlagSeat], reduceMotion: Bool, plateSpacing: CGFloat = 1) {
         self.scene = scene
+        self.plateSpacing = plateSpacing
         self.seats = seats
         self.reduceMotion = reduceMotion
         cameraNode = scene.stage.camera ?? PlazaNode()
@@ -113,10 +116,10 @@ struct PlazaFlagFrame: Equatable {
         for (i, seat) in seats.enumerated() {
             seat.actor.greyed = out(i)
             if seat.ownsActor {
-                seat.actor.animate(by: dt, useBack: true)
+                let pose = PlazaPose.choice(facing: seat.facing, isWalking: false, clock: clock)
+                seat.actor.animate(by: dt, useBack: pose.useBack)
                 seat.actor.plateLift = plateLift(i, zoom: scene.zoom)
-                seat.actor.place(foot: PlazaWalker.footPoint(from: seat.tile, to: seat.tile, progress: 0),
-                                 pose: PlazaPose.choice(facing: .up, isWalking: false, clock: clock), in: context)
+                seat.actor.place(foot: PlazaWalker.footPoint(from: seat.tile, to: seat.tile, progress: 0), pose: pose, in: context)
             } else {
                 seat.actor.plateLift = plateLift(i, zoom: scene.zoom)
             }
@@ -216,7 +219,7 @@ struct PlazaFlagFrame: Equatable {
     /// Odd seats' plates rise past the even seats' tallest when neighbours would touch (known from the plates of the last frame).
     private func plateLift(_ i: Int, zoom: Int) -> CGFloat {
         let widths = seats.map { $0.actor.namePlateWidth }
-        guard i % 2 == 1, PlazaFlagLayout.staggers(plateWidths: widths, spacing: 32 * CGFloat(zoom)) else { return 0 }
+        guard i % 2 == 1, PlazaFlagLayout.staggers(plateWidths: widths, spacing: 32 * plateSpacing * CGFloat(zoom)) else { return 0 }
         let tallest = seats.enumerated().filter { $0.offset % 2 == 0 }
             .map { $0.element.actor.namePlateTop - $0.element.actor.namePlatePosition.y - $0.element.actor.plateLift }.max() ?? 0
         return tallest + 2

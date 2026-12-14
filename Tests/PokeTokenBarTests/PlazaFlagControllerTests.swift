@@ -109,7 +109,7 @@ final class PlazaFlagControllerTests: XCTestCase {
 
     /// A frame at `ms` of the game's clock.
     private func at(_ c: PlazaWindowController, _ ms: Int) {
-        up = gameStart + Double(ms + PlazaFlag.countdown) / 1000 + 0.0001   // a tenth of a ms: the clock truncates
+        up = gameStart + Double(ms + PlazaFlag.countdown) / 1000
         frameTime += 0.05
         c.scene?.update(frameTime)
     }
@@ -344,5 +344,32 @@ final class PlazaFlagControllerTests: XCTestCase {
         XCTAssertFalse(c.isFocusing, "a focus ends silently")
         XCTAssertNotNil(c.flagPlay)
         XCTAssertEqual(scene.walker.tile, PlazaFlagLayout.seats(8)[3])
+    }
+
+    func testAFocusAndASoloRaceCannotStartDuringTheGame() async throws {
+        let c = opened()
+        let scene = try XCTUnwrap(c.scene)
+        start(c)
+        c.startFocus(minutes: 25)
+        XCTAssertFalse(c.isFocusing)
+        XCTAssertEqual(scene.walker.tile, PlazaFlagLayout.seats(8)[3])
+        c.startSoloRace(seed: 1)
+        XCTAssertNil(c.raceScene)
+        XCTAssertNotNil(c.flagPlay)
+        c.endFlagGame()
+        c.startFocus(minutes: 25)
+        XCTAssertTrue(c.isFocusing, "control: the guard is only for the game")
+    }
+
+    func testTheEndPutsTheMinimapBackOnTheCamera() async throws {
+        let c = opened()
+        let scene = try XCTUnwrap(c.scene)
+        scene.size = CGSize(width: 960, height: 640)
+        scene.zoom = 2
+        start(c)
+        XCTAssertEqual(scene.zoom, 2, "test precondition: the zoom does not change, so only the camera moves back")
+        at(c, 0)
+        c.endFlagGame()
+        XCTAssertEqual(c.minimapView, scene.visibleWorldRect)
     }
 }

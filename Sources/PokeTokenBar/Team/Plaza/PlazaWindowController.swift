@@ -2277,7 +2277,7 @@ import Observation
 
     /// 가장 가까운 빈 자리에 앉아 집중을 시작한다. 이미 앉아 있거나 빈 자리가 없으면 아무것도 안 한다.
     func startFocus(minutes: Int) {
-        guard let scene, focus == nil,
+        guard let scene, focus == nil, flagPlay == nil,   // a flag game holds me on my seat
               let seat = PlazaCampfire.nearestFreeSeat(from: scene.walker.tile, occupied: scene.occupiedTiles()) else { return }
         let started = PlazaFocus(endsAt: clock().addingTimeInterval(TimeInterval(minutes * 60)), minutes: minutes, seat: seat.tile)
         focus = started
@@ -3001,7 +3001,7 @@ import Observation
     }
 
     func startSoloRace(seed: UInt64 = .random(in: .min ... .max)) {
-        guard let scene, let art = makeRaceArt() else { return }
+        guard let scene, flagPlay == nil, let art = makeRaceArt() else { return }   // a flag game has the stage
         endRace()
         let race = PlazaRaceScene(course: .make(seed: seed, round: 1), art: art, stage: scene.stage, nickname: nickname(),
                                   color: PlazaNameColor.color(forMemberID: memberID(), chosen: nameColor()),
@@ -3127,6 +3127,7 @@ import Observation
         hud.suppressed = []
         refreshHint()
         if let scene { sendPosition(inPlaza: true, scene: scene) }
+        refreshMinimap()   // the camera went back to following me
         if !chatInput.isOpen { shell.focusScene() }   // an open field keeps its focus
     }
 

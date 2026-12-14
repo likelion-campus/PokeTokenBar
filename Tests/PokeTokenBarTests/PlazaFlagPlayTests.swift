@@ -52,7 +52,7 @@ final class PlazaFlagPlayTests: XCTestCase {
         return Rig(scene: scene, play: play, baseRoot: baseRoot, baseCamera: baseCamera, calls: calls)
     }
 
-    private func setMs(_ ms: Int) { up = zero + Double(ms + PlazaFlag.countdown) / 1000 + 0.0001 }   // a tenth of a ms: the clock truncates
+    private func setMs(_ ms: Int) { up = zero + Double(ms + PlazaFlag.countdown) / 1000 }
     private func at(_ r: Rig, _ ms: Int) { setMs(ms); r.scene.update(up) }
     private func key(_ r: Rig, _ side: PlazaFlagSide) {
         r.scene.handleKeyDown(keyCode: side == .blue ? left : right, characters: nil, isRepeat: false)
@@ -217,7 +217,6 @@ final class PlazaFlagPlayTests: XCTestCase {
         XCTAssertTrue(r.scene.myActor.greyed, "late at call 0")
         XCTAssertEqual(ended, 1)
         XCTAssertEqual(finished, 0)
-        XCTAssertTrue(r.play.show.verdictTexts.allSatisfy { $0 == nil }, "no flood of old verdicts")
         at(r, 30_100)
         XCTAssertEqual(ended, 1)
         at(r, 35_000)
@@ -246,5 +245,37 @@ final class PlazaFlagPlayTests: XCTestCase {
         r.play.stop()
         XCTAssertEqual(r.scene.zoom, 3)
         XCTAssertTrue(r.scene.root.children.elementsEqual(r.baseRoot, by: ===))
+    }
+
+    /// Hidden, then shown mid-game (no end in sight): of the falls missed meanwhile only those of the last 0.8 s show.
+    func testAHiddenWindowMidGameShowsOnlyTheLastVerdicts() async throws {
+        let r = try rig(bots: { b, calls in
+            calls.enumerated().map { i, c in (b == 0 && i >= 5) || (b == 1 && i >= 6) ? nil : PlazaFlagPress(side: c.answer, at: c.answerAt + 50) }
+        })
+        r.play.start()
+        XCTAssertGreaterThan(r.calls[6].deadline - r.calls[5].deadline, PlazaFlag.verdictShow, "test precondition")
+        at(r, r.calls[6].deadline + 100)
+        XCTAssertNil(r.play.outcome, "test precondition: the game goes on")
+        XCTAssertTrue(r.play.seats[0].actor.greyed && r.play.seats[1].actor.greyed && r.scene.myActor.greyed)
+        var expected = [String?](repeating: nil, count: 8)
+        expected[1] = L(.ko).plazaFlagOut
+        XCTAssertEqual(r.play.show.verdictTexts, expected, "bot 1's fall is 0.1 s old; bot 0's, mine and the passes are not shown")
+    }
+
+    func testOnlyMyPassSaysGoodAndAnyFallSaysOut() async throws {
+        let r = try rig(bots: { b, calls in
+            calls.enumerated().map { i, c in b == 0 && i == 1 ? nil : PlazaFlagPress(side: c.answer, at: c.answerAt + 50) }
+        })
+        r.play.start()
+        perfect(r, through: 1)
+        at(r, r.calls[0].answerAt + 60)
+        var expected = [String?](repeating: nil, count: 8)
+        expected[3] = L(.ko).plazaFlagGood
+        XCTAssertEqual(r.play.show.verdictTexts, expected, "my pass says good; the bots' passes say nothing")
+        at(r, r.calls[1].deadline + 10)
+        expected = [String?](repeating: nil, count: 8)
+        expected[0] = L(.ko).plazaFlagOut
+        expected[3] = L(.ko).plazaFlagOut
+        XCTAssertEqual(r.play.show.verdictTexts, expected, "a bot's fall and mine say out")
     }
 }

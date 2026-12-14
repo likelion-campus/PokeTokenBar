@@ -29,7 +29,8 @@ import Foundation
 
     /// `presses[i]`: seat i's presses known in advance; nil for me.
     init(seed: UInt64, seats: [PlazaFlagSeat], me: Int, presses: [[PlazaFlagPress?]?], scene: PlazaScene, art: PlazaFlagArt,
-         uptime: @escaping () -> TimeInterval, reduceMotion: Bool) {
+         uptime: @escaping () -> TimeInterval, reduceMotion: Bool, plateSpacing: CGFloat = 1,
+         heldView: ((CGSize) -> (zoom: Int, focus: CGPoint))? = nil) {
         let calls = PlazaFlagCalls.make(seed: seed)
         self.calls = calls
         self.seats = seats
@@ -40,7 +41,8 @@ import Foundation
             if i != me, i < presses.count, let known = presses[i] { return PlazaFlagRun(presses: known) }
             return PlazaFlagRun(calls: calls.count)
         }
-        show = PlazaFlagShow(scene: scene, art: art, seats: seats, reduceMotion: reduceMotion)
+        show = PlazaFlagShow(scene: scene, art: art, seats: seats, reduceMotion: reduceMotion, plateSpacing: plateSpacing)
+        self.heldView = heldView
         remaining = seats.count
     }
 
@@ -56,6 +58,7 @@ import Foundation
     private let me: Int
     private let scene: PlazaScene
     private let uptime: () -> TimeInterval
+    private let heldView: ((CGSize) -> (zoom: Int, focus: CGPoint))?   // test-only: another layout's view
     private var zero: TimeInterval = 0
     private var started = false, stopped = false
     private var savedZoom = 1
@@ -66,7 +69,7 @@ import Foundation
     private var finishAt: Int?                   // game ms at which the 5 s of result are over
     private var finished = false
 
-    var gameMilliseconds: Int { Int((uptime() - zero) * 1000) - PlazaFlag.countdown }
+    var gameMilliseconds: Int { Int(((uptime() - zero) * 1000).rounded()) - PlazaFlag.countdown }
 
     var hint: String? { outcome == nil ? L(.ko).plazaFlagStatus(remaining: remaining) : nil }
 
@@ -75,9 +78,8 @@ import Foundation
         guard !started, !stopped else { return }
         started = true
         savedZoom = scene.zoom
-        scene.releaseAllKeys()   // a direction key held now must not walk me off the seat: its key-down never reaches the filter
-        scene.sit(at: PlazaCampfire.Seat(tile: seats[me].tile, facing: .up))
-        scene.releaseAllKeys()
+        scene.sit(at: PlazaCampfire.Seat(tile: seats[me].tile, facing: seats[me].facing))
+        scene.releaseAllKeys()   // `sit` already drops held keys (it builds a new walker); a held arrow's key-down never reaches the filter, so this is a guard
         scene.keyFilter = { [weak self] code, isRepeat, modifiers in self?.handleKey(keyCode: code, isRepeat: isRepeat, modifiers: modifiers) ?? false }
         scene.onFrame = { [weak self] time in self?.step(time: time) }
         holdView()
@@ -133,7 +135,11 @@ import Foundation
         var frame = PlazaFlagFrame()
         frame.raised = runs.map { over ? nil : $0.raised(calls: calls, at: at) }
         frame.out = runs.map { $0.out(calls: calls, at: at) != nil }
-        frame.verdicts = runs.map { over ? nil : $0.showing(calls: calls, at: at) }
+        // "좋아!" only over me; a bot's pass would clutter eight plates. "탈락" shows over anyone who falls.
+        frame.verdicts = runs.enumerated().map { i, run in
+            let verdict = over ? nil : run.showing(calls: calls, at: at)
+            return verdict == .pass && i != me ? nil : verdict
+        }
         if !over {
             if let k = PlazaFlagCalls.index(at: at, in: calls) { frame.caller = calls[k].shown(at: at) }
             if let k = PlazaFlagCalls.index(answering: at, in: calls), at >= calls[k].answerAt {
@@ -182,7 +188,7 @@ import Foundation
 
     /// The row in view at the largest zoom that fits (written only when changed).
     private func holdView() {
-        let view = PlazaFlagLayout.view(players: seats.count, viewport: scene.size)
+        let view = heldView?(scene.size) ?? PlazaFlagLayout.view(players: seats.count, viewport: scene.size)
         if scene.zoom != view.zoom { scene.zoom = view.zoom }
         if scene.cameraFocus != view.focus { scene.cameraFocus = view.focus }
     }
