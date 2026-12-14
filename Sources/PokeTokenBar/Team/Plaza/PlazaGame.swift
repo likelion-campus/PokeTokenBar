@@ -212,7 +212,7 @@ enum PlazaGame {
         if s.kind == PlazaGameKind.race.rawValue {
             if let r = s.race {
                 guard let kept = PlazaRace.accepted(r, players: s.players.count) else { return nil }
-                // The third round's marks and the end go in one write: a running state with every round scored could never be dealt again.
+                // The round's marks and the end go in one write: a running state with its round scored could never be dealt again.
                 guard kept.marks.count < PlazaRace.rounds || s.endedAt != nil else { return nil }
                 s.race = kept
             }
@@ -1395,25 +1395,20 @@ extension PlazaGameEngine {
 // MARK: - 장애물 달리기
 
 /// The obstacle race's engine, built like the number auction's. The dealer (the host while it plays, else the smallest id playing once the host has
-/// been out for `absenceGrace`) is the only writer. It measures only its own intervals: a round starts after the countdown or the result board,
-/// counted from when this machine first saw that count of scored rounds; the 20 s after the first finish are counted from the dealer's own sight of
-/// it. A run rides its sender's presence with its game and round, and the dealer counts it only in that round.
+/// been out for `absenceGrace`) is the only writer. It measures only its own intervals: the round starts after the countdown, counted from when
+/// this machine first saw the lock; the 25 s after the first finish are counted from the dealer's own sight of it. A run rides its sender's presence with its game and round, and the dealer counts it only in that round.
 extension PlazaGameEngine {
     private var isRaceGame: Bool { state?.kind == PlazaGameKind.race.rawValue && state?.startsAt != nil && state?.race != nil }
 
     func racePhase(now: Date) -> PlazaRacePhase? {
         guard isRaceGame, let s = state, let c = raceLocal, c.game == s.id, PlazaGame.phase(s, now: now) != nil,
-              let seen = c.roundSeen, let start = c.runStart, let scored = c.scored else { return nil }
+              let start = c.runStart, let scored = c.scored else { return nil }
         if s.endedAt != nil { return .over }
         let t = now.timeIntervalSince1970
-        if scored >= 1 {
-            let left = seen + PlazaRace.resultSeconds - t
-            if left > 1e-5 { return .result(round: scored, left: left) }
-        }
         return t < start - 1e-5 ? .countdown(round: scored + 1, left: start - t) : .running(round: scored + 1)
     }
 
-    /// The start of the round in play (during a result, of the next one) on my clock; nil when over or not known.
+    /// The start of the round in play on my clock; nil when over or not known.
     func raceRunStart(now: Date) -> Date? {
         guard let phase = racePhase(now: now), phase != .over, let start = raceLocal?.runStart else { return nil }
         return Date(timeIntervalSince1970: start)
@@ -1480,7 +1475,7 @@ extension PlazaGameEngine {
             if let mine = c.run { all[me] = mine }
             return all.compactMapValues { PlazaRaceRun.accepted($0) }.filter { $0.value.game == s.id && $0.value.round == round }
         }
-        // Each PC stamps the first finish it sees, the dealer or not, so a hand-off does not restart the 20 s (R13).
+        // Each PC stamps the first finish it sees, the dealer or not, so a hand-off does not restart the 25 s (R13).
         if case let .running(round)? = phase, round == r.marks.count + 1, c.runStart != nil,
            raceLocal?.finishSeen == nil, runsOf(round: round).values.contains(where: { $0.finishMs != nil }) { raceLocal?.finishSeen = t }
         guard c.dealer == me, let phase, phase != .over else { return }

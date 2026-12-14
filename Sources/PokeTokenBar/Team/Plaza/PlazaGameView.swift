@@ -106,9 +106,9 @@ struct PlazaGameView: Equatable {
         if kind == .race, phase != .recruiting {
             // A player sees the race itself; the plaza view holds the rings and the roster line a teammate who is not racing reads.
             var view = PlazaGameView()
-            guard s.endedAt == nil, let race = s.race else { return view }
+            guard s.endedAt == nil, s.race != nil else { return view }
             view.alive = playing.map { p in s.players.filter(p.contains) } ?? s.players
-            view.status = l.plazaRaceStatus(round: min(PlazaRace.rounds, race.marks.count + 1))
+            view.status = l.plazaRaceStatus
             return view
         }
         switch phase {

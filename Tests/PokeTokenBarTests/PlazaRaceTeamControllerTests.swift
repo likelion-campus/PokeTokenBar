@@ -198,14 +198,11 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         await until(w) { w.scored > before }
     }
 
-    /// Plays to the final board: three rounds, each finished by everyone.
+    /// Plays to the final board: the one round, finished by everyone.
     private func playToTheFinal(_ w: World) async throws {
         await play(w)
-        for k in 1...3 {
-            try await finishRound(w)
-            XCTAssertEqual(w.scored, k)
-            if k < 3 { await run(w, seconds: PlazaRace.resultSeconds + PlazaGame.countdownSeconds + 0.3) }
-        }
+        try await finishRound(w)
+        XCTAssertEqual(w.scored, 1)
         XCTAssertNotNil(w.c.gameState?.endedAt, "test precondition: the race is over")
     }
 
@@ -251,34 +248,18 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
 
     // MARK: rounds
 
-    func testEachRoundRunsOnItsOwnCourseFromTheEnginesClock() async throws {
+    func testTheRoundRunsOnItsCourseFromTheEnginesClock() async throws {
         let w = await world()
         await play(w)
         let first = try XCTUnwrap(w.c.raceScene)
         XCTAssertEqual(first.course, PlazaRaceCourse.make(seed: w.seed, round: 1))
         XCTAssertEqual(Double(first.raceMilliseconds), Double(300), accuracy: 150, "the round started at the end of the countdown")
         try await finishRound(w)
-        let second = try XCTUnwrap(w.c.raceScene)
-        XCTAssertEqual(second.course, PlazaRaceCourse.make(seed: w.seed, round: 2))
-        XCTAssertEqual(Double(second.raceMilliseconds), Double(-8000), accuracy: 150, "5 s of result board and the 3 s countdown still to go")
-        await run(w, seconds: 8.3)
-        XCTAssertTrue(w.c.raceScene === second, "the same scene runs it")
-        XCTAssertEqual(Double(second.raceMilliseconds), Double(300), accuracy: 150)
+        XCTAssertTrue(w.c.raceScene === first, "the same scene shows the final board over its course")
+        XCTAssertNotNil(w.c.gameState?.endedAt)
     }
 
-    func testTheNextRoundsSceneIsBuiltWhenTheResultAppears() async throws {
-        let w = await world()
-        await play(w)
-        let first = try XCTUnwrap(w.c.raceScene)
-        try await finishRound(w)
-        let second = try XCTUnwrap(w.c.raceScene)
-        XCTAssertFalse(first === second, "built at the result, not at the countdown's end")
-        XCTAssertTrue(try XCTUnwrap(w.c.scene).stage.delegate === second)
-        XCTAssertLessThan(second.raceMilliseconds, -PlazaRace.countdown, "while the result board still shows")
-        XCTAssertEqual(w.c.hud.suppressed, Set(PlazaPanelID.stackOrder), "the HUD stays hidden across the change")
-    }
-
-    func testTheRenderWatchdogFollowsEachRoundsScene() async throws {
+    func testTheRenderWatchdogFollowsTheRacesScene() async throws {
         let w = await world()
         let loop = RecordingLoop()
         w.c.renderLoop = loop
@@ -286,9 +267,7 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         await play(w)
         w.c.checkRendering()
         XCTAssertEqual(try XCTUnwrap(w.c.raceScene).updateCount, 0)
-        try await finishRound(w)
-        w.c.checkRendering()   // the new round's scene has no frame yet, as the old one had none
-        XCTAssertEqual(loop.sets, [], "a change of scene is not a stall")
+        XCTAssertEqual(loop.sets, [], "a scene with no frame yet is not a stall")
     }
 
     // MARK: my run and the rivals
@@ -349,11 +328,12 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         XCTAssertEqual(w.c.gameState?.host, "m-me")
         let race = try XCTUnwrap(w.c.raceScene)
         w.c.setRendering(visible: false)
-        await run(w, seconds: PlazaGame.countdownSeconds + 88, dt: 0.5)
+        await run(w, seconds: PlazaGame.countdownSeconds + 148, dt: 0.5)
         XCTAssertEqual(w.scored, 0, "not yet")
         await run(w, seconds: 3, dt: 0.5)
-        XCTAssertEqual(w.scored, 1, "a covered dealer still ends the round at 90 s")
-        XCTAssertFalse(w.c.raceScene === race, "and the next round's scene stands ready")
+        XCTAssertEqual(w.scored, 1, "a covered dealer still ends the round at 150 s")
+        XCTAssertNotNil(w.c.gameState?.endedAt, "and the race is over")
+        XCTAssertTrue(w.c.raceScene === race, "its scene stays up for the final board")
     }
 
     // MARK: the end
@@ -502,62 +482,6 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         XCTAssertEqual(got.first?.target, w.b.id)
         XCTAssertEqual(got.first?.tile, before, "the reply carries my old tile")
         XCTAssertEqual(race.runner.tile, from, "I stand on b's tile")
-    }
-
-    func testAHeldItemAndItsEffectsAreGoneInTheNextRound() async throws {
-        let w = await world()
-        await play(w)
-        w.me.session.onRace = { [c = w.c] id, s in c.showRace(from: id, s) }
-        let race = try XCTUnwrap(w.c.raceScene)
-        race.stageUpdate(up)
-        let tile = race.runner.tile
-        w.b.session.sendRace(PlazaRaceSignal(game: w.id, round: 1, action: .roll, target: nil, direction: nil, tiles: nil, tile: TilePoint(x: tile.x, y: tile.y - 2)))
-        w.b.session.sendRace(PlazaRaceSignal(game: w.id, round: 1, action: .blackout, target: nil, direction: nil, tiles: nil, tile: tile, targets: ["m-me"]))
-        await settle()
-        race.giveItemForTesting(.shield)   // after the blackout: a shield makes me immune to it
-        race.stageKeyDown(key(PlazaKeyCode.z))
-        race.giveItemForTesting(.bomb)
-        up += 0.05
-        race.stageUpdate(up)
-        XCTAssertNotNil(race.heldItem, "precondition: an item is held")
-        XCTAssertTrue(race.runner.isShielded(at: race.raceMilliseconds), "precondition: the shield is up")
-        XCTAssertTrue(race.isDark, "precondition: the blackout is on")
-        XCTAssertTrue(race.drops.logSprites.contains { !$0.isHidden }, "precondition: a roll is drawn")
-        try await finishRound(w)
-        await run(w, seconds: PlazaRace.resultSeconds + PlazaGame.countdownSeconds + 0.3)
-        XCTAssertEqual(w.round, 2)
-        let next = try XCTUnwrap(w.c.raceScene)
-        XCTAssertFalse(next === race, "round 2 has a scene of its own")
-        next.stageUpdate(up)
-        XCTAssertNil(next.heldItem)
-        XCTAssertFalse(next.runner.isShielded(at: next.raceMilliseconds))
-        XCTAssertFalse(next.isDark)
-        XCTAssertFalse(next.drops.logSprites.contains { !$0.isHidden })
-        XCTAssertFalse(next.drops.bombSprites.contains { !$0.isHidden })
-    }
-
-    /// Guards "a new scene per round" (a new bag and `asked` set each round), not the round check: that has its own tests
-    /// (`testASignalFromAnotherRoundOrGameOrANonPlayerIsDropped`).
-    func testASwapAnswerFromTheLastRoundIsDropped() async throws {
-        let w = await world()
-        await play(w)
-        w.me.session.onRace = { [c = w.c] id, s in c.showRace(from: id, s) }
-        let race = try XCTUnwrap(w.c.raceScene)
-        let from = await putBInFrontOfMe(w, race)
-        race.giveItemForTesting(.swap)
-        race.stageKeyDown(key(PlazaKeyCode.z))
-        await settle()
-        try await finishRound(w)
-        await run(w, seconds: PlazaRace.resultSeconds + PlazaGame.countdownSeconds + 0.3)
-        XCTAssertEqual(w.round, 2)
-        let next = try XCTUnwrap(w.c.raceScene)
-        next.stageUpdate(up)
-        let mine = next.runner.tile
-        XCTAssertNotEqual(mine, from, "precondition: the answer would move me")
-        w.b.session.sendRace(PlazaRaceSignal(game: w.id, round: 1, action: .swapReply, target: "m-me", direction: nil, tiles: nil, tile: from))
-        await settle()
-        next.stageUpdate(up)
-        XCTAssertEqual(next.runner.tile, mine)
     }
 
     func testASignalFromAnotherRoundOrGameOrANonPlayerIsDropped() async throws {
@@ -727,22 +651,6 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         XCTAssertTrue(w.c.hud.suppressed.isEmpty)
     }
 
-    func testARoundThatEndsWhileICoverTheWindowShowsTheNextPhaseWithNoKeyHeld() async throws {
-        let w = await world()
-        await play(w)
-        let first = try XCTUnwrap(w.c.raceScene)
-        first.stageKeyDown(key(PlazaKeyCode.up))
-        w.c.setRendering(visible: false)
-        try await finishRound(w)
-        let second = try XCTUnwrap(w.c.raceScene)
-        XCTAssertFalse(first === second)
-        w.c.setRendering(visible: true)
-        await run(w, seconds: PlazaRace.resultSeconds + PlazaGame.countdownSeconds + 0.3)
-        let start = second.runner.tile
-        for _ in 0..<60 { up += 0.05; second.stageUpdate(up) }
-        XCTAssertEqual(second.runner.tile, start, "the arrow held in the old round is not held in the new one")
-    }
-
     // MARK: fixes carried from the plaza's frozen stage
 
     func testASnowballInFlightWhenTheRaceStartsNeverMovesMyPlazaCharacterLater() async throws {
@@ -805,17 +713,15 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         await until(w) { w.scored > before }
     }
 
-    func testWatchersSeeTheRoundInTheRosterLineAndRings() async throws {
+    func testWatchersSeeTheRaceInTheRosterLineAndRings() async throws {
         let w = await world()
         let l = L(.ko)
         await lock(w, meJoins: false)
         await run(w, seconds: PlazaGame.countdownSeconds + 0.3)
-        XCTAssertEqual(w.c.gameStatus, l.plazaRaceStatus(round: 1))
-        XCTAssertEqual(l.plazaRaceStatus(round: 2), "장애물 달리기 진행 중 · 2라운드")
+        XCTAssertEqual(w.c.gameStatus, l.plazaRaceStatus)
+        XCTAssertEqual(l.plazaRaceStatus, "장애물 달리기 진행 중")
         XCTAssertEqual(Set(w.c.gameView.alive), [w.b.id, w.d.id], "the rings are the players, not me")
         XCTAssertNil(w.c.gameView.mark(of: "m-me"))
-        await finishForWatcher(w)
-        XCTAssertEqual(w.c.gameStatus, l.plazaRaceStatus(round: 2))
     }
 
     func testTheResultIsABannerForWatchersAtOnceAndForPlayersWhenTheFinalCloses() async throws {
@@ -823,10 +729,7 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         let watcher = await world()
         await lock(watcher, meJoins: false)
         await run(watcher, seconds: PlazaGame.countdownSeconds + 0.3)
-        for k in 1...3 {
-            await finishForWatcher(watcher)
-            if k < 3 { await run(watcher, seconds: PlazaRace.resultSeconds + PlazaGame.countdownSeconds + 0.3) }
-        }
+        await finishForWatcher(watcher)
         XCTAssertNotNil(watcher.c.gameState?.endedAt, "test precondition: the race is over")
         XCTAssertEqual(watcher.c.banner, l.plazaGameWinBanner(nickname: "가", game: l.plazaRaceGameName), "at once")
 
@@ -843,10 +746,7 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         let watcher = await world()
         await lock(watcher, meJoins: false)
         await run(watcher, seconds: PlazaGame.countdownSeconds + 0.3)
-        for k in 1...3 {
-            await finishForWatcher(watcher)
-            if k < 3 { await run(watcher, seconds: PlazaRace.resultSeconds + PlazaGame.countdownSeconds + 0.3) }
-        }
+        await finishForWatcher(watcher)
         let scene = try XCTUnwrap(watcher.c.scene)
         XCTAssertEqual(scene.shownEmote(memberID: watcher.b.id), .party)
 
@@ -867,11 +767,7 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
             w.d.runAt(TilePoint(x: 7, y: 0), finishMs: d)
             await until(w) { w.scored > before }
         }
-        for _ in 1...2 {
-            try await finish(29_000)   // d is the fastest, and so leads
-            await run(w, seconds: PlazaRace.resultSeconds + PlazaGame.countdownSeconds + 0.3)
-        }
-        w.d.session.updatePlazaPosition(inPlaza: false, tile: nil, facing: nil, isWalking: false, isFlushed: false)   // d leaves in the last round
+        w.d.session.updatePlazaPosition(inPlaza: false, tile: nil, facing: nil, isWalking: false, isFlushed: false)   // d is the fastest, and leaves
         await settle()
         try await finish(29_000)
         XCTAssertNotNil(w.c.gameState?.endedAt, "test precondition: the race is over")
@@ -919,7 +815,7 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         XCTAssertGreaterThan(actor.fullSpriteHeight, 0, "a rival made at the scene's birth still gets the cached picture")
     }
 
-    func testAnEarlyEndInRoundOneShowsAFinalBoardThatNamesTheLeavers() async throws {
+    func testAnEarlyEndShowsAFinalBoardThatNamesTheLeavers() async throws {
         let w = await world()
         await play(w)
         let race = try XCTUnwrap(w.c.raceScene)
@@ -937,19 +833,6 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         XCTAssertEqual(board.lines.count, 4)
         XCTAssertEqual(board.lines.first, "내가 이겼어요!")
         XCTAssertEqual(board.lines.suffix(2), ["가 나감", "다 나감"])
-    }
-
-    func testAnOpenChatFieldKeepsItsFocusWhenARoundChanges() async throws {
-        let shell = RecordingShell()
-        let w = await world(shell: shell)
-        await play(w)
-        let race = try XCTUnwrap(w.c.raceScene)
-        race.stageKeyDown(key(PlazaKeyCode.returnKey))
-        XCTAssertTrue(w.c.chatInputForTesting.isOpen)
-        try await finishRound(w)
-        XCTAssertFalse(w.c.raceScene === race, "precondition: the next round's scene took the stage")
-        XCTAssertTrue(w.c.chatInputForTesting.isOpen)
-        XCTAssertEqual(shell.focus.last, "chat", "an open field keeps its focus")
     }
 
     func testAnOpenChatFieldKeepsItsFocusWhenTheFinalBoardClosesItself() async throws {

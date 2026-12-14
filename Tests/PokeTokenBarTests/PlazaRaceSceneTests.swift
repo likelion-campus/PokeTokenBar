@@ -1421,16 +1421,21 @@ final class PlazaRaceSceneTests: XCTestCase {
 
     // MARK: the team HUD
 
-    private func teamTexts(ms: Int, round: Int = 1, finishedAt: Int? = nil, finishRank: Int? = nil, rank: Int = 1, first: Int? = nil,
+    private func teamTexts(ms: Int, finishedAt: Int? = nil, finishRank: Int? = nil, rank: Int = 1, first: Int? = nil,
                            board: PlazaRaceBoard? = nil) -> PlazaRaceHUDTexts {
-        PlazaRaceScene.teamTexts(ms: ms, round: round, finishedAt: finishedAt, finishRank: finishRank, rank: rank, firstFinishMs: first, board: board)
+        PlazaRaceScene.teamTexts(ms: ms, finishedAt: finishedAt, finishRank: finishRank, rank: rank, firstFinishMs: first, board: board)
     }
 
-    private func scoredState(players: Int, rounds: Int, ended: Bool = false) -> PlazaGameState {
+    /// A board that is not the final one: no race writes one any more, but the HUD's cover rule still tells the two apart.
+    private func plainBoard(lines: [String] = ["1등 가 0:20.0", "2등 나 0:21.3"]) -> PlazaRaceBoard {
+        PlazaRaceBoard(head: "h", lines: lines, foot: nil)
+    }
+
+    private func scoredState(players: Int, ended: Bool = false) -> PlazaGameState {
         var s = PlazaGameState(id: "a@1", kind: "race2", host: "p0", opensAt: 1_800_000_000)
         s.players = (0..<players).map { "p\($0)" }
         let marks = (0..<players).map { PlazaRaceMark(ms: 20_000 + $0 * 1_300, row: 0) as PlazaRaceMark? }
-        s.race = PlazaRaceState(marks: Array(repeating: marks, count: rounds), left: [], step: rounds)
+        s.race = PlazaRaceState(marks: [marks], left: [], step: 1)
         return ended ? PlazaRace.ended(s, playing: Set(s.players.indices), at: 1_800_000_100) : s
     }
 
@@ -1439,11 +1444,6 @@ final class PlazaRaceSceneTests: XCTestCase {
     func testTheTeamTexts() async {
         let l = L(.ko)
         XCTAssertEqual(teamTexts(ms: -2500).center, "3")
-        XCTAssertEqual(teamTexts(ms: 23_400).top, "1라운드 / 3 · 0:23")
-        XCTAssertEqual(teamTexts(ms: 23_400, round: 2).top, l.plazaRaceRoundClock(round: 2, of: 3, time: "0:23"))
-        XCTAssertEqual(teamTexts(ms: 33_100, first: 30_000).top, "1라운드 / 3 · 17초 남음")
-        XCTAssertEqual(teamTexts(ms: 33_100, first: 30_000).top, l.plazaRaceRoundLeft(round: 1, of: 3, seconds: 17))
-        XCTAssertEqual(teamTexts(ms: 85_000, first: 80_000).top, "1라운드 / 3 · 5초 남음", "the round's own 90 s ends it first")
         XCTAssertEqual(teamTexts(ms: 5_000, rank: 4).rank, "지금 4등")
         XCTAssertEqual(teamTexts(ms: 5_000).hint, l.plazaRaceTeamHint)
         XCTAssertEqual(teamTexts(ms: 200).center, l.plazaRaceGo)
@@ -1453,8 +1453,18 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertNil(done.rank)
     }
 
+    func testTheTopTextIsTheClockThenTheSecondsLeft() async {
+        let l = L(.ko)
+        XCTAssertEqual(teamTexts(ms: 23_000).top, "0:23")
+        XCTAssertEqual(teamTexts(ms: 23_000).top, l.plazaRaceClock(time: "0:23"))
+        XCTAssertEqual(teamTexts(ms: 50_000, first: 40_000).top, "15초 남음")
+        XCTAssertEqual(teamTexts(ms: 50_000, first: 40_000).top, l.plazaRaceLeft(seconds: 15))
+        XCTAssertEqual(teamTexts(ms: 145_000, first: 140_000).top, "5초 남음", "the round's own 150 s ends it first")
+        XCTAssertEqual(teamTexts(ms: 170_000, first: 140_000).top, "0초 남음")
+    }
+
     func testTheBoardShowsBeforeTheCountdownOnly() async throws {
-        let board = try XCTUnwrap(PlazaRaceBoard.round(scoredState(players: 2, rounds: 1), round: 1, me: "p0", name: { $0 }))
+        let board = plainBoard()
         XCTAssertEqual(teamTexts(ms: -3100, board: board).board, board)
         XCTAssertNil(teamTexts(ms: -2900, board: board).board)
         XCTAssertEqual(teamTexts(ms: -2900, board: board).center, "3")
@@ -1511,13 +1521,13 @@ final class PlazaRaceSceneTests: XCTestCase {
     func testTheFirstFinishIsTheScenesOwnSight() async throws {
         let r = try teamRig(players: 2)
         r.frame(10_000)
-        XCTAssertEqual(r.scene.hudTexts.top, "1라운드 / 3 · 0:10")
+        XCTAssertEqual(r.scene.hudTexts.top, "0:10")
         r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 10, y: 3), finishMs: 5_000)])
         r.frame(10_000)   // setRivals lays nothing out: the next frame is the scene's first sight
         r.frame(12_000)
-        XCTAssertEqual(r.scene.hudTexts.top, "1라운드 / 3 · 18초 남음", "20 s from the moment this scene saw the finish, in my own ms")
+        XCTAssertEqual(r.scene.hudTexts.top, "23초 남음", "25 s from the moment this scene saw the finish, in my own ms")
         r.frame(15_000)
-        XCTAssertEqual(r.scene.hudTexts.top, "1라운드 / 3 · 15초 남음")
+        XCTAssertEqual(r.scene.hudTexts.top, "20초 남음")
     }
 
     func testABubbleShowsOverTheSpeakingRunnerAndGoes() async throws {
@@ -1567,8 +1577,8 @@ final class PlazaRaceSceneTests: XCTestCase {
     }
 
     func testSpaceOrEscCloseOnlyTheFinalBoard() async throws {
-        let round = try XCTUnwrap(PlazaRaceBoard.round(scoredState(players: 3, rounds: 2), round: 2, me: "p0", name: { $0 }))
-        let final = try XCTUnwrap(PlazaRaceBoard.final(scoredState(players: 3, rounds: 3, ended: true), me: "p0", name: { $0 }))
+        let round = plainBoard()
+        let final = try XCTUnwrap(PlazaRaceBoard.final(scoredState(players: 3, ended: true), me: "p0", name: { $0 }))
         let r = try teamRig(players: 3)
         var closed = 0, signals = 0
         r.scene.onCloseResult = { closed += 1 }
@@ -1597,7 +1607,7 @@ final class PlazaRaceSceneTests: XCTestCase {
     }
 
     func testARoundBoardWithTheCloseHintAsItsFootDoesNotClose() async throws {
-        var board = try XCTUnwrap(PlazaRaceBoard.round(scoredState(players: 3, rounds: 2), round: 2, me: "p0", name: { $0 }))
+        var board = plainBoard()
         board.foot = L(.ko).plazaRaceCloseHint
         let r = try teamRig(players: 3)
         var closed = 0
@@ -1612,8 +1622,8 @@ final class PlazaRaceSceneTests: XCTestCase {
     }
 
     func testEightLongNamesFitTheSmallestWindow() async throws {
-        let round = try XCTUnwrap(PlazaRaceBoard.round(scoredState(players: 8, rounds: 2), round: 2, me: "p0", name: longName))
-        let final = try XCTUnwrap(PlazaRaceBoard.final(scoredState(players: 8, rounds: 3, ended: true), me: "p1", name: longName))
+        let round = plainBoard(lines: (0..<8).map { "\($0 + 1)등 \(longName("p\($0)")) 0:2\($0).0" })
+        let final = try XCTUnwrap(PlazaRaceBoard.final(scoredState(players: 8, ended: true), me: "p1", name: longName))
         for size in [small, big] {
             for backing in [CGFloat(1), 2] {
                 let r = try teamRig(players: 8, size: size)

@@ -178,6 +178,8 @@ final class TeamHostilePeerTests: XCTestCase {
         let big = String(repeating: "x", count: TeamWire.maxFieldBytes + 1)
         for bad in [#"{"game":"g","round":0,"tile":{"x":1,"y":1},"facing":"up"}"#,
                     #"{"game":"g","round":\#(PlazaRace.rounds + 1),"tile":{"x":1,"y":1},"facing":"up"}"#,
+                    #"{"game":"g","round":2,"tile":{"x":1,"y":1},"facing":"up"}"#,
+                    #"{"game":"g","round":1,"tile":{"x":1,"y":1},"facing":"up","finishMs":180001}"#,
                     #"{"game":"g","round":1,"tile":{"x":-1,"y":1},"facing":"up"}"#,
                     #"{"game":"g","round":1,"tile":{"x":\#(PlazaRace.columns),"y":1},"facing":"up"}"#,
                     #"{"game":"g","round":1,"tile":{"x":1,"y":-1},"facing":"up"}"#,
@@ -196,6 +198,9 @@ final class TeamHostilePeerTests: XCTestCase {
         let ok = #"{"presence":{"_0":{"nickname":"x","character":{"speciesID":25,"isShiny":false,"speciesName":"P"},"inPlaza":true,"tile":{"x":7,"y":8},"facing":"left","isWalking":true,"gameRun":{"game":"g","round":1,"tile":{"x":1,"y":1},"facing":"up"}}}}"#
         say(try JSONDecoder().decode(TeamMessage.self, from: Data(ok.utf8)), from: peer)
         XCTAssertEqual(session.members["hostile"]?.gameRun?.round, 1)
+        let last = #"{"presence":{"_0":{"nickname":"x","character":{"speciesID":25,"isShiny":false,"speciesName":"P"},"inPlaza":true,"tile":{"x":7,"y":8},"facing":"left","isWalking":true,"gameRun":{"game":"g","round":1,"tile":{"x":1,"y":1},"facing":"up","finishMs":180000}}}}"#
+        say(try JSONDecoder().decode(TeamMessage.self, from: Data(last.utf8)), from: peer)
+        XCTAssertEqual(session.members["hostile"]?.gameRun?.finishMs, 180_000, "the full 150 s limit plus its slack is accepted")
     }
 
     func testAnAbsurdRaceSignalIsDropped() async {

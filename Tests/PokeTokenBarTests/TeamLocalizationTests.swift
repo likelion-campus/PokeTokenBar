@@ -30,7 +30,11 @@ final class TeamLocalizationTests: XCTestCase {
         XCTAssertEqual(l.plazaRaceItemHint("폭탄"), "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 폭탄")
         XCTAssertEqual(l.plazaGameRules(.race)[1], "C 밀치기 · V 던지기 · 스페이스 앞지르기 · Z 아이템")
         XCTAssertEqual(l.plazaRaceBoom, "펑!")
-        XCTAssertEqual(l.plazaRaceResultMissing(name: "민수", total: 4), "민수 기록 없음 · 합 4")
+        XCTAssertEqual(l.plazaRaceStatus, "장애물 달리기 진행 중")
+        XCTAssertEqual(l.plazaRaceClock(time: "0:23"), "0:23")
+        XCTAssertEqual(l.plazaRaceLeft(seconds: 15), "15초 남음")
+        XCTAssertEqual(l.plazaRaceFinalLine(rank: 1, name: "민수", time: "1:01.0"), "1등 민수 1:01.0")
+        XCTAssertEqual(l.plazaRaceFinalLine(rank: 3, name: "민수", time: nil), "3등 민수 기록 없음")
     }
 
     func testPlazaStrings() {

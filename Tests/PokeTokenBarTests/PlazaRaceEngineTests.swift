@@ -169,13 +169,13 @@ final class PlazaRaceEngineTests: XCTestCase {
 
     // MARK: - Games
 
-    func testThreeRoundsPlayToTheEndAndEveryEngineAgrees() throws {
+    func testTheRoundPlaysToTheEndAndEveryEngineAgrees() throws {
         var room = Room(["a", "b", "c"])
         room.start()
         room.drive(limit: 400, finishAfter: all, stop: { $0.dealt?.endedAt != nil })
         let s = try XCTUnwrap(room.dealt)
         XCTAssertNotNil(s.endedAt)
-        XCTAssertEqual(s.race?.marks.count, 3)
+        XCTAssertEqual(s.race?.marks.count, 1)
         XCTAssertEqual(s.race?.marks[0].compactMap { $0?.ms }, [30_000, 31_000, 32_000])
         XCTAssertEqual(s.race?.left, [])
         XCTAssertEqual(s.winner, "a")
@@ -186,7 +186,7 @@ final class PlazaRaceEngineTests: XCTestCase {
         for id in ["b", "c"] { XCTAssertEqual(room.wrote[id] ?? 0, 0, "only the dealer writes") }
     }
 
-    func testTheRoundRunsAfterTheCountdownAndTheNextAfterTheResult() throws {
+    func testTheRoundRunsAfterTheCountdown() throws {
         var room = Room(["a", "b", "c"])
         let lock = room.start()
         room.run(to: lock + 2.9)
@@ -194,22 +194,15 @@ final class PlazaRaceEngineTests: XCTestCase {
         room.run(to: lock + 3.1)
         XCTAssertEqual(room.phase("b"), .running(round: 1))
         for id in room.live { XCTAssertEqual(try XCTUnwrap(room.runStart(of: id)), lock + PlazaGame.countdownSeconds, accuracy: 0.11, id) }
+    }
+
+    func testThereIsNoResultPhase() {
+        var room = Room(["a", "b", "c"])
+        room.start()
         room.drive(limit: 60, finishAfter: ["a": 5, "b": 5, "c": 5], stop: { $0.scored() == 1 })
-        let wrote = room.base
-        for id in room.live {
-            guard case let .result(round: 1, left: left)? = room.phase(id) else { return XCTFail("\(id): \(String(describing: room.phase(id)))") }
-            XCTAssertEqual(left, 5, accuracy: 0.11)
-        }
-        room.run(to: wrote + 5.1)
-        for id in room.live { guard case .countdown(round: 2, left: _)? = room.phase(id) else { return XCTFail("\(id): \(String(describing: room.phase(id)))") } }
-        let next = try XCTUnwrap(room.runStart())
-        XCTAssertEqual(next, wrote + 8, accuracy: 0.11)
-        room.run(to: wrote + 8.1)
-        for id in room.live {
-            XCTAssertEqual(room.phase(id), .running(round: 2), id)
-            XCTAssertEqual(try XCTUnwrap(room.runStart(of: id)), next, accuracy: 0.11)
-            XCTAssertEqual(room.now(id).timeIntervalSince1970, next + 0.1, accuracy: 0.11)
-        }
+        for id in room.live { XCTAssertEqual(room.phase(id), .over, "straight to the end after the scoring write: \(id)") }
+        room.run(for: 6)
+        for id in room.live { XCTAssertEqual(room.phase(id), .over, id) }
     }
 
     func testAllFinishedEndsTheRoundAtOnce() throws {
@@ -225,57 +218,66 @@ final class PlazaRaceEngineTests: XCTestCase {
         XCTAssertEqual(room.race()?.marks[0].map { $0?.row }, [0, 0, 0])
     }
 
-    func testTwentySecondsAfterTheFirstFinishEndTheRound() throws {
+    func testTheRoundEndsAtTheLimitOrTwentyFiveSecondsAfterTheFirstFinish() throws {
+        // Nobody finishes: the limit, 150 s from the start, not before.
+        var none = Room(["a", "b", "c"])
+        none.start()
+        var noneStart: Double?
+        none.drive(limit: 200, rows: ["a": 30, "b": 20, "c": 45], stop: { r in
+            if noneStart == nil { noneStart = r.runStart() }
+            return r.scored() == 1
+        })
+        let s0 = try XCTUnwrap(noneStart)
+        XCTAssertGreaterThanOrEqual(none.base - s0, 150 - 1e-5, "not at 149.9 s")
+        XCTAssertEqual(none.base - s0, 150, accuracy: 0.4)
+        let marks = try XCTUnwrap(none.race()?.marks[0])
+        XCTAssertEqual(marks.map { $0?.row }, [30, 20, 45])
+        XCTAssertEqual(PlazaRace.ranks(marks), [2, 1, 3])
+        // A finish seen at 40 s: 25 s from the dealer's own sight of it, not from b's own 40 s.
         var room = Room(["a", "b", "c"])
         room.start()
         room.lag["a"] = 5   // the dealer sees b's finish 5 s after b made it
         var start: Double?
-        room.drive(limit: 80, finishAfter: ["b": 10], stop: { r in
+        room.drive(limit: 120, finishAfter: ["b": 40], stop: { r in
             if start == nil { start = r.runStart() }
             return r.scored() == 1
         })
         let s = try XCTUnwrap(start)
-        // 10 s of b's own run + 5 s on the way = the dealer's first sight; 20 s from there, not from b's own 10 s.
-        XCTAssertEqual(room.base - s, 35.1, accuracy: 0.4)
-        XCTAssertGreaterThanOrEqual(room.base - s, 35.0)
-        XCTAssertEqual(room.race()?.marks[0][1]?.ms, 10_000)
+        XCTAssertGreaterThanOrEqual(room.base - s, 70 - 1e-5)
+        XCTAssertEqual(room.base - s, 70.1, accuracy: 0.4)
+        XCTAssertEqual(room.race()?.marks[0][1]?.ms, 40_000)
         XCTAssertNil(room.race()?.marks[0][0]?.ms)
         XCTAssertEqual(room.race()?.marks[0][0]?.row, 50)
-    }
-
-    func testNinetySecondsEndARoundNobodyFinished() throws {
-        var room = Room(["a", "b", "c"])
-        room.start()
-        var start: Double?
-        room.drive(limit: 120, rows: ["a": 30, "b": 20, "c": 45], stop: { r in
-            if start == nil { start = r.runStart() }
+        // A finish seen at 40 s without lag ends it at 65 s, not 64.9 s.
+        var plain = Room(["a", "b", "c"])
+        plain.start()
+        var plainStart: Double?
+        plain.drive(limit: 120, finishAfter: ["b": 40], stop: { r in
+            if plainStart == nil { plainStart = r.runStart() }
             return r.scored() == 1
         })
-        let s = try XCTUnwrap(start)
-        XCTAssertEqual(room.base - s, 90, accuracy: 0.4)
-        XCTAssertGreaterThanOrEqual(room.base - s, 90 - 1e-5)
-        let marks = try XCTUnwrap(room.race()?.marks[0])
-        XCTAssertEqual(marks.map { $0?.row }, [30, 20, 45])
-        XCTAssertEqual(PlazaRace.ranks(marks), [2, 1, 3])
+        let s1 = try XCTUnwrap(plainStart)
+        XCTAssertGreaterThanOrEqual(plain.base - s1, 65 - 1e-5, "not at 64.9 s")
+        XCTAssertEqual(plain.base - s1, 65.1, accuracy: 0.4)
     }
 
     /// Review Focus 3.
     func testARunFromAnotherRoundOrGameIsIgnored() throws {
         var room = Room(["a", "b", "c"])
         room.start()
-        room.drive(limit: 60, finishAfter: ["a": 5, "b": 5, "c": 5], stop: { $0.scored() == 1 })
+        room.run(for: 5)
         let id = try XCTUnwrap(room.dealt?.id)
-        room.forge("c", run: PlazaRaceRun(game: id, round: 1, tile: TilePoint(x: 2, y: 0), facing: .up, finishMs: 10))
-        room.forge("b", run: PlazaRaceRun(game: "another game", round: 2, tile: TilePoint(x: 1, y: 0), facing: .up, finishMs: 10))
+        room.forge("c", run: PlazaRaceRun(game: id, round: 2, tile: TilePoint(x: 2, y: 0), facing: .up, finishMs: 10))
+        room.forge("b", run: PlazaRaceRun(game: "another game", round: 1, tile: TilePoint(x: 1, y: 0), facing: .up, finishMs: 10))
         var start: Double?
-        room.drive(limit: 120, silent: ["b", "c"], stop: { r in
+        room.drive(limit: 200, silent: ["b", "c"], stop: { r in
             if start == nil { start = r.runStart() }
-            return r.scored() == 2
+            return r.scored() == 1
         })
         let s = try XCTUnwrap(start)
-        XCTAssertEqual(room.base - s, 90, accuracy: 0.4, "neither run ended or scored round 2 early")
-        XCTAssertEqual(room.race()?.marks[1].map { $0?.ms }, [nil, nil, nil])
-        XCTAssertEqual(room.race()?.marks[1].map { $0?.row }, [50, 93, 93])
+        XCTAssertEqual(room.base - s, 150, accuracy: 0.4, "neither run ended or scored the round early")
+        XCTAssertEqual(room.race()?.marks[0].map { $0?.ms }, [nil, nil, nil])
+        XCTAssertEqual(room.race()?.marks[0].map { $0?.row }, [50, 93, 93])
     }
 
     /// R11.
@@ -285,23 +287,20 @@ final class PlazaRaceEngineTests: XCTestCase {
         room.drive(limit: 80, finishAfter: ["a": 10, "b": 12], silent: ["c"], stop: { $0.scored() == 1 })
         let marks = try XCTUnwrap(room.race()?.marks[0])
         XCTAssertEqual(marks[2], PlazaRaceMark(ms: nil, row: PlazaRace.maxRows - 1))
-        XCTAssertEqual(PlazaRace.points(marks), [3, 2, 1])
+        XCTAssertEqual(PlazaRace.ranks(marks), [1, 2, 3])
     }
 
     func testALeaverGetsNoMarkAndIsListedAtTheEnd() throws {
         var room = Room(["a", "b", "c"])
         room.start()
-        room.drive(limit: 60, finishAfter: ["a": 5, "b": 5, "c": 5], stop: { $0.scored() == 1 })
-        room.drive(limit: 60, stop: { r in r.phase("a") == .running(round: 2) })
+        room.drive(limit: 60, stop: { r in r.phase("a") == .running(round: 1) })
         room.run(for: 10)
         room.leave("c")
         room.drive(limit: 400, finishAfter: ["a": 20, "b": 21], stop: { $0.dealt?.endedAt != nil })
         let s = try XCTUnwrap(room.dealt)
-        XCTAssertEqual(s.race?.marks.count, 3)
+        XCTAssertEqual(s.race?.marks.count, 1)
         let seat = try XCTUnwrap(s.players.firstIndex(of: "c"))
-        XCTAssertNotNil(s.race?.marks[0][seat])
-        XCTAssertNil(s.race?.marks[1][seat])
-        XCTAssertNil(s.race?.marks[2][seat])
+        XCTAssertNil(s.race?.marks[0][seat])
         XCTAssertEqual(s.race?.left, [seat])
         let last = try XCTUnwrap(PlazaRace.standings(s).last)
         XCTAssertEqual(last.id, "c")
@@ -313,8 +312,7 @@ final class PlazaRaceEngineTests: XCTestCase {
     func testFewerThanTwoPlayersEndTheGameAndDropTheRoundInPlay() throws {
         var room = Room(["a", "b", "c"])
         room.start()
-        room.drive(limit: 60, finishAfter: ["a": 5, "b": 5, "c": 5], stop: { $0.scored() == 1 })
-        room.drive(limit: 60, stop: { r in r.phase("a") == .running(round: 2) })
+        room.drive(limit: 60, stop: { r in r.phase("a") == .running(round: 1) })
         room.run(for: 5)
         room.leave("b")
         room.leave("c")
@@ -323,7 +321,7 @@ final class PlazaRaceEngineTests: XCTestCase {
         for _ in 0..<80 where ended == nil { room.tick(); if room.dealt?.endedAt != nil { ended = room.base - t0 } }
         XCTAssertEqual(try XCTUnwrap(ended), PlazaBomb.absenceGrace, accuracy: 0.3)
         let s = try XCTUnwrap(room.dealt)
-        XCTAssertEqual(s.race?.marks.count, 1, "round 2 was dropped")
+        XCTAssertEqual(s.race?.marks.count, 0, "the round in play was dropped")
         XCTAssertEqual(s.race?.left, s.players.indices.filter { s.players[$0] != "a" })
         XCTAssertEqual(room.phase("a"), .over)
     }
@@ -331,8 +329,7 @@ final class PlazaRaceEngineTests: XCTestCase {
     func testTheDealerVanishingMidRoundHandsOverAndTheRoundStillEnds() throws {
         var room = Room(["a", "b", "c"])
         room.start()
-        room.drive(limit: 60, finishAfter: ["a": 5, "b": 5, "c": 5], stop: { $0.scored() == 1 })
-        room.drive(limit: 60, stop: { r in r.phase("b") == .running(round: 2) })
+        room.drive(limit: 60, stop: { r in r.phase("b") == .running(round: 1) })
         let start = try XCTUnwrap(room.runStart(of: "b"))
         room.run(to: start + 10)
         room.gone = ["a"]
@@ -340,10 +337,10 @@ final class PlazaRaceEngineTests: XCTestCase {
         XCTAssertEqual(room["b"].raceDealer, "a", "not yet")
         room.run(to: start + 13.3)
         XCTAssertEqual(room["b"].raceDealer, "b")
-        XCTAssertEqual(room.scored("b"), 1)
-        room.drive(limit: 120, silent: ["a"], stop: { $0.scored("b") == 2 })
-        XCTAssertEqual(room.now("b").timeIntervalSince1970 - start, 90, accuracy: 0.4, "b's own 90 s")
-        XCTAssertEqual(room.race("b")?.marks[1].map { $0 == nil }, [true, false, false], "a is gone")
+        XCTAssertEqual(room.scored("b"), 0)
+        room.drive(limit: 200, silent: ["a"], stop: { $0.scored("b") == 1 })
+        XCTAssertEqual(room.now("b").timeIntervalSince1970 - start, 150, accuracy: 0.4, "b's own 150 s")
+        XCTAssertEqual(room.race("b")?.marks[0].map { $0 == nil }, [true, false, false], "a is gone")
         XCTAssertEqual(room.wrote["b"], 1)
         XCTAssertEqual(room.race("b"), room.race("c"))
     }
@@ -357,21 +354,8 @@ final class PlazaRaceEngineTests: XCTestCase {
         room.gone = ["a"]   // the dealer vanishes 12 s after the finish
         room.drive(limit: 60, finishAfter: ["b": 10], silent: ["a"], stop: { $0.scored("b") == 1 })
         XCTAssertEqual(room.scored("b"), 1)
-        // b's own sight of the finish began about 10 s in: the round ends at about 30 s, not 20 s after the hand-off.
-        XCTAssertLessThan(room.now("b").timeIntervalSince1970 - start, 33)
-    }
-
-    func testTheDealerVanishingBetweenRoundsHandsOver() throws {
-        var room = Room(["a", "b", "c"])
-        room.start()
-        room.drive(limit: 60, finishAfter: ["a": 5, "b": 5, "c": 5], stop: { $0.scored() == 1 })
-        room.run(for: 2)
-        room.gone = ["a"]
-        room.drive(limit: 40, finishAfter: ["b": 5, "c": 6], silent: ["a"], stop: { $0.scored("b") == 2 })
-        XCTAssertEqual(room.scored("b"), 2)
-        XCTAssertEqual(room["b"].raceDealer, "b")
-        XCTAssertEqual(room.race("b"), room.race("c"))
-        XCTAssertNil(room.race("b")?.marks[1][0])
+        // b's own sight of the finish began about 10 s in: the round ends at about 35 s, not 25 s after the hand-off.
+        XCTAssertLessThan(room.now("b").timeIntervalSince1970 - start, 38)
     }
 
     func testTheSameRaceEndsTheSameWithClocksFortyFiveSecondsApart() throws {
@@ -390,21 +374,21 @@ final class PlazaRaceEngineTests: XCTestCase {
         let skewed = try XCTUnwrap(play(skew: ["a": 44, "b": -45]))
         XCTAssertEqual(plain.0.marks, skewed.0.marks)
         XCTAssertEqual(plain.1, skewed.1)
-        XCTAssertEqual(plain.0.marks.count, 3)
+        XCTAssertEqual(plain.0.marks.count, 1)
     }
 
     func testTheLongestRaceEndsInsideTheGameLife() throws {
         XCTAssertLessThan(PlazaGame.recruitSeconds + PlazaGame.hostGrace + PlazaGame.countdownSeconds
-                          + 3 * (PlazaRace.resultSeconds + 3 + PlazaRace.roundSeconds + PlazaBomb.absenceGrace)
+                          + (PlazaRace.roundSeconds + PlazaBomb.absenceGrace)
                           + PlazaRace.finalSeconds + 2 * 45, PlazaGame.maxLife)
         var room = Room(["a", "b", "c", "d"], skew: ["a": 45, "b": -45])
         room.start(host: "c")
         var alwaysAlive = true
-        room.drive(limit: 600, stop: { r in
+        room.drive(limit: 300, stop: { r in
             if !r.live.allSatisfy({ r[$0].phase(now: r.now($0)) != nil }) { alwaysAlive = false }
             return r.dealt?.endedAt != nil
         })
-        XCTAssertEqual(room.dealt?.race?.marks.count, 3)
+        XCTAssertEqual(room.dealt?.race?.marks.count, 1)
         XCTAssertNotNil(room["c"].state?.endedAt)
         XCTAssertTrue(alwaysAlive)
         for id in room.live { XCTAssertNotNil(room[id].phase(now: room.now(id)), id) }
@@ -509,10 +493,6 @@ final class PlazaRaceEngineTests: XCTestCase {
         XCTAssertEqual(room["b"].raceRun, run("b", game: id, round: 1))
         room["c"].setRaceRun(run("c", game: id, round: 1))
         XCTAssertNil(room["c"].raceRun, "a watcher plays no run")
-        room.drive(limit: 120, finishAfter: ["a": 5, "b": 5], stop: { $0.scored() == 1 })
-        XCTAssertNil(room["b"].raceRun, "the round changed")
-        room["b"].setRaceRun(run("b", game: id, round: 1))
-        XCTAssertNil(room["b"].raceRun, "round 1 is over")
         room.drive(limit: 400, finishAfter: ["a": 5, "b": 5], stop: { $0.dealt?.endedAt != nil })
         XCTAssertNil(room["b"].raceRun, "the game is over")
     }

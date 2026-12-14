@@ -109,7 +109,7 @@ final class PlazaRaceMovesTests: XCTestCase {
             bad.append(s)
         }
         for s in bad { XCTAssertNil(PlazaRaceSignal.accepted(s), "\(s)") }
-        let over = PlazaRaceSignal(game: "g", round: 3, action: .overtake, target: "a", direction: nil, tiles: nil, tile: tile(13, 93))
+        let over = PlazaRaceSignal(game: "g", round: 1, action: .overtake, target: "a", direction: nil, tiles: nil, tile: tile(13, 93))
         XCTAssertEqual(PlazaRaceSignal.accepted(over), over)
         var noTarget = over
         noTarget.target = nil

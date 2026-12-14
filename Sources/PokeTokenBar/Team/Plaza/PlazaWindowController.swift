@@ -3967,7 +3967,7 @@ extension PlazaWindowController {
         race.setRivals(rivals)
     }
 
-    /// Takes the stage for a player of a team race, one scene per round, and gives it back after the final board. Anyone else keeps the plaza.
+    /// Takes the stage for a player of a team race, one scene for its one round, and gives it back after the final board. Anyone else keeps the plaza.
     fileprivate func syncRace(now: Date) {
         guard let s = game.state, s.kind == PlazaGameKind.race.rawValue, s.race != nil, s.startsAt != nil, game.isPlayer,
               let phase = game.racePhase(now: now), let seat = s.players.firstIndex(of: memberID()) else {
@@ -3978,7 +3978,6 @@ extension PlazaWindowController {
         let round: Int
         switch phase {
         case .countdown(let k, _), .running(let k): round = k
-        case .result(let k, _): round = k + 1   // the next round's scene is built now, under the result board
         case .over:
             return syncRaceFinal(s, now: now)
         }
@@ -4004,9 +4003,6 @@ extension PlazaWindowController {
             presentRace(race, runningAt: uptime() + start.timeIntervalSince(now))
             pushRivals()   // the rivals exist before their cached pictures are given
             for (id, frames) in memberFrames where s.players.contains(id) { race.setRivalFrames(id, frames) }
-            if case .result(let k, _) = phase {
-                race.setBoard(PlazaRaceBoard.round(s, round: k, me: memberID()) { [self] in seatLook($0).name })
-            }
             if !hud.isRendering { race.setShown(false) }
         }
         pushRivals()

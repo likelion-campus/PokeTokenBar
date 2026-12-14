@@ -1,14 +1,12 @@
 import Foundation
 
-// 장애물 달리기's shared state and its scores. The dealer is the only writer of `PlazaGameState.race`; every Mac computes the same
-// ranks, points and standings from it. Built like the number auction (`PlazaAuction`).
+// 장애물 달리기's shared state and its ranks. The dealer is the only writer of `PlazaGameState.race`; every Mac computes the same
+// ranks and standings from it. Built like the number auction (`PlazaAuction`).
 
 extension PlazaRace {
-    static let maxPlayers = 8, rounds = 3, maxRows = 94
-    static let roundSeconds: TimeInterval = 90, afterFirstFinish: TimeInterval = 20, resultSeconds: TimeInterval = 5, finalSeconds: TimeInterval = 8
-    /// The last round's points count this many times.
-    static let lastRoundFactor = 2
-    static let maxFinishMs = 120_000, maxStep = 1_000
+    static let maxPlayers = 8, rounds = 1, maxRows = 94
+    static let roundSeconds: TimeInterval = 150, afterFirstFinish: TimeInterval = 25, finalSeconds: TimeInterval = 8
+    static let maxFinishMs = 180_000, maxStep = 1_000
 
     /// Where a seat starts on the start line: x = (2·seat + 1) · columns / (2 · players), integer division.
     static func startTile(seat: Int, of players: Int, row: Int) -> TilePoint {
@@ -16,7 +14,7 @@ extension PlazaRace {
     }
 }
 
-/// How one seat stood when a round ended. `ms` is the finish time on the runner's own clock; nil when it had not finished, with the
+/// How one seat stood when the round ended. `ms` is the finish time on the runner's own clock; nil when it had not finished, with the
 /// `row` it had reached (smaller is closer to the finish).
 struct PlazaRaceMark: Codable, Hashable, Sendable {
     var ms: Int?
@@ -24,7 +22,7 @@ struct PlazaRaceMark: Codable, Hashable, Sendable {
 }
 
 struct PlazaRaceState: Codable, Hashable, Sendable {
-    /// One row per scored round, by seat; nil: not racing at that round's end. `marks.count + 1` is the round in play.
+    /// One row per scored round (at most one), by seat; nil: not racing at the round's end. `marks.count + 1` is the round in play.
     var marks: [[PlazaRaceMark?]] = []
     /// Seats out, ascending; written once, with the end.
     var left: [Int] = []
@@ -58,14 +56,8 @@ struct PlazaRaceRun: Codable, Hashable, Sendable {
 struct PlazaRaceStanding: Equatable {
     var id: String
     var seat: Int
-    /// Raw points per scored round, nil for a round the seat did not race.
-    var points: [Int?]
-    /// The sum, with round 3 times `lastRoundFactor`.
-    var total: Int
-    /// The seat's rank in the last scored round; nil when it had no mark there.
-    var lastRank: Int?
     var left: Bool
-    /// nil for leavers. Equal totals and equal last ranks share a rank.
+    /// nil for leavers. Equal finish times (or, for those who did not finish, equal rows) share a rank.
     var rank: Int?
 }
 
@@ -84,47 +76,33 @@ extension PlazaRace {
         return marks.map { m in m.map { m in 1 + present.filter { better($0, than: m) }.count } }
     }
 
-    /// n − rank + 1, with n the seats that raced.
-    static func points(_ marks: [PlazaRaceMark?]) -> [Int?] {
-        let n = marks.compactMap { $0 }.count
-        return ranks(marks).map { $0.map { n - $0 + 1 } }
-    }
-
     static func standings(_ s: PlazaGameState) -> [PlazaRaceStanding] {
-        let marks = s.race?.marks ?? []
+        let marks = s.race?.marks.first
         let left = Set(s.race?.left ?? [])
-        let perRound = marks.map(points)
-        let lastRanks = marks.last.map(ranks)
+        let ranks = marks.map(ranks)
+        let raced = marks?.compactMap { $0 }.count ?? 0
         var rows = s.players.indices.map { seat -> PlazaRaceStanding in
-            let pts = perRound.map { $0[seat] }
-            let total = pts.enumerated().reduce(0) { $0 + ($1.element ?? 0) * ($1.offset == rounds - 1 ? lastRoundFactor : 1) }
-            return PlazaRaceStanding(id: s.players[seat], seat: seat, points: pts, total: total,
-                                     lastRank: lastRanks?[seat], left: left.contains(seat), rank: nil)
+            let isLeft = left.contains(seat)
+            // No marks at all (the race ended early): everyone who stayed is level. A stayer with no mark in a written row ranks after all who raced.
+            let rank: Int? = isLeft ? nil : (ranks.map { $0[seat] ?? raced + 1 } ?? 1)
+            return PlazaRaceStanding(id: s.players[seat], seat: seat, left: isLeft, rank: rank)
         }
-        func precedes(_ a: PlazaRaceStanding, _ b: PlazaRaceStanding) -> Bool {
+        rows.sort { a, b in
             if a.left != b.left { return !a.left }
-            if a.total != b.total { return a.total > b.total }
-            if a.lastRank != b.lastRank { return (a.lastRank ?? Int.max) < (b.lastRank ?? Int.max) }
+            if a.rank != b.rank { return (a.rank ?? Int.max) < (b.rank ?? Int.max) }
             return a.id < b.id
-        }
-        func level(_ a: PlazaRaceStanding, _ b: PlazaRaceStanding) -> Bool { a.total == b.total && a.lastRank == b.lastRank }
-        rows.sort(by: precedes)
-        let staying = rows.filter { !$0.left }
-        for i in rows.indices where !rows[i].left {
-            rows[i].rank = 1 + staying.filter { $0.total != rows[i].total ? $0.total > rows[i].total : (!level($0, rows[i]) && precedes($0, rows[i])) }.count
         }
         return rows
     }
 
-    /// Appends a finished round's marks (one per seat). The third ends the game in the same write: a running state with every round
-    /// scored could never be dealt again. nil when there is no race to score.
+    /// Appends the round's marks (one per seat) and ends the game in the same write: a running state with its round scored could never be dealt
+    /// again. nil when there is no race to score.
     static func scored(_ s: PlazaGameState, marks: [PlazaRaceMark?], playing: Set<Int>, at t: Double) -> PlazaGameState? {
         guard var r = s.race, s.endedAt == nil, r.marks.count < rounds, marks.count == s.players.count else { return nil }
         r.marks.append(marks)
         r.step = min(r.step + 1, maxStep)
         var next = s
         next.race = r
-        guard r.marks.count >= rounds else { return next }
         next = ended(next, playing: playing, at: t)
         next.race?.step = r.step
         return next

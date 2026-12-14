@@ -596,16 +596,16 @@ extension PlazaRace {
     /// Team: what the HUD says. `rank` is "지금 N등" (mine now); `finishRank` is mine among the finishers; `firstFinishMs` is this scene's own first
     /// sight of a finish in my run's ms. A board shows with the dark cover before the countdown (and a final one at any time), and then
     /// nothing else does.
-    static func teamTexts(ms: Int, round: Int, finishedAt: Int?, finishRank: Int?, rank: Int, firstFinishMs: Int?, board: PlazaRaceBoard?,
+    static func teamTexts(ms: Int, finishedAt: Int?, finishRank: Int?, rank: Int, firstFinishMs: Int?, board: PlazaRaceBoard?,
                           item: PlazaRaceItem? = nil) -> PlazaRaceHUDTexts {
         let l = L(.ko)
         if let board, ms < -PlazaRace.countdown || board.isFinal { return PlazaRaceHUDTexts(board: board) }
         let time: String
         if let first = firstFinishMs {
             let end = min(first + Int(PlazaRace.afterFirstFinish * 1000), Int(PlazaRace.roundSeconds * 1000))
-            time = l.plazaRaceRoundLeft(round: round, of: PlazaRace.rounds, seconds: max((end - ms + 999) / 1000, 0))
+            time = l.plazaRaceLeft(seconds: max((end - ms + 999) / 1000, 0))
         } else {
-            time = l.plazaRaceRoundClock(round: round, of: PlazaRace.rounds, time: clockText(max(ms, 0), tenths: false))
+            time = l.plazaRaceClock(time: clockText(max(ms, 0), tenths: false))
         }
         if let done = finishedAt {
             return PlazaRaceHUDTexts(top: time, center: l.plazaRaceFinishRank(finishRank ?? rank), sub: clockText(done, tenths: true))
@@ -870,8 +870,8 @@ extension PlazaRace {
         guard let hud else { return }
         let finish = runner.finishedAt
         let field = self.field
-        guard case .team(_, let round, _, _, _) = mode else { return }
-        hudTexts = Self.teamTexts(ms: ms, round: round, finishedAt: finish, finishRank: finish.map { field.finishRank(ms: $0) },
+        guard case .team = mode else { return }
+        hudTexts = Self.teamTexts(ms: ms, finishedAt: finish, finishRank: finish.map { field.finishRank(ms: $0) },
                                   rank: field.rank(row: runner.tile.y), firstFinishMs: firstFinishMs, board: board, item: bag.held)
         var rows = Dictionary(uniqueKeysWithValues: field.rivals.map { ($0.id, $0.finishMs == nil ? $0.tile.y : 0) })
         rows[me] = finish == nil ? runner.tile.y : 0

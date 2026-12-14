@@ -1068,10 +1068,10 @@ extension PlazaGameTests {
         XCTAssertNil(PlazaGame.accepted(onRace, now: now), "a berry payload on a race")
     }
 
-    func testThreeScoredRoundsWithoutTheEndAreRefused() {
+    func testTheScoredRoundWithoutTheEndIsRefused() {
         let now = Date(timeIntervalSince1970: 1_800_000_031)
         let row: [PlazaRaceMark?] = [PlazaRaceMark(ms: 1000, row: 7), nil]
-        var s = raceState(players: 2) { $0.marks = [row, row, row]; $0.step = 3 }
+        var s = raceState(players: 2) { $0.marks = [row]; $0.step = 1 }
         XCTAssertNil(PlazaGame.accepted(s, now: now))
         s.endedAt = 1_800_000_031
         XCTAssertNotNil(PlazaGame.accepted(s, now: now))
