@@ -1,0 +1,198 @@
+import XCTest
+@testable import PokeTokenBar
+
+/// The flag game's drawing: the caller, the flags, the fallen, the time bar and the camera texts, on the plaza's own stage.
+@MainActor
+final class PlazaFlagShowTests: XCTestCase {
+    private let viewport = CGSize(width: 600, height: 372)
+    private let blue = PlazaRGBA(r: 40, g: 80, b: 220, a: 255), green = PlazaRGBA(r: 40, g: 200, b: 60, a: 255)
+
+    private struct Rig { let scene: PlazaScene; let show: PlazaFlagShow; let seats: [PlazaFlagSeat]; let baseRoot: [PlazaNode]; let baseCamera: [PlazaNode] }
+
+    private func solid(_ w: Int, _ h: Int, _ c: PlazaRGBA) -> PlazaImage {
+        var b = PlazaBitmap(width: w, height: h)
+        for y in 0..<h { for x in 0..<w { b[x, y] = c } }
+        return PlazaImage(bitmap: b)
+    }
+
+    private func frames() -> PlazaCharacterFrames {
+        PlazaCharacterFrames(front: [PlazaFrame(image: solid(24, 30, blue), delay: 0.1)], back: [PlazaFrame(image: solid(24, 30, green), delay: 0.1)])
+    }
+
+    private func rig(zoom: Int = 1, names: String = "봇", pictures: Bool = true, reduceMotion: Bool = false) async throws -> Rig {
+        let sheet = try XCTUnwrap(PlatformPlaza.tileSheet(), "bundled plaza-tiles.png missing")
+        let art = try XCTUnwrap(PlazaFlagArt(sheet: sheet))
+        let map = PlazaMapData.map
+        let stage = PlazaHeadlessStage(size: viewport)
+        let scene = PlazaScene(map: map, mapImage: PlazaTileArt.plainGrassImage(map), start: map.spawn, zoom: zoom, nickname: "나", stage: stage)
+        pinPlazaClock(scene)
+        scene.backingOverride = 2
+        scene.currentModifiers = { [] }
+        scene.myActor.setFrames(frames())
+        scene.cameraFocus = PlazaFlagLayout.view(players: 8, viewport: viewport).focus
+        let tiles = PlazaFlagLayout.seats(8)
+        let seats = (0..<8).map { i -> PlazaFlagSeat in
+            if i == 3 { return PlazaFlagSeat(id: "me", name: "나", tile: tiles[i], actor: scene.myActor, ownsActor: false) }
+            let actor = PlazaActor(name: names, color: PlazaColor(hex: 0xFFFFFF))
+            if pictures { actor.setFrames(frames()) }
+            return PlazaFlagSeat(id: "bot\(i)", name: names, tile: tiles[i], actor: actor, ownsActor: true)
+        }
+        let baseRoot = scene.root.children, baseCamera = scene.stage.camera?.children ?? []
+        let show = PlazaFlagShow(scene: scene, art: art, seats: seats, reduceMotion: reduceMotion)
+        scene.update(1000)
+        return Rig(scene: scene, show: show, seats: seats, baseRoot: baseRoot, baseCamera: baseCamera)
+    }
+
+    private func frame(_ build: (inout PlazaFlagFrame) -> Void = { _ in }) -> PlazaFlagFrame {
+        var f = PlazaFlagFrame()
+        f.raised = Array(repeating: nil, count: 8); f.out = Array(repeating: false, count: 8); f.verdicts = Array(repeating: nil, count: 8)
+        build(&f)
+        return f
+    }
+
+    private func sameNodes(_ a: [PlazaNode], _ b: [PlazaNode]) -> Bool { a.count == b.count && zip(a, b).allSatisfy { $0 === $1 } }
+
+    func testTheShowAddsItsNodesAndRemoveLeavesThePlazaAsItWas() async throws {
+        let r = try await rig()
+        r.show.setCallerFrames(frames())
+        XCTAssertFalse(sameNodes(r.scene.root.children, r.baseRoot))
+        r.show.show(frame { $0.out[3] = true }, clock: 1, dt: 0.016)
+        XCTAssertTrue(r.seats[3].actor.greyed)
+        r.show.remove()
+        XCTAssertTrue(sameNodes(r.scene.root.children, r.baseRoot))
+        XCTAssertTrue(sameNodes(r.scene.stage.camera?.children ?? [], r.baseCamera))
+        XCTAssertFalse(r.scene.myActor.greyed)
+        XCTAssertEqual(r.scene.myActor.plateLift, 0)
+        for seat in r.seats where seat.ownsActor { XCTAssertTrue(seat.actor.worldNodes.allSatisfy { $0.parent == nil }) }
+    }
+
+    func testTheCallerStandsUnderTheCampfireWithItsFlagsDown() async throws {
+        let r = try await rig()
+        r.show.setCallerFrames(frames())
+        r.show.show(frame(), clock: 1, dt: 0.016)
+        XCTAssertEqual(r.show.caller.characterX, 768, accuracy: 0.5)
+        XCTAssertEqual(r.show.shown(seat: nil), PlazaFlagCall.Shown(blue: false, white: false))
+        let flags = r.show.callerFlags
+        XCTAssertEqual(flags.blue.size, CGSize(width: 52, height: 110))
+        XCTAssertEqual(flags.white.size, CGSize(width: 52, height: 110))
+        XCTAssertLessThan(flags.blue.position.x, 768)
+        XCTAssertGreaterThan(flags.white.position.x, 768 - 52)
+        XCTAssertLessThan(flags.blue.position.x, flags.white.position.x)
+    }
+
+    func testFlagsFollowTheFrame() async throws {
+        let r = try await rig()
+        r.show.setCallerFrames(frames())
+        r.show.show(frame { $0.caller = .init(blue: true, white: false); $0.raised[3] = .white; $0.raised[0] = .blue }, clock: 1, dt: 0.016)
+        XCTAssertEqual(r.show.shown(seat: nil), PlazaFlagCall.Shown(blue: true, white: false))
+        XCTAssertEqual(r.show.shown(seat: 3), PlazaFlagCall.Shown(blue: false, white: true))
+        XCTAssertEqual(r.show.shown(seat: 0), PlazaFlagCall.Shown(blue: true, white: false))
+        for i in [1, 2, 4, 5, 6, 7] { XCTAssertEqual(r.show.shown(seat: i), PlazaFlagCall.Shown(blue: false, white: false)) }
+        for (i, pair) in r.show.flagSprites.enumerated() {
+            XCTAssertEqual(pair.blue.size, CGSize(width: 26, height: 55))
+            XCTAssertEqual(pair.white.zPosition, r.seats[i].actor.characterZ - 0.0001, accuracy: 0.00001)
+        }
+    }
+
+    func testAFallenSeatIsGreyWithStars() async throws {
+        let r = try await rig()
+        r.show.show(frame { $0.out[5] = true; $0.raised[5] = .blue }, clock: 1, dt: 0.016)
+        XCTAssertTrue(r.seats[5].actor.greyed)
+        XCTAssertFalse(r.show.stars[5].root.isHidden)
+        XCTAssertTrue(r.show.stars[4].root.isHidden)
+        XCTAssertEqual(r.show.shown(seat: 5), PlazaFlagCall.Shown(blue: false, white: false))
+        let head = r.seats[5].actor.characterY + r.seats[5].actor.characterSize.height
+        XCTAssertGreaterThan(r.show.stars[5].root.children[0].position.y, head - 10)
+        r.show.show(frame(), clock: 1.1, dt: 0.016)
+        XCTAssertFalse(r.seats[5].actor.greyed)
+        XCTAssertTrue(r.show.stars[5].root.isHidden)
+    }
+
+    func testStarsHoldStillWithReduceMotion() async throws {
+        let r = try await rig(reduceMotion: true)
+        let f = frame { $0.out[2] = true }
+        r.show.show(f, clock: 1, dt: 0.016)
+        let a = r.show.stars[2].root.children.map(\.position)
+        r.show.show(f, clock: 1.3, dt: 0.016)
+        XCTAssertEqual(r.show.stars[2].root.children.map(\.position), a)
+        let spinning = try await rig(reduceMotion: false)
+        spinning.show.show(f, clock: 1, dt: 0.016)
+        let s1 = spinning.show.stars[2].root.children.map(\.position)
+        spinning.show.show(f, clock: 1.1, dt: 0.016)
+        XCTAssertNotEqual(spinning.show.stars[2].root.children.map(\.position), s1)
+    }
+
+    func testWithoutMrMimeOnlyTheFlagsShow() async throws {
+        let r = try await rig()
+        r.show.setCallerFrames(frames())
+        r.show.setCallerFrames(nil)
+        XCTAssertTrue(r.show.caller.worldNodes.allSatisfy { $0.parent == nil })
+        r.show.show(frame { $0.timer = 1 }, clock: 1, dt: 0.016)
+        let foot = PlazaFlagLayout.callerFoot
+        let h = PlazaMapData.map.pixelSize.height
+        let figure = CGRect(x: foot.x - 20, y: h - foot.y, width: 40, height: 56)
+        let expected = PlazaFlagLayout.flagFrames(figure: figure, scale: 2)
+        XCTAssertEqual(r.show.callerFlags.blue.position.x, expected.blue.minX, accuracy: 0.01)
+        XCTAssertEqual(r.show.callerFlags.blue.position.y, expected.blue.minY, accuracy: 0.01)
+        XCTAssertEqual(r.show.timerTrack.position.y, expected.blue.maxY + 6, accuracy: 0.01)
+        XCTAssertFalse(r.show.timerTrack.isHidden)
+    }
+
+    func testTheTimeBarShrinks() async throws {
+        let r = try await rig()
+        r.show.setCallerFrames(frames())
+        r.show.show(frame { $0.timer = 1 }, clock: 1, dt: 0.016)
+        XCTAssertEqual(r.show.timerFill.size.width, 48, accuracy: 0.001)
+        XCTAssertEqual(r.show.timerTrack.size, CGSize(width: 48, height: 4))
+        XCTAssertEqual(r.show.timerTrack.position.y, r.show.callerFlags.blue.position.y + 110 + 6, accuracy: 0.01)
+        let left = r.show.timerFill.position.x
+        r.show.show(frame { $0.timer = 0.25 }, clock: 1, dt: 0.016)
+        XCTAssertEqual(r.show.timerFill.size.width, 12, accuracy: 0.001)
+        XCTAssertEqual(r.show.timerFill.position.x, left, accuracy: 0.001)
+        r.show.show(frame(), clock: 1, dt: 0.016)
+        XCTAssertTrue(r.show.timerTrack.isHidden)
+        XCTAssertTrue(r.show.timerFill.isHidden)
+    }
+
+    func testTextsSitWhereTheSpecSays() async throws {
+        let r = try await rig()
+        r.show.show(frame { $0.big = "3"; $0.keysLine = true; $0.verdicts[3] = .pass }, clock: 1, dt: 0.016)
+        XCTAssertEqual(r.show.bigText, "3")
+        XCTAssertEqual(r.show.keysText, L(.ko).plazaFlagKeys)
+        XCTAssertEqual(r.show.verdictTexts[3], L(.ko).plazaFlagGood)
+        let texts = r.scene.stage.camera?.children.compactMap { $0 as? PlazaSprite } ?? []
+        func at(_ p: CGPoint) -> Bool { texts.contains { abs($0.position.x - p.x) < 0.01 && abs($0.position.y - p.y) < 0.01 } }
+        XCTAssertTrue(at(CGPoint(x: 0, y: 372 / 2 - 76)))
+        XCTAssertTrue(at(CGPoint(x: -PlazaRosterMetrics.coveredWidth / 2, y: -372 / 2 + 24)))
+        let plate = r.scene.myActor
+        let label = try XCTUnwrap(texts.first { abs($0.position.x - plate.namePlatePosition.x) < 0.01 && $0.position.y > plate.namePlateTop })
+        XCTAssertEqual(label.position.y - label.size.height / 2, plate.namePlateTop + 2, accuracy: 0.01)
+        r.show.show(frame { $0.verdicts[3] = .wrong }, clock: 1, dt: 0.016)
+        XCTAssertEqual(r.show.verdictTexts[3], L(.ko).plazaFlagOut)
+        XCTAssertNil(r.show.bigText)
+        XCTAssertNil(r.show.keysText)
+    }
+
+    func testBotsStandAtTheirSeatsFacingAway() async throws {
+        let r = try await rig()
+        r.show.show(frame(), clock: 1, dt: 0.016)
+        let seat = r.seats[6]
+        let foot = PlazaWalker.footPoint(from: seat.tile, to: seat.tile, progress: 0)
+        XCTAssertEqual(seat.actor.characterX, foot.x, accuracy: 0.5)
+        let texture = try XCTUnwrap((seat.actor.worldNodes[1] as? PlazaSprite)?.texture)
+        let pixel = texture.image.pixels[12, 15]
+        XCTAssertEqual([pixel.r, pixel.g, pixel.b], [green.r, green.g, green.b], "the back frame, not the front")
+        XCTAssertEqual(seat.actor.characterY, PlazaMapData.map.pixelSize.height - foot.y, accuracy: 0.5)
+    }
+
+    func testPlatesStaggerAtZoomOne() async throws {
+        let r = try await rig(zoom: 1, names: "AAAAAA")
+        for k in 0..<2 { r.show.show(frame(), clock: 1 + Double(k), dt: 0.016); r.scene.update(1001 + Double(k) / 60) }
+        let ys = r.seats.map(\.actor.namePlatePosition.y)
+        for i in stride(from: 1, to: 8, by: 2) where i != 3 { XCTAssertGreaterThan(ys[i], ys[i - 1] + 1) }
+        let wide = try await rig(zoom: 3, names: "A")
+        for k in 0..<2 { wide.show.show(frame(), clock: 1 + Double(k), dt: 0.016); wide.scene.update(1001 + Double(k) / 60) }
+        let flat = wide.seats.filter { $0.ownsActor }.map(\.actor.namePlatePosition.y)
+        XCTAssertEqual(Set(flat).count, 1)
+    }
+}

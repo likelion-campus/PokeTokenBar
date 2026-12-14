@@ -1037,3 +1037,10 @@ extension L {
         }
     }
 }
+
+extension L {
+    /// 청기백기: the words on the plaza stage.
+    var plazaFlagGood: String { "좋아!" }
+    var plazaFlagOut: String { "탈락" }
+    var plazaFlagKeys: String { "← 청기 · → 백기" }
+}
