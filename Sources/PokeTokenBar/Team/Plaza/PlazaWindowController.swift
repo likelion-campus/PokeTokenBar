@@ -1467,7 +1467,10 @@ import Observation
                 showBanner(l.plazaGameOutBanner(nickname: name(blown)))
             }
         }
-        if s.endedAt != nil, !(same && old?.endedAt != nil) {
+        // The results of a flag game I hold arrive after an old app's results-less end: the winners' party is still due.
+        let resultsArrived = same && teamFlagGame == s.id && s.kind == PlazaGameKind.flags.rawValue
+            && (old?.flags?.results ?? []).isEmpty && !(s.flags?.results ?? []).isEmpty
+        if s.endedAt != nil, !(same && old?.endedAt != nil) || resultsArrived {
             if game.lostConnection == s.id {
                 // 연결이 끊겨 내가 빠진 판: 누가 이겼는지는 이 Mac이 알 수 없다.
             } else if s.kind == PlazaGameKind.race.rawValue, s.startsAt != nil {
@@ -3099,6 +3102,7 @@ import Observation
         race.leaveStage()
         raceScene = nil
         teamRace = nil
+        raceResultlessEndSince = nil
         shownRivals = nil
         raceFinalSeen = nil
         scene?.takeStage()
@@ -3117,6 +3121,11 @@ import Observation
     private var flagArt: PlazaFlagArt?
     /// The team game the shown play belongs to; nil for the solo try.
     private var teamFlagGame: String?
+    /// My uptime when I first held the play of an ended game whose copy had no results (an old app's relay).
+    private var flagResultlessEndSince: TimeInterval?
+    /// The same for a race whose end came without its payload.
+    private var raceResultlessEndSince: TimeInterval?
+    private static let flagResultWait: TimeInterval = 5
 
     private func makeFlagArt() -> PlazaFlagArt? {
         if let flagArt { return flagArt }
@@ -3178,6 +3187,7 @@ import Observation
         play.stop()
         flagPlay = nil
         teamFlagGame = nil
+        flagResultlessEndSince = nil
         hud.suppressed = []
         refreshHint()
         if let scene { sendPosition(inPlaza: true, scene: scene) }
@@ -4079,6 +4089,16 @@ extension PlazaWindowController {
 
     /// Takes the stage for a player of a team race, one scene for its one round, and gives it back after the final board. Anyone else keeps the plaza.
     fileprivate func syncRace(now: Date) {
+        // v2.5.651 and older relay a race2 end without its payload, and that copy outranks the running one. While I race this game, the dealer's
+        // copy is on its way: wait for it, on my own clock and for a few seconds at most.
+        if let s = game.state, s.kind == PlazaGameKind.race.rawValue, s.startsAt != nil, s.endedAt != nil, s.race == nil,
+           teamRace?.game == s.id, game.isPlayer {
+            let since = raceResultlessEndSince ?? uptime()
+            raceResultlessEndSince = since
+            if uptime() - since < Self.flagResultWait { return }
+        } else {
+            raceResultlessEndSince = nil
+        }
         guard let s = game.state, s.kind == PlazaGameKind.race.rawValue, s.race != nil, s.startsAt != nil, game.isPlayer,
               let phase = game.racePhase(now: now), let seat = s.players.firstIndex(of: memberID()) else {
             if teamRace != nil { endRace() }   // a solo race is not mine to end here
@@ -4149,11 +4169,23 @@ extension PlazaWindowController {
     fileprivate func syncFlags(now: Date) {
         let me = memberID()
         // A member the game lists plays it or has lost it; a watcher saw it recruit and is not in it (a lost connection ends my play, never turns it into a watch).
-        guard let s = game.state, s.kind == PlazaGameKind.flags.rawValue, s.startsAt != nil, s.flags != nil,
+        guard let s = game.state, s.kind == PlazaGameKind.flags.rawValue, s.startsAt != nil,
               s.players.contains(me) ? game.isPlayer : game.flagWatchable else {
             if teamFlagGame != nil { endFlagGame() }
             return
         }
+        if s.flags == nil {
+            // An app that does not know `flags` relays the end without them, and that copy outranks the running one. While I hold this game's play,
+            // the dealer's copy with the results is on its way: wait for it, on my own clock and for a few seconds at most.
+            if s.endedAt != nil, teamFlagGame == s.id {
+                let since = flagResultlessEndSince ?? uptime()
+                flagResultlessEndSince = since
+                if uptime() - since < Self.flagResultWait { return }
+            }
+            if teamFlagGame != nil { endFlagGame() }
+            return
+        }
+        flagResultlessEndSince = nil
         let playing = s.players.contains(me)
         if let team = teamFlagGame, team != s.id { endFlagGame() }
         if teamFlagGame == nil {

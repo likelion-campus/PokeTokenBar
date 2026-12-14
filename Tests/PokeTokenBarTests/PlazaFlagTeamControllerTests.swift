@@ -41,6 +41,8 @@ final class PlazaFlagTeamControllerTests: XCTestCase {
         var engine: PlazaGameEngine
         /// This Mac's wall clock runs this far ahead of the test's.
         var skew: Double = 0
+        /// A muted node tells nobody: a test sends its presence by hand.
+        var muted = false
         var id: String { settings.memberID }
         init(settings: TeamSettings, session: TeamSession, transport: FakeTeamTransport) {
             self.settings = settings; self.session = session; self.transport = transport
@@ -60,7 +62,7 @@ final class PlazaFlagTeamControllerTests: XCTestCase {
             tell()
         }
 
-        func tell() { session.updateGame(engine.state, join: engine.joined, flag: engine.flagReport) }
+        func tell() { guard !muted else { return }; session.updateGame(engine.state, join: engine.joined, flag: engine.flagReport) }
 
         /// This teammate's own report for the game in play.
         func report(passed: Int, out: Bool = false, presses: Int = 0, side: PlazaFlagSide? = nil) {
@@ -191,6 +193,118 @@ final class PlazaFlagTeamControllerTests: XCTestCase {
     /// Runs until my clock reads `ms` of the game (a step may overshoot it by one dt).
     private func runTo(_ w: World, ms: Int, frames: Bool = true) async {
         await until(w, frames: frames) { (w.c.flagPlay?.gameMilliseconds ?? ms) >= ms }
+    }
+
+    // MARK: an old app's relay of the end
+
+    /// b's engine writes the end while b and d are muted; d, an old app, then relays that end without the `flags` key. The controller holds it.
+    private func oldAppRelaysTheEnd(_ w: World) async {
+        await lock(w)
+        await runTo(w, ms: 200)
+        w.b.report(passed: 1)
+        w.b.muted = true
+        w.d.muted = true
+        await runTo(w, ms: w.rounds[0].deadline + 100)
+        await until(w) { w.b.engine.state?.endedAt != nil }
+        var relayed = try! XCTUnwrap(w.b.engine.state)
+        XCTAssertNotNil(relayed.flags?.results, "test precondition: b wrote the results")
+        relayed.flags = nil
+        w.d.session.updateGame(relayed, join: nil, flag: nil)
+        await run(w, seconds: 0.3)
+    }
+
+    func testAnOldAppsResultlessEndWaitsForTheDealersCopy() async throws {
+        let w = await world()
+        let scene = try XCTUnwrap(w.c.scene)
+        let shown = w.c.bannersShown
+        await oldAppRelaysTheEnd(w)
+        XCTAssertNotNil(w.c.gameState?.endedAt, "test precondition: the controller holds the results-less end")
+        XCTAssertNil(w.c.gameState?.flags, "test precondition: without its flags")
+        XCTAssertNotNil(w.c.flagPlay, "the play waits for the dealer's copy")
+        XCTAssertEqual(w.c.bannersShown, shown)
+        w.b.muted = false
+        w.b.tell()
+        await run(w, seconds: 0.3)
+        XCTAssertNotNil(w.c.gameState?.flags?.results, "the dealer's copy wins")
+        XCTAssertEqual(w.c.banner, L(.ko).plazaFlagWinners(["가"]))
+        XCTAssertEqual(w.c.bannersShown, shown + 1, "exactly one banner")
+        XCTAssertEqual(scene.shownEmote(memberID: w.b.id), .party, "the winners' party arrives with the results")
+        XCTAssertNotNil(w.c.flagPlay, "frozen on the result for five seconds")
+        await run(w, seconds: 5.3)
+        XCTAssertEqual(w.c.bannersShown, shown + 1)
+        XCTAssertNil(w.c.flagPlay)
+        XCTAssertNil(scene.onFrame)
+        XCTAssertNil(scene.keyFilter)
+        XCTAssertNil(scene.cameraFocus)
+    }
+
+    func testAResultlessEndThatNoCopyFollowsEndsThePlayAfterTheCap() async throws {
+        let w = await world()
+        let scene = try XCTUnwrap(w.c.scene)
+        await oldAppRelaysTheEnd(w)
+        XCTAssertNotNil(w.c.flagPlay)
+        await run(w, seconds: 3.5)
+        XCTAssertNotNil(w.c.flagPlay, "still waiting inside the cap")
+        await run(w, seconds: 2)
+        XCTAssertNil(w.c.flagPlay, "past the cap it ends plainly")
+        XCTAssertNil(scene.onFrame)
+        XCTAssertNil(scene.keyFilter)
+        XCTAssertNil(scene.cameraFocus)
+        XCTAssertTrue(w.c.hud.suppressed.isEmpty)
+    }
+
+    // MARK: the race, against v2.5.651's relay of race2
+
+    /// I race with b, an old app (v2.5.651) relays the race's end without the `race2` key, and the dealer's copy follows (or never does).
+    private func racing(_ w: World) async -> PlazaGameState? {
+        w.b.engine.makeSeed = { 348 }
+        XCTAssertTrue(w.b.engine.open(.race, now: now))
+        await sync(w)
+        w.c.scene?.handleKeyDown(keyCode: yKey, characters: "ㅁ", isRepeat: false)
+        await settle()
+        await sync(w)
+        now += PlazaGame.recruitSeconds
+        up += PlazaGame.recruitSeconds
+        await sync(w)
+        await until(w, limit: 200) { w.c.isRacing }
+        XCTAssertTrue(w.c.isRacing, "test precondition: the race seats me")
+        w.b.muted = true
+        w.d.muted = true
+        guard var ended = w.c.gameState else { return nil }
+        ended.endedAt = now.timeIntervalSince1970
+        return ended
+    }
+
+    func testARaceEndRelayedWithoutItsPayloadWaitsForTheDealersCopy() async throws {
+        let w = await world()
+        let shown = w.c.bannersShown
+        let started = await racing(w)
+        let full = try XCTUnwrap(started)
+        XCTAssertNotNil(full.race, "test precondition: the race payload")
+        var relayed = full
+        relayed.race = nil
+        w.d.session.updateGame(relayed, join: nil, flag: nil)
+        await run(w, seconds: 0.3)
+        XCTAssertNil(w.c.gameState?.race, "test precondition: the controller holds the payload-less end")
+        XCTAssertNotNil(w.c.gameState?.endedAt, "test precondition: ended")
+        XCTAssertTrue(w.c.isRacing, "the racer waits for the dealer's copy")
+        XCTAssertEqual(w.c.bannersShown, shown)
+        w.b.session.updateGame(full, join: nil, flag: nil)
+        await run(w, seconds: 0.3)
+        XCTAssertNotNil(w.c.gameState?.race, "the dealer's copy wins")
+        XCTAssertTrue(w.c.isRacing, "and the final board is still up")
+    }
+
+    func testARaceEndWithoutItsPayloadThatNoCopyFollowsEndsAfterTheCap() async throws {
+        let w = await world()
+        let started = await racing(w)
+        var relayed = try XCTUnwrap(started)
+        relayed.race = nil
+        w.d.session.updateGame(relayed, join: nil, flag: nil)
+        await run(w, seconds: 3.5)
+        XCTAssertTrue(w.c.isRacing, "still waiting inside the cap")
+        await run(w, seconds: 2)
+        XCTAssertFalse(w.c.isRacing, "past the cap it ends as it always did")
     }
 
     // MARK: the seat
