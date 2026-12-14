@@ -3,10 +3,10 @@ import Foundation
 extension PlazaRaceCourse {
     /// Whether every runner can still finish. From any tile of the start row, over the tiles a runner can stop on
     /// (water, pits and doors are passable; logs, balls and doors' timing are ignored), the finish line must be reached
-    /// and every resting tile below it must be able to reach it again (`finishable`). Ice makes this a real check: a slide
+    /// and every resting tile below it must be able to reach it again (`finishable`). So must every open ice tile below it, walkable or not. Ice makes this a real check: a slide
     /// cannot be undone, so a runner can end up in a pocket. Index arrays (row * columns + column) keep 2,000 courses fast.
     var isRunnable: Bool {
-        let (w, n, stop, blocked) = moveTable()
+        let (w, n, stop, blocked, ice) = moveTable()
         let (good, out) = canFinish(w, n, stop, blocked)
         var seen = [Bool](repeating: false, count: n)
         var queue: [Int] = []
@@ -22,13 +22,15 @@ extension PlazaRaceCourse {
                 seen[j] = true; queue.append(j)
             }
         }
+        // Knocks, rivals and swaps can leave a runner on any open ice tile, not only the ones it can walk to.
+        for i in 0..<n where i / w > PlazaRace.finishLine && ice[i] && !blocked[i] && !good[i] { return false }
         return true
     }
 
     /// Every tile a runner can stop on from which the finish line can be reached, under `isRunnable`'s move rules.
     /// Computed once per course by its user.
     func finishable() -> Set<TilePoint> {
-        let (w, n, stop, blocked) = moveTable()
+        let (w, n, stop, blocked, _) = moveTable()
         let good = canFinish(w, n, stop, blocked).good
         return Set((0..<n).filter { good[$0] }.map { TilePoint(x: $0 % w, y: $0 / w) }.filter { !blocks($0) })
     }
@@ -66,7 +68,7 @@ extension PlazaRaceCourse {
 
     /// The tile a move ends on, as `isRunnable` and `finishable` both read it: grid width, tile count, and
     /// `stop(x, y, dx, dy)` (an index, row * width + column, or nil when the first step is blocked).
-    private func moveTable() -> (w: Int, n: Int, stop: (Int, Int, Int, Int) -> Int?, blocked: [Bool]) {
+    private func moveTable() -> (w: Int, n: Int, stop: (Int, Int, Int, Int) -> Int?, blocked: [Bool], ice: [Bool]) {
         let w = PlazaRace.columns, n = rows * w
         var blocked = [Bool](repeating: true, count: n), ice = [Bool](repeating: false, count: n)
         for y in 0..<rows {
@@ -85,6 +87,6 @@ extension PlazaRaceCourse {
             while ice[cy * w + cx], open(cx + dx, cy + dy) { cx += dx; cy += dy }
             return cy * w + cx
         }
-        return (w, n, stop, blocked)
+        return (w, n, stop, blocked, ice)
     }
 }

@@ -57,6 +57,13 @@ final class PlazaRaceCourseTests: XCTestCase {
         XCTAssertTrue(PlazaRaceTestCourses.iceTrap(open: true).isRunnable)
     }
 
+    /// Knocks, rivals and swaps can leave a runner on any ice tile, not only the ones it can walk to.
+    func testAnIcePocketNoWalkReachesStillFailsTheCheck() {
+        let c = PlazaRaceTestCourses.iceHiddenPocket(), y = PlazaRaceTestCourses.iceTrapRow(c)
+        XCTAssertFalse(c.finishable().contains(TilePoint(x: 0, y: y)))
+        XCTAssertFalse(c.isRunnable)
+    }
+
     func testWaterAndPitsAreSwumThroughAndDecksAreNot() {
         let c = seeds.lazy.map { PlazaRaceCourse.make(seed: $0, round: 1) }.first { !$0.bridges.isEmpty && !$0.pits.isEmpty }!
         let b = c.bridges[0], y = b.rows.lowerBound
