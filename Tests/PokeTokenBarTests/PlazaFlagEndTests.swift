@@ -34,4 +34,9 @@ final class PlazaFlagEndTests: XCTestCase {
         XCTAssertEqual(PlazaFlagEnd.ending(ids: ["a", "b"], standings: [s(5, false), s(4, true)], lastRound: 19), end(4, .winners(["a"])))
         XCTAssertNil(PlazaFlagEnd.ending(ids: ["a", "b"], standings: [s(4, false), s(4, true)], lastRound: 19))
     }
+
+    func testFallingTogetherInTheLastRoundIsADraw() {
+        XCTAssertEqual(PlazaFlagEnd.ending(ids: ["a", "b"], standings: [s(19, true), s(19, true)], lastRound: 19),
+                       end(19, .draw(["a", "b"])))
+    }
 }

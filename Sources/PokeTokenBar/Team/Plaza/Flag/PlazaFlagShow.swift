@@ -223,7 +223,7 @@ struct PlazaFlagFrame: Equatable {
     }
 
     /// A plate rises one plate height when an earlier seat on the same row is near enough for the two to touch (known from the plates of the
-    /// last frame). Seats on other rows stand at least two tiles apart up or down.
+    /// last frame). Seats on other rows can be one row apart (the wide ring's rows 19 and 20) but never overlap.
     private func plateLift(_ i: Int, zoom: Int) -> CGFloat {
         let mine = seats[i]
         let touches = (0..<i).contains { j in

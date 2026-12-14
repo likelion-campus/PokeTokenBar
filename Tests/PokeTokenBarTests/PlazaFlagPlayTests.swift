@@ -142,7 +142,6 @@ final class PlazaFlagPlayTests: XCTestCase {
         XCTAssertEqual(r.play.hint, status(1, 8))
         at(r, -2000)
         XCTAssertEqual(r.play.hint, status(1, 8))
-        at(r, r.rounds[1].showAt - 1)
         perfect(r, through: 1)
         at(r, r.rounds[1].showAt - 1)
         XCTAssertEqual(r.play.hint, status(1, 8))

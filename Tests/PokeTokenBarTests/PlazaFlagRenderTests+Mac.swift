@@ -126,7 +126,7 @@ final class PlazaFlagRenderTests: XCTestCase {
         let seed = try XCTUnwrap(seed(), "no seed with exactly two bots out by round 3's deadline")
         let rounds = PlazaFlagRounds.make(seed: seed)
         let mine = myPresses(rounds)
-        let first = rounds[0..<2].reduce(0) { $0 + $1.flags.count }   // index of round 2's first press in my schedule
+        let first = rounds[0..<2].reduce(0) { $0 + $1.flags.count }   // index of round 3's first press in my schedule
         let falls = (0..<7).compactMap { PlazaFlagRun(presses: PlazaFlagBots.presses(seed: seed, bot: $0, rounds: rounds)).out(rounds: rounds, at: rounds[3].deadline)?.at }
         let real = (PlazaFlagBots.species + [122, 25]).map { PlazaRenderScenes.realFrames($0) }
         print("flag render: seed \(seed); \(real.allSatisfy { $0 != nil } ? "real sprites from PTB_PLAZA_RENDER_SPRITES" : "fixture sprite blocks, no caller")")

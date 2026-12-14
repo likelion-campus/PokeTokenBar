@@ -171,7 +171,7 @@ final class PlazaFlagControllerTests: XCTestCase {
         XCTAssertTrue(play.show.caller.worldNodes.allSatisfy { $0.parent == nil }, "the caller is not attached")
         for seat in play.seats.filter(\.ownsActor) { XCTAssertGreaterThan(seat.actor.fullSpriteHeight, 0) }
         at(c, play.rounds[0].deadline)
-        XCTAssertTrue(try XCTUnwrap(c.scene).myActor.greyed, "silence at call 0 still judges me")
+        XCTAssertTrue(try XCTUnwrap(c.scene).myActor.greyed, "silence in round 1 still judges me")
     }
 
     func testALatePictureAfterTheEndAddsNothing() async throws {
@@ -323,7 +323,7 @@ final class PlazaFlagControllerTests: XCTestCase {
         XCTAssertNil(scene.cameraFocus)
     }
 
-    func testTypingInTheChatFieldLetsCallsRunAndTheEndKeepsItsFocus() async throws {
+    func testTypingInTheChatFieldLetsRoundsRunAndTheEndKeepsItsFocus() async throws {
         let input = PlazaStubChatInput(), shell = RecordingShell()
         let c = controller(input: input, shell: shell)
         c.prepareScene()
