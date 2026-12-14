@@ -152,6 +152,12 @@ final class PlazaRaceRenderTests: XCTestCase {
         scene.setRivals(rivals)
         for i in 1...3 { scene.setRivalFrames(names[i], frames[i]) }
         scene.giveItemForTesting(.bigLog)
+        if let candy = PlazaRenderScenes.realItem(PlazaRace.boxItem).flatMap(PlazaRace.boxPicture) {
+            scene.setBoxPicture(candy)
+            print("race screenshot: the boxes are real rare candies from PTB_PLAZA_RENDER_SPRITES")
+        } else {
+            print("race screenshot: no rare-candy picture in PTB_PLAZA_RENDER_SPRITES, the crates stay")
+        }
         let sk = shot.stage.skScene
         let pixels = (width: Int(size.width), height: Int(size.height))
         for pass in 0..<PlazaRenderRun.warmUpPasses {
@@ -159,7 +165,7 @@ final class PlazaRaceRenderTests: XCTestCase {
         }
         XCTAssertEqual(scene.progressMarkers.count, 4)
         XCTAssertEqual(scene.hudPillFrames.count, 3, "three rivals' pills")
-        XCTAssertTrue(scene.hudTexts.hint?.hasSuffix("Z 질주") == true, "\(scene.hudTexts.hint ?? "no hint")")
+        XCTAssertTrue(scene.hudTexts.hint?.hasSuffix("스페이스 큰 통나무") == true, "\(scene.hudTexts.hint ?? "no hint")")
         let png = try XCTUnwrap(PlazaRenderRun.png(bgra: renderer.bytes(), width: pixels.width, height: pixels.height))
         let url = URL(fileURLWithPath: dir).appendingPathComponent("screenshot-plaza-obstacle-race.png")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

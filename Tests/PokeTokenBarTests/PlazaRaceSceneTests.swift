@@ -1840,10 +1840,17 @@ final class PlazaRaceSceneTests: XCTestCase {
         return ms
     }
 
-    /// The crates' alphas, one list of six per box row (top row first).
-    private func crateAlphas(_ r: Rig) -> [[CGFloat]] {
-        let a = r.scene.crateSprites.map(\.alpha)
+    /// Which crates show, one list of six per box row (top row first).
+    private func crateShown(_ r: Rig) -> [[Bool]] {
+        let a = r.scene.crateSprites.map { !$0.isHidden }
         return stride(from: 0, to: a.count, by: 6).map { Array(a[$0..<$0 + 6]) }
+    }
+
+    /// A small synthetic picture standing in for the downloaded candy (nothing real is committed).
+    private func candyPicture() -> PlazaImage {
+        var bitmap = PlazaBitmap(width: 10, height: 12)
+        for x in 1..<9 { for y in 1..<11 { bitmap[x, y] = PlazaRGBA(r: 123, g: 148, b: 239, a: 255) } }
+        return PlazaImage(bitmap: bitmap)
     }
 
     private func nodeCount(_ n: PlazaNode) -> Int { 1 + n.children.reduce(0) { $0 + nodeCount($1) } }
@@ -1860,18 +1867,17 @@ final class PlazaRaceSceneTests: XCTestCase {
         PlazaRaceSignal(game: game, round: round, action: action, target: nil, direction: nil, tiles: nil, tile: tile, targets: targets)
     }
 
-    func testSteppingOnABoxGivesAnItemDimsItsRowAndShowsItsName() async throws {
+    func testSteppingOnABoxGivesAnItemRemovesItsRowAndShowsItsName() async throws {
         let r = try teamRig()
         r.scene.drawRoll = { 0 }
         let start = r.scene.runner.tile
         r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 8, y: start.y))])
         let ms = walkOntoBox(r)
         XCTAssertEqual(r.scene.heldItem, .bigLog)
-        let rows = crateAlphas(r)
+        let rows = crateShown(r)
         XCTAssertEqual(rows.count, 4)
-        for alpha in try XCTUnwrap(rows.last) { XCTAssertEqual(alpha, 0.35, accuracy: 0.0001) }
-        XCTAssertEqual(PlazaRaceScene.openedCrateAlpha, 0.35)
-        for other in rows.dropLast() { XCTAssertEqual(other, Array(repeating: 1, count: 6)) }
+        XCTAssertEqual(try XCTUnwrap(rows.last), Array(repeating: false, count: 6), "the touched row is gone")
+        for other in rows.dropLast() { XCTAssertEqual(other, Array(repeating: true, count: 6)) }
         XCTAssertEqual(try XCTUnwrap(r.scene.effects(nil)).shownTag, .picked(.bigLog))
         XCTAssertFalse(try XCTUnwrap(r.scene.effects(nil)).tag.isHidden)
         XCTAssertEqual(r.scene.hudTexts.hint, "Z 점프 · 스페이스 큰 통나무")
@@ -1881,14 +1887,56 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertEqual(r.scene.heldItem, .bigLog)
     }
 
-    func testABoxDoesNothingWhileIHoldAnItem() async throws {
+
+    func testAConsumedRowVanishesOnMyScreenOnly() async throws {
+        let mine = try teamRig(), other = try teamRig(me: "other")
+        mine.scene.setBoxPicture(candyPicture()); other.scene.setBoxPicture(candyPicture())
+        mine.scene.drawRoll = { 0 }
+        walkOntoBox(mine)
+        other.run(from: 0, to: 64)
+        let last = mine.scene.course.boxRows.count - 1
+        let row = { (r: Rig) in Array(r.scene.candySprites[last * 6..<(last + 1) * 6]) }
+        XCTAssertTrue(row(mine).allSatisfy(\.isHidden), "all six candies of the touched row are gone")
+        XCTAssertTrue(mine.scene.crateSprites[last * 6..<(last + 1) * 6].allSatisfy(\.isHidden))
+        XCTAssertTrue(row(other).allSatisfy { !$0.isHidden }, "another PC keeps its boxes")
+        XCTAssertEqual(mine.scene.candySprites.filter { !$0.isHidden }.count, last * 6, "the other rows stay")
+    }
+
+    func testTheCandyBobsAndStillsWithReducedMotion() async throws {
+        func lift(_ reduce: Bool) throws -> CGFloat {
+            let r = try teamRig(reduceMotion: reduce)
+            r.scene.setBoxPicture(candyPicture())
+            r.frame(0)
+            let sprite = r.scene.candySprites[0]
+            XCTAssertFalse(sprite.isHidden)
+            let before = sprite.position.y
+            r.frame(300)
+            return abs(sprite.position.y - before)
+        }
+        XCTAssertGreaterThan(try lift(false), 0, "the candy rises and falls")
+        XCTAssertEqual(try lift(true), 0, "no bob under reduced motion")
+    }
+
+    func testWithoutAPictureTheCrateStays() async throws {
+        let r = try teamRig()
+        r.frame(0)
+        XCTAssertTrue(r.scene.crateSprites.allSatisfy { !$0.isHidden })
+        XCTAssertTrue(r.scene.candySprites.allSatisfy(\.isHidden))
+        r.scene.setBoxPicture(candyPicture())
+        XCTAssertTrue(r.scene.crateSprites.allSatisfy(\.isHidden))
+        XCTAssertTrue(r.scene.candySprites.allSatisfy { !$0.isHidden })
+        r.scene.setBoxPicture(nil)
+        XCTAssertTrue(r.scene.crateSprites.allSatisfy { !$0.isHidden }, "no picture: the crate again")
+        XCTAssertTrue(r.scene.candySprites.allSatisfy(\.isHidden))
+    }
+    func testABoxGivesNoNewItemWhileIHoldOneButTheRowGoes() async throws {
         let r = try teamRig()
         r.scene.drawRoll = { 0 }
         r.scene.giveItemForTesting(.slow)
         walkOntoBox(r)
         XCTAssertEqual(r.scene.heldItem, .slow)
-        for row in crateAlphas(r) { XCTAssertEqual(row, Array(repeating: 1, count: 6), "the row stays unopened") }
-        XCTAssertNil(try XCTUnwrap(r.scene.effects(nil)).shownTag)
+        XCTAssertEqual(try XCTUnwrap(crateShown(r).last), Array(repeating: false, count: 6), "the row is gone all the same")
+        XCTAssertNil(try XCTUnwrap(r.scene.effects(nil)).shownTag, "no item name when nothing was given")
     }
 
     func testTheBoxFollowsMyPlaceOnMyScreen() async throws {
@@ -2229,7 +2277,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         }
         r.scene.stageKeyUp(keyCode: PlazaKeyCode.up)
         XCTAssertNil(r.scene.heldItem)
-        for alphas in crateAlphas(r) { XCTAssertEqual(alphas, Array(repeating: 1, count: 6)) }
+        for shown in crateShown(r) { XCTAssertEqual(shown, Array(repeating: true, count: 6)) }
         r.scene.giveItemForTesting(.slow)
         r.scene.stageKeyDown(key(PlazaKeyCode.space))
         XCTAssertEqual(r.scene.heldItem, .slow, "Z does nothing alone")

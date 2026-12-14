@@ -99,24 +99,46 @@ final class PlazaRaceItemsTests: XCTestCase {
         var bag = PlazaRaceBag()
         XCTAssertEqual(bag.step(on: TilePoint(x: 1, y: c.boxRows[0]), course: c, pick: { .timeBomb }), .timeBomb)
         XCTAssertEqual(bag.held, .timeBomb)
-        XCTAssertEqual(bag.opened, [c.boxRows[0]])
+        XCTAssertEqual(bag.consumed, [c.boxRows[0]])
         bag.held = nil
         XCTAssertNil(bag.step(on: TilePoint(x: 3, y: c.boxRows[0]), course: c, pick: { .slow }))
         XCTAssertNil(bag.held)
         XCTAssertEqual(bag.step(on: TilePoint(x: 5, y: c.boxRows[1]), course: c, pick: { .gather }), .gather)
     }
 
-    func testABoxDoesNothingWhileIHoldAnItem() {
+    func testTouchingABoxConsumesItsRowWithOrWithoutAnItem() {
         let c = PlazaRaceCourse.make(seed: 7, round: 1)
         var bag = PlazaRaceBag()
-        bag.held = .bigLog
-        var picked = false
-        XCTAssertNil(bag.step(on: TilePoint(x: 1, y: c.boxRows[0]), course: c, pick: { picked = true; return .timeBomb }))
-        XCTAssertFalse(picked)
-        XCTAssertTrue(bag.opened.isEmpty)
-        XCTAssertEqual(bag.held, .bigLog)
-        bag.held = nil
         XCTAssertEqual(bag.step(on: TilePoint(x: 1, y: c.boxRows[0]), course: c, pick: { .timeBomb }), .timeBomb)
+        XCTAssertEqual(bag.consumed, [c.boxRows[0]])
+        XCTAssertNil(bag.step(on: TilePoint(x: 1, y: c.boxRows[0]), course: c, pick: { .slow }), "the same row again")
+        // Holding: no new item, the held one stays, the row is gone all the same.
+        var picked = false
+        XCTAssertNil(bag.step(on: TilePoint(x: 3, y: c.boxRows[1]), course: c, pick: { picked = true; return .gather }))
+        XCTAssertFalse(picked)
+        XCTAssertEqual(bag.held, .timeBomb)
+        XCTAssertEqual(bag.consumed, [c.boxRows[0], c.boxRows[1]])
+        bag.held = nil
+        XCTAssertNil(bag.step(on: TilePoint(x: 5, y: c.boxRows[1]), course: c, pick: { .gather }), "a consumed row gives nothing later")
+        XCTAssertNil(bag.held)
+        XCTAssertNil(bag.step(on: TilePoint(x: 1, y: c.boxRows[0] + 1), course: c, pick: { .gather }), "off the boxes")
+        XCTAssertEqual(bag.consumed.count, 2)
+    }
+
+    func testTheBoxPictureSwapsOnlyTheOutline() throws {
+        let outline = PlazaRGBA(r: 49, g: 49, b: 49, a: 255), body = PlazaRGBA(r: 123, g: 148, b: 239, a: 255)
+        var bitmap = PlazaBitmap(width: 4, height: 4)
+        bitmap[1, 1] = outline; bitmap[2, 1] = outline; bitmap[1, 2] = body; bitmap[2, 2] = outline
+        let picture = try XCTUnwrap(PlazaRace.boxPicture(PlazaImage(bitmap: bitmap)))
+        XCTAssertEqual(picture.pixels.width, 2)
+        XCTAssertEqual(picture.pixels.height, 2, "the empty border is trimmed")
+        let swapped = PlazaRGBA(r: 52, g: 62, b: 100, a: 255)
+        XCTAssertEqual(picture.pixels[0, 0], swapped)
+        XCTAssertEqual(picture.pixels[1, 0], swapped)
+        XCTAssertEqual(picture.pixels[0, 1], body)
+        XCTAssertEqual(picture.pixels[1, 1], swapped)
+        XCTAssertNil(PlazaRace.boxPicture(PlazaImage(bitmap: PlazaBitmap(width: 3, height: 3))), "an empty picture gives nothing")
+        XCTAssertEqual(PlazaRace.boxItem, "rare-candy")
     }
 
     // MARK: what the item key does (rework spec §5.3, §5.4)

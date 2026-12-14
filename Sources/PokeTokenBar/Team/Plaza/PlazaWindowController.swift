@@ -2978,6 +2978,9 @@ import Observation
     var isRacing: Bool { raceScene != nil }
     /// Made once and kept for the app's life, like the map image.
     private var raceArt: PlazaRaceArt?
+    /// The race boxes' picture (`PlazaRace.boxPicture`), asked for once per controller and handed to every race scene.
+    private var raceBoxPicture: PlazaImage?
+    private var raceBoxPictureLoading = false
     /// The picture last loaded, for a race that starts after it.
     private var lastCharacter: PlazaCharacterFrames?
     /// The game and round the scene on the stage belongs to; nil for a solo race.
@@ -3052,8 +3055,25 @@ import Observation
         raceScene = race   // before `lendStage`: the flights it lands are dropped, not pushed
         scene.lendStage()
         if let lastCharacter { race.setCharacter(lastCharacter) }
+        race.setBoxPicture(raceBoxPicture)
+        loadRaceBoxPicture()
         race.takeStage(runningAt: zero)
         if !chatInput.isOpen { shell.focusScene() }   // an open field keeps its focus
+    }
+
+    /// Asks for the box picture while none is here; the scene on the stage gets it when it arrives. Like the chip's picture, never bundled.
+    private func loadRaceBoxPicture() {
+        guard raceBoxPicture == nil, !raceBoxPictureLoading else { return }
+        raceBoxPictureLoading = true
+        Task { [weak self] in
+            guard let self else { return }
+            let item = await throwItem(PlazaRace.boxItem)
+            raceBoxPictureLoading = false
+            if let item, let picture = PlazaRace.boxPicture(item) {
+                raceBoxPicture = picture
+                raceScene?.setBoxPicture(picture)
+            }
+        }
     }
 
     func endSoloRace() { endRace() }

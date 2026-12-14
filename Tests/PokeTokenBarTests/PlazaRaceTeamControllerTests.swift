@@ -18,6 +18,9 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
     private var code: TeamCode!
     private var now = Date(timeIntervalSince1970: 1_800_000_000)
     private var up: Double = 100
+    /// The names the controller asked the item fetcher for, and what it answers (a small synthetic picture).
+    private var itemAsks: [String] = []
+    private var itemPicture: PlazaImage?
     private let yKey: UInt16 = 16
     private static let park: @MainActor (Duration) async -> Void = { _ in try? await Task.sleep(for: .seconds(3600)) }
     private static let pikachu = TeamMonSummary(speciesID: 25, isShiny: false, form: nil, speciesName: "Pikachu", gender: nil)
@@ -107,7 +110,8 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         return PlazaWindowController(preferences: prefs, loader: PlazaCharacterLoader(fetcher: TeamPictureFetcher()),
                                      nickname: { "나" }, memberID: { me.settings.memberID },
                                      subject: { .init(speciesID: speciesID, isShiny: false) },
-                                     myRosterEntry: { nil }, session: me.session,
+                                     myRosterEntry: { nil },
+                                     throwItem: { [unowned self] name in itemAsks.append(name); return itemPicture }, session: me.session,
                                      clock: { [unowned self] in now }, uptime: { [unowned self] in up },
                                      renderCheckSleep: Self.park, focusTickSleep: Self.park,
                                      dittoLoopSleep: ParkedDitto.loopSleep, dittoSeed: { ParkedDitto.seed },
@@ -209,6 +213,24 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
     private func key(_ code: UInt16) -> PlazaKeyEvent { PlazaKeyEvent(keyCode: code, characters: nil, isRepeat: false, modifiers: []) }
 
     // MARK: the stage
+
+    func testTheRaceAsksForTheCandyOnceAndHandsItToEachScene() async throws {
+        var bitmap = PlazaBitmap(width: 8, height: 8)
+        for x in 1..<7 { for y in 1..<7 { bitmap[x, y] = PlazaRGBA(r: 123, g: 148, b: 239, a: 255) } }
+        itemPicture = PlazaImage(bitmap: bitmap)
+        let w = await world()
+        await lock(w)
+        await settle()
+        XCTAssertEqual(itemAsks.filter { $0 == PlazaRace.boxItem }.count, 1, "asked when the first scene was built")
+        let first = try XCTUnwrap(w.c.raceScene)
+        XCTAssertTrue(first.candySprites.allSatisfy { !$0.isHidden }, "the picture reached the scene that was waiting")
+        w.c.startSoloRace(seed: 3)
+        await settle()
+        let solo = try XCTUnwrap(w.c.raceScene)
+        XCTAssertFalse(solo === first)
+        XCTAssertEqual(itemAsks.filter { $0 == PlazaRace.boxItem }.count, 1, "not asked again")
+        XCTAssertTrue(solo.candySprites.allSatisfy { !$0.isHidden }, "a scene built later gets the picture at once")
+    }
 
     func testALockedRaceTakesThePlayersStageAndHidesTheHUD() async throws {
         let w = await world()

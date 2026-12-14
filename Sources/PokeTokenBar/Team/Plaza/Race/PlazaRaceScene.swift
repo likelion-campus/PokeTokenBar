@@ -51,8 +51,12 @@ extension PlazaRace {
     var onSignal: ((PlazaRaceSignal) -> Void)?
     /// The item dice: 0..<100 (S20). Only my PC decides my box, so tests may replace it.
     var drawRoll: () -> Int = { Int.random(in: 0..<100) }
-    /// An opened box row's crates are drawn this faint.
-    static let openedCrateAlpha: CGFloat = 0.35
+    /// A box's candy bobs once a `period`, rising `height` picture pixels (rework spec §5.1); each column starts `columnPhase` of a period
+    /// after the one before it. Reduced motion: no bob.
+    static let boxBob: (period: TimeInterval, height: CGFloat) = (1.2, 2)
+    static let boxColumnPhase = 0.17
+    /// A touched box bursts into one existing plaza picture (the star burst) for this long, in the frame clock.
+    static let boxPopShown: TimeInterval = 0.25
     private var bag = PlazaRaceBag()
     var heldItem: PlazaRaceItem? { bag.held }
     /// The last item anyone used, as my screen knows it: `by` nil is me, `at` is the scene's frame clock. The banner draws "who → what".
@@ -117,6 +121,14 @@ extension PlazaRace {
     private(set) var wallSprites: [PlazaSprite] = []
     private(set) var doorSprites: [[PlazaSprite]] = []
     private(set) var crateSprites: [PlazaSprite] = []
+    /// The boxes as rare candies, made with the scene beside the crates and shown instead of them once the picture is here.
+    private(set) var candySprites: [PlazaSprite] = []
+    private var candyImage: PlazaImage?
+    private var candyTexture: PlazaTexture?
+    /// The burst over the box I touched last, and where and when.
+    private let popSprite = PlazaSprite(texture: PlazaRaceScene.popTexture, size: .zero)
+    private static let popTexture = PlazaTexture(PlazaEmoteArt.impactImage(scale: 2))
+    private var pop: (column: Int, row: Int, at: TimeInterval)?
     private let centerText = CameraText(), topText = CameraText(), hintText = CameraText()
 
     private let logTexture, ballTexture, crateTexture, wallTexture, gateOpenTexture, gateClosedTexture: PlazaTexture
@@ -184,6 +196,13 @@ extension PlazaRace {
         wallSprites = course.gates.map { _ in makePiece(wallTexture) }
         doorSprites = course.gates.map { _ in (0..<3).map { _ in makePiece(gateClosedTexture) } }
         crateSprites = (0..<course.boxRows.count * PlazaRace.boxColumns.count).map { _ in makePiece(crateTexture) }
+        candySprites = crateSprites.map { _ in
+            let sprite = makePiece(crateTexture)   // a texture until the picture comes; hidden meanwhile
+            sprite.isHidden = true
+            return sprite
+        }
+        popSprite.isHidden = true
+        root.addChild(popSprite)
         drops = PlazaRaceDrops(world: root, log: logTexture)
         fireworkLayer.root.zPosition = Self.fireworkZ
         fireworkLayer.prewarm()   // no node is made when a bomb goes off
@@ -215,6 +234,14 @@ extension PlazaRace {
             hud = PlazaRaceHUD(camera: camera)
             hud?.setMembers([(me, color)], course: course)
         }
+        layout(ms: raceMilliseconds)
+    }
+
+    /// The boxes' picture (`PlazaRace.boxPicture`), from now on instead of the crate; nil goes back to the crate.
+    func setBoxPicture(_ image: PlazaImage?) {
+        candyImage = image
+        candyTexture = image.map { PlazaTexture($0) }
+        if let candyTexture { for sprite in candySprites { sprite.texture = candyTexture } }
         layout(ms: raceMilliseconds)
     }
 
@@ -485,18 +512,39 @@ extension PlazaRace {
         runnerActor.jump()
     }
 
-    /// A box under my body opens while I hold nothing (S14): the row's crates dim and the item's name shows.
+    /// A box under my body: its whole row goes from my screen with a burst at the box, and I get an item when I hold none (rework spec §5.1).
     private func pickUpItem() {
         guard case .team = mode else { return }
-        guard let item = bag.step(on: runner.bodyTile, course: course, pick: {
+        let before = bag.consumed.count
+        let item = bag.step(on: runner.bodyTile, course: course, pick: {
             PlazaRaceItem.draw(PlazaRaceItem.place(row: runner.tile.y, field: field), roll: drawRoll())
-        }) else { return }
-        let row = runner.bodyTile.y
-        if let i = course.boxRows.firstIndex(of: row) {
-            let n = PlazaRace.boxColumns.count
-            for sprite in crateSprites[i * n..<(i + 1) * n] { sprite.alpha = Self.openedCrateAlpha }
+        })
+        guard bag.consumed.count != before else { return }
+        pop = (runner.bodyTile.x, runner.bodyTile.y, clock)
+        if let item { myFx.showPicked(item, from: clock) }
+    }
+
+    /// The boxes: gone rows hidden, the rest as crates or, with the picture, bobbing candies; the burst over the box touched last.
+    private func placeBoxes(s: CGFloat, laneX: (CGFloat) -> CGFloat) {
+        let n = PlazaRace.boxColumns.count
+        let height = Self.boxBob.height * s / Self.pixelsPerTile
+        for (i, row) in course.boxRows.enumerated() {
+            let gone = bag.consumed.contains(row)
+            for (j, column) in PlazaRace.boxColumns.enumerated() {
+                let crate = crateSprites[i * n + j], candy = candySprites[i * n + j]
+                crate.isHidden = gone || candyImage != nil
+                guard let image = candyImage else { candy.isHidden = true; continue }
+                guard !gone else { candy.isHidden = true; continue }
+                let phase = clock / Self.boxBob.period + Double(j) * Self.boxColumnPhase
+                let lift = reduceMotion ? 0 : height * CGFloat(0.5 + 0.5 * sin(2 * Double.pi * phase))
+                stand(candy, centerX: laneX(CGFloat(column) + 0.5), baseY: CGFloat(row + 1) * s - 2 * s / Self.pixelsPerTile - lift,
+                      size: CGSize(width: 2 * CGFloat(image.width) * s / Self.pixelsPerTile, height: 2 * CGFloat(image.height) * s / Self.pixelsPerTile))
+            }
         }
-        myFx.showPicked(item, from: clock)
+        guard let pop, clock < pop.at + Self.boxPopShown else { popSprite.isHidden = true; return }
+        let size = PlazaEmoteArt.impactSize, w = 0.8 * s
+        stand(popSprite, centerX: laneX(CGFloat(pop.column) + 0.5), baseY: CGFloat(pop.row + 1) * s - 0.2 * s,
+              extraZ: 0.001, size: CGSize(width: w, height: w * size.height / size.width))
     }
 
     /// The item key (Space) uses the held item, always: it goes to every rival still running, or says nobody is left and keeps the
@@ -716,6 +764,8 @@ extension PlazaRace {
             staticKey = (size, backing)
             placeStatic(size: size, worldH: worldH, s: s, laneX: laneX)
         }
+
+        placeBoxes(s: s, laneX: laneX)
 
         // The moving pieces, as they are at `pieceMs` (before the start: at 0).
         let pieceMs = max(ms, 0)

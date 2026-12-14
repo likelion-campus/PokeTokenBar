@@ -39,16 +39,26 @@ extension PlazaRaceItem {
 /// My items in one round (a new scene, a new bag).
 struct PlazaRaceBag: Equatable, Sendable {
     var held: PlazaRaceItem?
-    /// Box rows (course rows) I took an item from.
-    private(set) var opened: Set<Int> = []
+    /// Box rows (course rows) I touched: the whole row is gone from my screen, whether or not it gave an item.
+    private(set) var consumed: Set<Int> = []
 
-    /// On a box of a row not opened while nothing is held: opens the row, holds `pick()` and returns it. Otherwise nil, nothing changes.
+    /// On a box of a row not consumed yet: consumes the row. Holding nothing, it also holds `pick()` and returns it; holding an item,
+    /// it returns nil and the held item stays (rework spec §5.1). Off a box or on a consumed row: nil, nothing changes.
     mutating func step(on tile: TilePoint, course: PlazaRaceCourse, pick: () -> PlazaRaceItem) -> PlazaRaceItem? {
-        guard held == nil, course.isBox(tile), !opened.contains(tile.y) else { return nil }
-        opened.insert(tile.y)
+        guard course.isBox(tile), consumed.insert(tile.y).inserted, held == nil else { return nil }
         let item = pick()
         held = item
         return item
+    }
+}
+
+extension PlazaRace {
+    /// The box's picture: the rare candy (the owner's pick), fetched at runtime like the chip's, never bundled. Its black outline
+    /// becomes a dark tone of its blue body ((123, 148, 239) x 0.42); the wooden crate shows until it is here.
+    static let boxItem = "rare-candy"
+    static let boxOutline: [(from: PlazaRGBA, to: PlazaRGBA)] = [(PlazaRGBA(r: 49, g: 49, b: 49, a: 255), PlazaRGBA(r: 52, g: 62, b: 100, a: 255))]
+    static func boxPicture(_ item: PlazaImage) -> PlazaImage? {
+        PlazaThrowItems.trimmed(item.pixels).map { PlazaImage(bitmap: PlazaThrowItems.swapped($0, boxOutline)) }
     }
 }
 
