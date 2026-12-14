@@ -2,7 +2,9 @@ import XCTest
 @testable import PokeTokenBar
 
 final class PlazaRaceCourseTests: XCTestCase {
-    private let seeds: [UInt64] = (0..<2000).map { UInt64($0) &* 0x9E37_79B9 }
+    private static let seeds: [UInt64] = (0..<2000).map { UInt64($0) &* 0x9E37_79B9 }
+    private static let courses = seeds.map { PlazaRaceCourse.make(seed: $0, round: 1) }
+    private var seeds: [UInt64] { Self.seeds }
 
     func testTheSameSeedAndRoundMakeTheSameCourse() {
         XCTAssertEqual(PlazaRaceCourse.make(seed: 7, round: 1), .make(seed: 7, round: 1))
@@ -16,8 +18,7 @@ final class PlazaRaceCourseTests: XCTestCase {
     }
 
     func testFiveDifferentFloorsAndTheRightLength() {
-        for s in seeds.prefix(300) {
-            let c = PlazaRaceCourse.make(seed: s, round: 1)
+        for c in Self.courses.prefix(300) {
             XCTAssertEqual(Set(c.sections.map(\.floor)).count, 5)
             XCTAssertEqual(c.rows, c.sections.contains { $0.floor == .water } ? 92 : 94)
             XCTAssertEqual(c.startRow, c.rows - 6)
@@ -29,8 +30,8 @@ final class PlazaRaceCourseTests: XCTestCase {
         let allowed: [PlazaRaceCourse.Floor: Set<PlazaRaceCourse.Obstacle>] = [
             .grass: [.hedge, .rock, .log, .gate, .cannon], .dirt: [.log, .pit, .cannon, .hedge],
             .stone: [.cannon, .pit, .log, .gate, .rock], .brick: [.pit, .cannon, .gate, .log], .ice: [.rock, .cannon], .water: [.bridge]]
-        for s in seeds.prefix(300) {
-            for x in PlazaRaceCourse.make(seed: s, round: 1).sections {
+        for c in Self.courses.prefix(300) {
+            for x in c.sections {
                 XCTAssertTrue(Set(x.obstacles).isSubset(of: allowed[x.floor]!), "\(x)")
                 XCTAssertEqual(x.obstacles.count, x.floor == .water ? 1 : 2)
             }
@@ -38,8 +39,7 @@ final class PlazaRaceCourseTests: XCTestCase {
     }
 
     func testEveryCourseCanBeFinishedAndItsBoxRowsAreClear() {
-        for s in seeds {
-            let c = PlazaRaceCourse.make(seed: s, round: 1)
+        for (s, c) in zip(seeds, Self.courses) {
             XCTAssertTrue(c.isRunnable, "seed \(s)")
             for y in c.boxRows { for x in 0..<14 { XCTAssertFalse(c.blocks(TilePoint(x: x, y: y)) || c.isSoft(TilePoint(x: x, y: y))) } }
         }
@@ -65,7 +65,7 @@ final class PlazaRaceCourseTests: XCTestCase {
     }
 
     func testWaterAndPitsAreSwumThroughAndDecksAreNot() {
-        let c = seeds.lazy.map { PlazaRaceCourse.make(seed: $0, round: 1) }.first { !$0.bridges.isEmpty && !$0.pits.isEmpty }!
+        let c = Self.courses.first { !$0.bridges.isEmpty && !$0.pits.isEmpty }!
         let b = c.bridges[0], y = b.rows.lowerBound
         XCTAssertTrue(c.isDeck(TilePoint(x: b.wood, y: y))); XCTAssertFalse(c.isSoft(TilePoint(x: b.wood, y: y)))
         for x in b.stone..<b.stone + 3 { XCTAssertTrue(c.isDeck(TilePoint(x: x, y: y))) }
@@ -78,8 +78,7 @@ final class PlazaRaceCourseTests: XCTestCase {
     }
 
     func testASectionHoldsOneGateAtMostAndNeverInItsLastSlot() {
-        for s in seeds {
-            let c = PlazaRaceCourse.make(seed: s, round: 1)
+        for (s, c) in zip(seeds, Self.courses) {
             for x in c.sections {
                 let gates = c.gates.filter { x.rows.contains($0.row) }
                 XCTAssertLessThanOrEqual(gates.count, 1, "seed \(s)")
@@ -89,8 +88,7 @@ final class PlazaRaceCourseTests: XCTestCase {
     }
 
     func testEverySectionPlacesBothOfItsObstacles() {
-        for s in seeds {
-            let c = PlazaRaceCourse.make(seed: s, round: 1)
+        for (s, c) in zip(seeds, Self.courses) {
             for x in c.sections {
                 for o in x.obstacles {
                     let placed: Bool
@@ -109,6 +107,43 @@ final class PlazaRaceCourseTests: XCTestCase {
         }
     }
 
+    /// The way out of an ice section, measured by a plain search written here from the slide rule (not the production solver).
+    private static func shortestSlides(_ c: PlazaRaceCourse, _ r: Range<Int>) -> Int? {
+        let w = PlazaRace.columns
+        func open(_ x: Int, _ y: Int) -> Bool { x >= 0 && x < w && !c.blocks(TilePoint(x: x, y: y)) }
+        func slide(_ x: Int, _ y: Int, _ dx: Int, _ dy: Int) -> (Int, Int)? {
+            guard open(x + dx, y + dy) else { return nil }
+            var (cx, cy) = (x + dx, y + dy)
+            while r.contains(cy), open(cx + dx, cy + dy) { cx += dx; cy += dy }
+            return (cx, cy)
+        }
+        var dist: [Int: Int] = [:], queue: [(Int, Int)] = []
+        for x in 0..<w { if let e = slide(x, r.upperBound, 0, -1) { if e.1 < r.lowerBound { return 1 }; if r.contains(e.1), dist[e.1 * w + e.0] == nil { dist[e.1 * w + e.0] = 1; queue.append(e) } } }
+        var i = 0
+        while i < queue.count {
+            let (x, y) = queue[i]; i += 1
+            for (dx, dy) in [(0, -1), (0, 1), (-1, 0), (1, 0)] {
+                guard let e = slide(x, y, dx, dy) else { continue }
+                if e.1 < r.lowerBound { return dist[y * w + x]! + 1 }
+                if r.contains(e.1), dist[e.1 * w + e.0] == nil { dist[e.1 * w + e.0] = dist[y * w + x]! + 1; queue.append(e) }
+            }
+        }
+        return nil
+    }
+
+    func testEveryIceSectionIsAMazeOfFiveToSevenSlides() {
+        for (s, c) in zip(seeds, Self.courses) {
+            for x in c.sections where x.floor == .ice {
+                let rocks = c.rocks.filter { x.rows.contains($0.y) }
+                XCTAssertTrue((20...34).contains(rocks.count), "seed \(s): \(rocks.count) rocks")
+                let cannonRows = Set(c.cannons.map(\.tile.y).filter { x.rows.contains($0) })
+                XCTAssertFalse(rocks.contains { cannonRows.contains($0.y) }, "seed \(s): a rock on a cannon row")
+                let n = Self.shortestSlides(c, x.rows)
+                XCTAssertTrue((5...7).contains(n ?? 0), "seed \(s): \(String(describing: n)) slides")
+            }
+        }
+    }
+
     func testALogWaveCoversExactlyTheColumnsOutsideItsGap() {
         for gap in [0, 3, 6, 9] {
             let logs = PlazaRaceCourse.logColumns(gap: gap)
@@ -123,7 +158,7 @@ final class PlazaRaceCourseTests: XCTestCase {
     /// once the game has shipped, a change here needs a new `PlazaGameKind` raw value (spec §10).
     func testPinnedCourses() {
         let pinned: [(UInt64, Int, String)] = [
-            (1, 1, "52c2cc3333660c40686e2c1cc9611f3551bde468d2d2ab01d936ea747fb14e14"), (1, 2, "3f98ab2f06b19b7097b4128f3354b7add6c9cc96d78043c774c624a8d9dbabd7"), (0xDEAD_BEEF, 3, "fd941896e3acfc6a4c7a35d7101c39615d0c55c78b3cc92cd9da218b5d58198b"),
+            (1, 1, "bb0d71774f78716db0d47c7a61edb2c07a905a34d9d166f76514af74feaec0fe"), (1, 2, "2ad1f4639599116d09b7ee3867925282054a07de59c58ed45d4271a49192c612"), (0xDEAD_BEEF, 3, "fd941896e3acfc6a4c7a35d7101c39615d0c55c78b3cc92cd9da218b5d58198b"),
         ]
         for (seed, round, hash) in pinned {
             let text = Self.text(.make(seed: seed, round: round))
@@ -158,8 +193,8 @@ final class PlazaRaceCourseTests: XCTestCase {
     }
 
     func testFinishableHoldsEveryTileTheStartCanReach() {
-        for s in seeds.prefix(200) {
-            let c = PlazaRaceCourse.make(seed: s, round: 1), f = c.finishable()
+        for (s, c) in zip(seeds, Self.courses).prefix(200) {
+            let f = c.finishable()
             for x in 0..<PlazaRace.columns { XCTAssertTrue(f.contains(TilePoint(x: x, y: c.startRow)), "seed \(s) start column \(x)") }
             XCTAssertFalse(f.contains(where: { c.blocks($0) }), "seed \(s): a blocked tile")
         }
