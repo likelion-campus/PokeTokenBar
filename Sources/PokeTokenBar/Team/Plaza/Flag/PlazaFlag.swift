@@ -1,7 +1,7 @@
 import Foundation
 
 /// The two flags, as the screen shows them: blue on the left (←), white on the right (→).
-enum PlazaFlagSide: Int, CaseIterable, Sendable {
+enum PlazaFlagSide: String, CaseIterable, Codable, Sendable {
     case blue, white
     var other: PlazaFlagSide { self == .blue ? .white : .blue }
 }
@@ -20,4 +20,8 @@ enum PlazaFlag {
     static let inputPerFlag = 1000, inputExtra = 1000                    // the input window: flags × 1 s + 1 s
     static let rest = 1000
     static let pressFlash = 300                                          // a player's flag stays up after a press
+}
+
+extension PlazaFlag {
+    static let maxPresses = 250                                          // Σ (3 + i) for i in 0..<maxRounds
 }

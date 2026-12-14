@@ -1043,7 +1043,8 @@ extension L {
     var plazaFlagGood: String { "좋아!" }
     var plazaFlagOut: String { "탈락" }
     var plazaFlagKeys: String { "← 청기 · → 백기" }
-    func plazaFlagStatus(round: Int, remaining n: Int) -> String { "청기백기 · \(round)판 · 남은 사람 \(n)명" }
+    var plazaFlagGameName: String { "청기백기" }
+    func plazaFlagStatus(round: Int, remaining n: Int) -> String { "\(plazaFlagGameName) · \(round)판 · 남은 사람 \(n)명" }
     func plazaFlagProgress(done: Int, total: Int) -> String { String(repeating: "●", count: done) + String(repeating: "○", count: total - done) }
     func plazaFlagWinners(_ names: [String]) -> String { "\(names.joined(separator: ", ")) 승리!" }
     var plazaFlagDraw: String { "무승부" }

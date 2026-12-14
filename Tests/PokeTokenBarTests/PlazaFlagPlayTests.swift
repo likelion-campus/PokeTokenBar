@@ -547,4 +547,184 @@ final class PlazaFlagPlayTests: XCTestCase {
         expected[3] = L(.ko).plazaFlagOut
         XCTAssertEqual(r.play.show.verdictTexts, expected, "a bot's fall and mine say out")
     }
+
+    // MARK: a team game
+
+    private func teamRig(players: [String], me: String, zoom: Int = 2) throws -> Rig {
+        up = zero
+        let art = try XCTUnwrap(PlazaFlagArt(sheet: XCTUnwrap(PlatformPlaza.tileSheet())))
+        let map = PlazaMapData.map
+        let scene = PlazaScene(map: map, mapImage: PlazaTileArt.plainGrassImage(map), start: map.spawn, zoom: zoom, nickname: "나", stage: PlazaHeadlessStage(size: viewport))
+        pinPlazaClock(scene)
+        scene.backingOverride = 2
+        scene.currentModifiers = { [] }
+        scene.canWalk = true
+        scene.myActor.setFrames(PlazaCharacterFrames(front: [PlazaFrame(image: solid(24, 30), delay: 0.1)], back: [PlazaFrame(image: solid(24, 30), delay: 0.1)]))
+        let tiles = PlazaFlagLayout.seats(players.count)
+        let names = players.map { $0 == me ? "나" : "이름-\($0)" }
+        place(scene, players.filter { $0 != me }, tiles: Dictionary(uniqueKeysWithValues: zip(players, tiles).map { ($0, $1) }))
+        scene.update(1)
+        let baseRoot = scene.root.children, baseCamera = scene.stage.camera?.children ?? []
+        let play = PlazaFlagPlay.team(seed: seed, players: players, names: names, me: me, scene: scene, art: art,
+                                      uptime: { [unowned self] in up }, reduceMotion: false)
+        return Rig(scene: scene, play: play, baseRoot: baseRoot, baseCamera: baseCamera, rounds: PlazaFlagRounds.make(seed: seed))
+    }
+
+    private func place(_ scene: PlazaScene, _ ids: [String], tiles: [String: TilePoint]) {
+        scene.applyMembers(ids.map { PlazaSceneMember(memberID: $0, nickname: "이름-\($0)", isAway: false, tile: tiles[$0], facing: .up, isWalking: false) })
+    }
+
+    private func report(_ passed: Int = 0, out: Bool? = nil, presses: Int = 0, side: PlazaFlagSide? = nil) -> PlazaFlagReport {
+        PlazaFlagReport(game: "g", passed: passed, out: out, presses: presses, side: side)
+    }
+
+    func testMyReportFollowsMyPresses() async throws {
+        let r = try teamRig(players: ["a", "me", "c"], me: "me")
+        r.play.take(playing: ["a", "c"], reports: [:])
+        r.play.start()
+        var sent = 0
+        r.play.onReport = { sent += 1 }
+        XCTAssertEqual(r.play.report(game: "g"), report())
+        press(r, 0, 0)
+        XCTAssertEqual(r.play.report(game: "g"), report(presses: 1, side: r.rounds[0].flags[0]))
+        XCTAssertEqual(sent, 1)
+        press(r, 0, 1)
+        press(r, 0, 2)
+        XCTAssertEqual(r.play.report(game: "g"), report(1, presses: 3, side: r.rounds[0].flags[2]))
+        XCTAssertEqual(sent, 3)
+        at(r, r.rounds[0].deadline + 10)
+        key(r, .blue)
+        XCTAssertEqual(sent, 3, "a press outside the window calls nothing")
+        XCTAssertEqual(r.play.report(game: "g"), report(1, presses: 3, side: r.rounds[0].flags[2]))
+    }
+
+    func testMyLateFallIsInMyReportWithoutAFrame() async throws {
+        let r = try teamRig(players: ["a", "me", "c"], me: "me")
+        r.play.take(playing: ["a", "c"], reports: [:])
+        r.play.start()
+        setMs(r.rounds[0].deadline - 1)
+        XCTAssertNil(r.play.report(game: "g")?.out)
+        setMs(r.rounds[0].deadline)
+        let mine = try XCTUnwrap(r.play.report(game: "g"))
+        XCTAssertEqual(mine.out, true)
+        XCTAssertEqual(mine.passed, 0)
+    }
+
+    func testTeammatesFlagsAndFallsComeFromTheirReports() async throws {
+        let r = try teamRig(players: ["a", "me", "c"], me: "me")
+        r.play.take(playing: ["a", "c"], reports: [:])
+        r.play.start()
+        let t = r.rounds[0].inputAt
+        setMs(t + 200)
+        r.play.take(playing: ["a", "c"], reports: ["a": report(presses: 1, side: .white)])
+        at(r, t + 250)
+        XCTAssertEqual(r.play.show.shown(seat: 0), .white)
+        at(r, t + 600)
+        XCTAssertNil(r.play.show.shown(seat: 0))
+        setMs(t + 700)
+        r.play.take(playing: ["a", "c"], reports: ["a": report(presses: 1, side: .white), "c": report(out: true, presses: 1, side: .blue)])
+        at(r, t + 750)
+        XCTAssertTrue(try XCTUnwrap(r.scene.memberActor("c")).greyed)
+        XCTAssertFalse(try XCTUnwrap(r.scene.memberActor("a")).greyed)
+        XCTAssertEqual(r.play.show.verdictTexts[2], L(.ko).plazaFlagOut)
+        XCTAssertEqual(r.play.hint, L(.ko).plazaFlagStatus(round: 1, remaining: 2))
+        XCTAssertNil(r.play.outcome, "a team play finds no end of its own")
+    }
+
+    func testATeammateWhoLeftCountsAsGone() async throws {
+        let r = try teamRig(players: ["a", "me", "c"], me: "me")
+        r.play.take(playing: ["a", "c"], reports: ["c": report(out: true, presses: 1, side: .blue)])
+        r.play.start()
+        at(r, r.rounds[0].inputAt + 50)
+        XCTAssertFalse(r.play.show.stars[2].root.isHidden, "test precondition: the fallen c wears stars")
+        XCTAssertEqual(r.play.hint, L(.ko).plazaFlagStatus(round: 1, remaining: 2))
+        r.play.take(playing: ["a"], reports: [:])
+        at(r, r.rounds[0].inputAt + 100)
+        XCTAssertEqual(r.play.hint, L(.ko).plazaFlagStatus(round: 1, remaining: 2))
+        XCTAssertTrue(r.play.show.flagSprites[2].blue.isHidden && r.play.show.flagSprites[2].white.isHidden)
+        XCTAssertTrue(r.play.show.stars[2].root.isHidden, "no star stays")
+        XCTAssertEqual(r.play.show.verdictTexts[2], nil)
+        // Not in my scene any more counts the same, though the list still names c.
+        r.play.take(playing: ["a", "c"], reports: [:])
+        at(r, r.rounds[0].inputAt + 150)
+        XCTAssertEqual(r.play.hint, L(.ko).plazaFlagStatus(round: 1, remaining: 3))
+        place(r.scene, ["a"], tiles: ["a": PlazaFlagLayout.seats(3)[0]])
+        at(r, r.rounds[0].inputAt + 200)
+        XCTAssertEqual(r.play.hint, L(.ko).plazaFlagStatus(round: 1, remaining: 2), "no actor: not counted in the people left")
+    }
+
+    func testTheSharedEndFreezesFromTheWrittenResults() async throws {
+        let r = try teamRig(players: ["a", "me", "c"], me: "me")
+        r.play.take(playing: ["a", "c"], reports: [:])
+        r.play.start()
+        var ended: [String] = [], finished = 0
+        r.play.onEnded = { ended.append($0) }
+        r.play.onFinished = { finished += 1 }
+        let t = r.rounds[2].deadline
+        perfect(r, through: 1)
+        setMs(r.rounds[0].inputAt + 700)
+        r.play.take(playing: ["a", "c"], reports: ["a": report(out: true), "c": report(out: true)])
+        at(r, r.rounds[0].inputAt + 750)
+        XCTAssertTrue(ended.isEmpty)
+        XCTAssertNil(r.play.outcome, "a and c are out on my screen, and the play still has reached no end of its own")
+        setMs(t)
+        r.play.end(with: [s(2, true), s(4, true), s(1, true)])
+        XCTAssertTrue(ended.isEmpty, "applied on the next frame")
+        r.scene.update(up)
+        XCTAssertEqual(ended, [L(.ko).plazaFlagWinners(["나"])])
+        XCTAssertTrue(try XCTUnwrap(r.scene.memberActor("a")).greyed)
+        XCTAssertTrue(try XCTUnwrap(r.scene.memberActor("c")).greyed)
+        XCTAssertFalse(r.scene.myActor.greyed, "I won, though my result says I fell later")
+        at(r, t + 4999)
+        XCTAssertEqual(finished, 0)
+        at(r, t + 5000)
+        at(r, t + 5100)
+        XCTAssertEqual(finished, 1)
+        XCTAssertEqual(ended.count, 1)
+    }
+
+    func testAnEndWithoutResultsStillShowsABanner() async throws {
+        let r = try teamRig(players: ["a", "me", "c"], me: "me")
+        r.play.take(playing: ["a", "c"], reports: ["a": report(out: true), "c": report(out: true)])
+        r.play.start()
+        var ended: [String] = []
+        r.play.onEnded = { ended.append($0) }
+        at(r, r.rounds[0].inputAt + 50)
+        r.play.end(with: [])
+        at(r, r.rounds[0].inputAt + 100)
+        XCTAssertEqual(ended, [L(.ko).plazaGameOverBanner(game: L(.ko).plazaFlagGameName)])
+        XCTAssertFalse(try XCTUnwrap(r.scene.memberActor("a")).greyed)
+        XCTAssertFalse(try XCTUnwrap(r.scene.memberActor("c")).greyed)
+        XCTAssertFalse(r.scene.myActor.greyed)
+    }
+
+    func testAWatcherDrawsButTakesNoKeyAndNoView() async throws {
+        let view = PlazaFlagLayout.view(players: 2, viewport: viewport)
+        let startZoom = view.zoom == 1 ? 2 : 1
+        let r = try teamRig(players: ["a", "c"], me: "me", zoom: startZoom)
+        XCTAssertNil(r.play.me)
+        XCTAssertFalse(r.play.isPlayer)
+        r.play.take(playing: ["a", "c"], reports: [:])
+        let tile = r.scene.walker.tile
+        r.play.start()
+        XCTAssertNil(r.scene.keyFilter)
+        XCTAssertNil(r.scene.cameraFocus)
+        XCTAssertEqual(r.scene.zoom, startZoom)
+        XCTAssertNotNil(r.scene.onFrame)
+        XCTAssertEqual(r.scene.walker.tile, tile, "test precondition: I am where I was")
+        at(r, -500)
+        r.scene.handleKeyDown(keyCode: PlazaKeyCode.left, characters: nil, isRepeat: false)
+        for i in 1...30 { at(r, -500 + i * 30) }
+        r.scene.handleKeyUp(keyCode: PlazaKeyCode.left)
+        XCTAssertNotEqual(r.scene.walker.tile, tile, "an arrow walks my walker")
+        at(r, r.rounds[0].showAt + r.rounds[0].up / 2)
+        XCTAssertEqual(r.play.show.shown(seat: nil), r.rounds[0].flags[0])
+        XCTAssertNil(r.play.show.keysText)
+        XCTAssertNil(r.play.report(game: "g"))
+        XCTAssertNil(r.scene.cameraFocus, "the frames hold no view for a watcher")
+        XCTAssertEqual(r.scene.zoom, startZoom)
+        r.play.stop()
+        XCTAssertNil(r.scene.onFrame)
+        XCTAssertEqual(r.scene.zoom, startZoom)
+    }
 }

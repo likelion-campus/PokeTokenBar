@@ -16,6 +16,7 @@ struct PlazaFlagFrame: Equatable {
     var caller: PlazaFlagSide? = nil
     var raised: [PlazaFlagSide?] = []           // per seat
     var out: [Bool] = []                        // per seat: grey and stars, flags down
+    var gone: [Bool] = []                       // per seat: a teammate who left the game; nothing of it is drawn
     var verdicts: [PlazaFlagRun.Verdict?] = []  // per seat: "좋아!" or "탈락" over the plate
     var progress: [PlazaFlagProgress?] = []     // per seat; the play fills only mine
     var timer: Double?                          // share of the limit left, 1…0; nil hides the bar
@@ -122,6 +123,7 @@ struct PlazaFlagFrame: Equatable {
         let backing = max(context.backing, 1)
         let worldHeight = context.worldHeight > 0 ? context.worldHeight : PlazaMapData.map.pixelSize.height
         func out(_ i: Int) -> Bool { i < frame.out.count && frame.out[i] }
+        func gone(_ i: Int) -> Bool { i < frame.gone.count && frame.gone[i] }
 
         // The figures: the game's own actors first, so every rect below is this frame's.
         if callerPicture {
@@ -163,7 +165,7 @@ struct PlazaFlagFrame: Equatable {
 
         // The players' flags, stars and verdicts.
         for (i, seat) in seats.enumerated() {
-            guard let actor = actor(i) else {
+            guard let actor = actor(i), !gone(i) else {
                 for sprite in [seatFlagSprites[i].blue, seatFlagSprites[i].white] { sprite.isHidden = true }
                 seatShown[i] = nil
                 starSets[i].hide()
