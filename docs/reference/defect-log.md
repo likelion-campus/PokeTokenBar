@@ -4029,5 +4029,25 @@ Found before release by three independent read-only reviews (correctness, policy
 - **왜 못 걸렀나:** 1단계 테스트는 태클과 명단 클릭만 시험했고, 혼자 해 보기에서는 내가 6번 칸에 앉지 않아 물이 닿는 거리가 아니었다. 통과한 경로가 결함 트리거와 달랐다.
 - **부류:** "참가자는 움직이지 않는다" 가드가 공용 술어(`canBePushed`) 대신 모드 플래그 하나에 걸림.
 - **부류 스윕:** 나를 팀원 때문에 움직이는 경로를 모두 보았다. `showTackle`, `showSnowball`, `showDrag`, `showDecoyTackle` 은 이미 `canBePushed` 를 쓴다. `showGroupPhoto` 와 `showMimicTackle` 은 나를 옮기지 않는다. 내 J·끌기·당기기 키는 앉은 선수의 키 필터가 삼킨다. 더 나온 것은 없다.
-- **고침:** `showPull` 이 `canBePushed` 로 막는다(달리기도 이미 거기에 들어 있다).
+- **고침:** `showPull` 이 `canBePushed` 로 막는다(달리기도 이미 거기에 들어 있다). `canBePushed` 는 집중 중인 선수와 캠프파이어 메뉴가 열린 선수도 막으므로 `showPull` 은 이제 그때도 물귀신을 보이지 않는다. 실제로는 달라지는 것이 없다: 온천 줄에서 가장 가까운 캠프파이어 칸 (27,16)은 물에서 5칸 떨어져 있어 끌기 거리(3칸) 밖이다.
 - **영구 캡처:** `PlazaFlagControllerTests.testAPullUnderOnTheSeatBesideTheHotSpringIsIgnored` (전제: 6번 칸이 (29,16)이고 `PlazaPullUnder.drag` 가 (.right, 3), 게임 없는 대조군은 샘으로 끌려 들어감). 옛 가드로 되돌리면 실패하는 것을 확인했다.
+
+## 옛 앱이 `flags` 없이 넘긴 판의 끝이 선수의 결과를 지웠다: 끝난 사본이 진행 중 사본을 이기는데 컨트롤러가 그 사본을 "끝"으로만 읽었다 (2026-12-15, feat/plaza-flag-game)
+- **증상:** 청기백기(`flags`)를 모르는 앱(v2.5.652 이하)이 광장에 있으면, 딜러의 끝난 판을 `flags` 키 없이 곧바로 넘긴다. 새 앱의 PC 에 그 넘김이 딜러 본인의 사본보다 먼저 닿으면(2 홉 대 1 홉) 선수·구경꾼의 판이 승리 배너·환호 없이 사라지고, 뒤따라온 딜러 사본(결과 있음)은 끝→끝 변화라 아무것도 다시 만들지 못한다.
+- **직접 원인:** `PlazaGame.precedes` 는 끝남(rank 2)을 페이로드 키보다 먼저 비교해 결과 없는 끝난 사본이 진행 중 사본을 이긴다. `syncFlags` 의 `s.flags != nil` 가드는 그 사본을 "판 없음"으로 읽고 `endFlagGame()` 을 불렀다. `gameChanged` 는 끝→끝을 건너뛴다.
+- **왜 못 걸렀나:** 테스트가 모두 딜러의 사본을 먼저 먹였고, R1(결과 있는 사본이 같은 순위의 넘김을 이긴다)은 병합 순서로만 검사했다. 컨트롤러가 결과 없는 끝난 사본을 한 틱 쥐고 있는 동안 무엇을 하는지는 아무도 묻지 않았다. Task 7 은 `?? []` 대체를 "가드 때문에 도달 불가"라 했는데, 그 가드가 곧 결함이었다.
+- **부류 스윕:** 같은 모양은 `syncRace`(`s.race != nil` 가드)에 있다. v2.5.651 이하는 `race2` 를 모르고 판을 `race2` 없이 넘기며 끝난 사본은 같은 이유로 이긴다(v2.5.652 는 `race2` 를 안다). 도달 가능함을 확인했다(`PlazaGame.accepted` 는 모르는 종류를 받고 `precedes` 는 끝남을 먼저 본다). 같은 대기를 넣었다. 다른 종류(berry, chip, auction, draw, bomb)는 페이로드 없는 끝난 사본이 와도 판이 "끝"으로 읽히는 것이 맞고 선수가 쥔 결과 화면이 없어 해당 없다.
+- **고침:** 판의 플레이를 쥔 채로 `flags`(race 는 `race2`) 없는 끝난 사본을 보면 "끝"이 아니라 "기다림"이다. 내 `uptime()` 로 5초까지 기다리고(원격 시각은 쓰지 않는다), 그 안에 딜러 사본이 오면 정상 끝(배너 한 번, 얼린 그림, 승리 환호)을 한다. 5초가 지나면 예전처럼 담담히 끝낸다. 결과가 뒤늦게 도착하는 끝→끝 변화에도 승리 환호가 나가게 `gameChanged` 가 그 변화를 한 번 통과시킨다.
+- **영구 캡처:** `PlazaFlagTeamControllerTests.testAnOldAppsResultlessEndWaitsForTheDealersCopy`, `testAResultlessEndThatNoCopyFollowsEndsThePlayAfterTheCap`, `testARaceEndRelayedWithoutItsPayloadWaitsForTheDealersCopy`, `testARaceEndWithoutItsPayloadThatNoCopyFollowsEndsAfterTheCap`. 가드마다 결함을 주입해(대기 제거, 상한 제거, 환호 조건 제거) 실패하는 것을 확인했다.
+
+## `plaza.flagShot` 이 사진의 전제를 보고만 하고 요구하지 않아 두 깃발이 모두 내려간 사진이 CI 를 통과했다 (2026-12-15, feat/plaza-flag-game)
+- **증상:** 윈도 셀프테스트의 청기백기 캡처가 첫 깃발이 오르기 전(둘 다 내려간 모양)을 찍었는데 CI 가 통과했다.
+- **직접 원인:** 검사가 보이는 깃발(`shown`)을 상세 문자열에 적기만 하고 조건에는 넣지 않았다. 기다림도 깃발이 오르는 순간이 아니라 게임 시간만 봤다.
+- **왜 못 걸렀나:** 통과 조건이 "그림이 쓰였다·프레임이 나갔다"였고 그림이 담아야 할 상태는 판정하지 않았다. 문자열에는 값이 있어 로그를 읽는 사람은 잘못을 알 수 있었지만 기계는 몰랐다.
+- **고침(000cf651):** 첫 깃발이 오를 때까지 기다리고 `shown == round.flags[0]` 를 통과 조건에 넣었다.
+- **부류 스윕(읽기만, `Platform/Windows/WindowsSelftest*.swift` 는 이 Mac 에서 컴파일되지 않아 고치지 않음):** 같은 모양, 즉 사진의 전제를 보고하되 요구하지 않는 검사:
+  - `plaza.raceItemShot`(`WindowsSelftestPlazaInput.swift`): 상세에 `race.rivals.hasBomb("fixture-3")` 를 적지만 조건은 `written && named` 뿐이다. 폭탄이 상대 위에 있다는 것이 사진의 전제다.
+  - `plaza.raceShot`: 이름에 "me with a big log item"과 stunned 상대를 말하지만 조건은 `isRacing && atStage && presents > 0 && updates > 0 && written` 이다. 아이템·상대·기절은 요구하지 않는다.
+  - `settings.advancedCapture`(`WindowsSelftestAdvanced.swift`): `waitFor(errorRow)`·`waitFor(scanMatches)` 의 결과를 버리고 찍으므로 오류 줄·검색 결과가 사진에 없어도 `wrote.count == 6` 이면 통과한다.
+  - `pet.extrasCapture`(`WindowsSelftestPetExtras.swift`): 하트·한계 경고·기도 장면은 조건 없이 `settle` 만 하고 찍는다(하트는 `heartsShowing` 을 기다리지 않는다). 쓰기 실패만 센다.
+  이번에는 고치지 않고 기록한다. 새 캡처 검사는 사진이 담아야 할 상태를 통과 조건에 넣어야 한다.
