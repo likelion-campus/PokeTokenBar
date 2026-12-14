@@ -10,37 +10,39 @@ import Foundation
                      uptime: @escaping () -> TimeInterval, reduceMotion: Bool) -> PlazaFlagPlay {
         let rounds = PlazaFlagRounds.make(seed: seed)
         let tiles = PlazaFlagLayout.seats(PlazaFlag.maxPlayers)
-        var presses: [[[PlazaFlagPress]]?] = []
         var seats: [PlazaFlagSeat] = []
         for i in tiles.indices {
             if i == soloSeat {
-                seats.append(PlazaFlagSeat(id: me.id, name: me.name, tile: tiles[i], actor: scene.myActor, ownsActor: false,
+                seats.append(PlazaFlagSeat(id: me.id, name: me.name, tile: tiles[i], kind: .me,
                                            facing: PlazaFlagLayout.facing(of: tiles[i])))
-                presses.append(nil)
             } else {
                 let b = i < soloSeat ? i : i - 1
                 let id = "flag-bot-\(b + 1)", name = L(.ko).plazaFlagBot(b + 1)
+                let actor = PlazaActor(name: name, color: PlazaNameColor.color(forMemberID: id))
                 seats.append(PlazaFlagSeat(id: id, name: name, tile: tiles[i],
-                                           actor: PlazaActor(name: name, color: PlazaNameColor.color(forMemberID: id)), ownsActor: true,
+                                           kind: .bot(actor, presses: PlazaFlagBots.presses(seed: seed, bot: b, rounds: rounds)),
                                            facing: PlazaFlagLayout.facing(of: tiles[i])))
-                presses.append(PlazaFlagBots.presses(seed: seed, bot: b, rounds: rounds))
             }
         }
-        return PlazaFlagPlay(seed: seed, seats: seats, me: soloSeat, presses: presses, scene: scene, art: art, uptime: uptime, reduceMotion: reduceMotion)
+        return PlazaFlagPlay(seed: seed, seats: seats, scene: scene, art: art, uptime: uptime, reduceMotion: reduceMotion, endsItself: true)
     }
 
-    /// `presses[i]`: seat i's presses per round known in advance; nil for me.
-    init(seed: UInt64, seats: [PlazaFlagSeat], me: Int, presses: [[[PlazaFlagPress]]?], scene: PlazaScene, art: PlazaFlagArt,
-         uptime: @escaping () -> TimeInterval, reduceMotion: Bool) {
+    /// Nothing reaches the scene until `start()`. `endsItself`: this play judges the end from its own seats (solo).
+    init(seed: UInt64, seats: [PlazaFlagSeat], scene: PlazaScene, art: PlazaFlagArt,
+         uptime: @escaping () -> TimeInterval, reduceMotion: Bool, endsItself: Bool) {
         let rounds = PlazaFlagRounds.make(seed: seed)
         self.rounds = rounds
         self.seats = seats
-        self.me = me
+        self.endsItself = endsItself
+        self.me = seats.firstIndex { if case .me = $0.kind { return true } else { return false } } ?? 0
         self.scene = scene
         self.uptime = uptime
-        runs = seats.indices.map { i in
-            if i != me, i < presses.count, let known = presses[i] { return PlazaFlagRun(presses: known) }
-            return PlazaFlagRun(roundCount: rounds.count)
+        runs = seats.map { seat in
+            switch seat.kind {
+            case .me: return PlazaFlagRun(roundCount: rounds.count)
+            case .bot(_, let known): return PlazaFlagRun(presses: known)
+            case .teammate: return nil
+            }
         }
         show = PlazaFlagShow(scene: scene, art: art, seats: seats, reduceMotion: reduceMotion)
         remaining = seats.count
@@ -50,13 +52,14 @@ import Foundation
     let rounds: [PlazaFlagRound]
     let seats: [PlazaFlagSeat]
     let show: PlazaFlagShow
-    private(set) var runs: [PlazaFlagRun]
+    private(set) var runs: [PlazaFlagRun?]
     private(set) var outcome: PlazaFlagEnd.Outcome?
     var onHintChange: (() -> Void)?
     var onEnded: ((_ banner: String) -> Void)?
     var onFinished: (() -> Void)?
 
-    private let me: Int
+    let me: Int
+    private let endsItself: Bool
     private let scene: PlazaScene
     private let uptime: () -> TimeInterval
     private var zero: TimeInterval = 0
@@ -73,23 +76,25 @@ import Foundation
 
     var hint: String? { outcome == nil ? L(.ko).plazaFlagStatus(round: round + 1, remaining: remaining) : nil }
 
-    /// Seat me, install the hooks, hold the view, start the clock.
-    func start() {
+    /// Seat me, install the hooks, hold the view, start the clock (`zero`: the uptime of game ms 0 minus the countdown; nil is now).
+    func start(zero: TimeInterval? = nil) {
         guard !started, !stopped else { return }
         started = true
+        show.attach()
         savedZoom = scene.zoom
         scene.sit(at: PlazaCampfire.Seat(tile: seats[me].tile, facing: seats[me].facing))
         scene.releaseAllKeys()   // `sit` already drops held keys (it builds a new walker); a held arrow's key-down never reaches the filter, so this is a guard
         scene.keyFilter = { [weak self] code, isRepeat, modifiers in self?.handleKey(keyCode: code, isRepeat: isRepeat, modifiers: modifiers) ?? false }
         scene.onFrame = { [weak self] time in self?.step(time: time) }
         holdView()
-        zero = uptime()
+        self.zero = zero ?? uptime()
     }
 
     /// Undo all of it; a second call does nothing.
     func stop() {
-        guard started, !stopped else { return }
+        guard !stopped else { return }
         stopped = true
+        guard started else { return }
         scene.keyFilter = nil
         scene.onFrame = nil
         show.remove()
@@ -105,7 +110,7 @@ import Foundation
         if keyCode == PlazaKeyCode.returnKey || keyCode == PlazaKeyCode.keypadEnter { return false }
         guard keyCode == PlazaKeyCode.left || keyCode == PlazaKeyCode.right, !isRepeat,
               modifiers.isDisjoint(with: [.command, .control, .option]), started, !stopped, outcome == nil else { return true }
-        _ = runs[me].press(keyCode == PlazaKeyCode.left ? .blue : .white, at: gameMilliseconds, rounds: rounds)
+        _ = runs[me]?.press(keyCode == PlazaKeyCode.left ? .blue : .white, at: gameMilliseconds, rounds: rounds)
         return true
     }
 
@@ -117,7 +122,7 @@ import Foundation
         let ms = gameMilliseconds
         var ending = false
         if outcome == nil {
-            let heard = seats.indices.map { PlazaFlagEnd.Seat(id: seats[$0].id, standing: runs[$0].standing(rounds: rounds, at: ms)) }
+            let heard = seats.indices.map { PlazaFlagEnd.Seat(id: seats[$0].id, standing: runs[$0]?.standing(rounds: rounds, at: ms)) }
             if let found = PlazaFlagEnd.ending(heard, lastRound: rounds.count - 1) {
                 outcome = found.outcome
                 endFrozen = (found, heard)
@@ -128,19 +133,19 @@ import Foundation
         let over = outcome != nil
         let at = ms
         var frame = PlazaFlagFrame()
-        frame.raised = runs.map { over ? nil : $0.raised(rounds: rounds, at: at) }
+        frame.raised = runs.map { over ? nil : $0?.raised(rounds: rounds, at: at) }
         if let endFrozen {
             frame.out = endFrozen.seats.map { endFrozen.ending.isGrey($0) }
         } else {
-            frame.out = runs.map { $0.out(rounds: rounds, at: at) != nil }
+            frame.out = runs.map { $0?.out(rounds: rounds, at: at) != nil }
         }
         // "좋아!" only over me; a bot's pass would clutter eight plates. "탈락" shows over anyone who falls.
         frame.verdicts = runs.enumerated().map { i, run in
-            let verdict = over ? nil : run.showing(rounds: rounds, at: at)
+            let verdict = over ? nil : run?.showing(rounds: rounds, at: at)
             return verdict == .pass && i != me ? nil : verdict
         }
         if !over {
-            frame.progress = seats.indices.map { $0 == me ? runs[me].progress(rounds: rounds, at: at) : nil }
+            frame.progress = seats.indices.map { $0 == me ? runs[me]?.progress(rounds: rounds, at: at) : nil }
             frame.caller = rounds[PlazaFlagRounds.current(at: at, in: rounds)].shown(at: at)
             if let k = PlazaFlagRounds.index(answering: at, in: rounds) {
                 frame.timer = 1 - Double(at - rounds[k].inputAt) / Double(rounds[k].limit)
@@ -176,13 +181,14 @@ import Foundation
             guard let self, !self.stopped else { return }
             self.show.setCallerFrames(frames.isPlaceholder ? nil : frames)
         }
-        for (i, seat) in seats.enumerated() where seat.ownsActor {
+        for (i, seat) in seats.enumerated() {
+            guard case .bot(let actor, _) = seat.kind else { continue }
             let b = i < me ? i : i - 1
             guard b < PlazaFlagBots.species.count else { continue }
             Task { [weak self] in
                 let frames = await loader.frames(for: .init(speciesID: PlazaFlagBots.species[b], isShiny: false, form: nil))
                 guard let self, !self.stopped else { return }
-                seat.actor.setFrames(frames)
+                actor.setFrames(frames)
             }
         }
     }

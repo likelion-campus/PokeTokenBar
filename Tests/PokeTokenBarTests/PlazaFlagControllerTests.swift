@@ -158,9 +158,9 @@ final class PlazaFlagControllerTests: XCTestCase {
         await settle()
         let play = try XCTUnwrap(c.flagPlay)
         XCTAssertGreaterThan(play.show.caller.fullSpriteHeight, 0)
-        let bots = play.seats.filter(\.ownsActor)
+        let bots = play.seats.indices.filter { $0 != play.me }
         XCTAssertEqual(bots.count, 7)
-        for seat in bots { XCTAssertGreaterThan(seat.actor.fullSpriteHeight, 0, seat.name) }
+        for i in bots { XCTAssertGreaterThan(try XCTUnwrap(play.show.actor(i)).fullSpriteHeight, 0, play.seats[i].name) }
     }
 
     func testWithoutMrMimeTheGameStillRuns() async throws {
@@ -169,7 +169,7 @@ final class PlazaFlagControllerTests: XCTestCase {
         await settle()
         let play = try XCTUnwrap(c.flagPlay)
         XCTAssertTrue(play.show.caller.worldNodes.allSatisfy { $0.parent == nil }, "the caller is not attached")
-        for seat in play.seats.filter(\.ownsActor) { XCTAssertGreaterThan(seat.actor.fullSpriteHeight, 0) }
+        for i in play.seats.indices where i != play.me { XCTAssertGreaterThan(try XCTUnwrap(play.show.actor(i)).fullSpriteHeight, 0) }
         at(c, play.rounds[0].deadline)
         XCTAssertTrue(try XCTUnwrap(c.scene).myActor.greyed, "silence in round 1 still judges me")
     }

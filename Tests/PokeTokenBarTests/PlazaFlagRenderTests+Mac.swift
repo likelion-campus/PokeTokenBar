@@ -48,9 +48,10 @@ final class PlazaFlagRenderTests: XCTestCase {
         let play = PlazaFlagPlay.solo(seed: seed, me: (id: "me", name: "Me"), scene: scene, art: art, uptime: { now }, reduceMotion: true)
         for seat in play.seats { XCTAssertTrue(PlazaMapData.map.isWalkable(seat.tile), "\(seat.tile) is walkable") }
         play.start()
-        for (i, seat) in play.seats.enumerated() where seat.ownsActor {
+        for (i, seat) in play.seats.enumerated() {
+            guard case .bot(let actor, _) = seat.kind else { continue }
             let b = i < PlazaFlagPlay.soloSeat ? i : i - 1
-            seat.actor.setFrames(real[b] ?? PlazaRenderScenes.frames([.ash, .brock, .misty, .dawn, .ditto, .mixed, .me][b]))
+            actor.setFrames(real[b] ?? PlazaRenderScenes.frames([.ash, .brock, .misty, .dawn, .ditto, .mixed, .me][b]))
         }
         if usingReal, let caller = real[species.count] { play.show.setCallerFrames(caller) }
         let pixels = (width: Int(size.width) * 2, height: Int(size.height) * 2)

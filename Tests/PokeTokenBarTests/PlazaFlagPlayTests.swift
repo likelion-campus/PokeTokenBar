@@ -37,19 +37,49 @@ final class PlazaFlagPlayTests: XCTestCase {
         scene.update(1)
         let rounds = PlazaFlagRounds.make(seed: seed)
         let tiles = PlazaFlagLayout.seats(8)
-        var presses: [[[PlazaFlagPress]]?] = []
         let seats = (0..<8).map { i -> PlazaFlagSeat in
-            if i == 3 { presses.append(nil); return PlazaFlagSeat(id: "me", name: "나", tile: tiles[i], actor: scene.myActor, ownsActor: false, facing: PlazaFlagLayout.facing(of: tiles[i])) }
+            if i == 3 { return PlazaFlagSeat(id: "me", name: "나", tile: tiles[i], kind: .me, facing: PlazaFlagLayout.facing(of: tiles[i])) }
             let b = i < 3 ? i : i - 1
-            presses.append(bots(b, rounds))
             let actor = PlazaActor(name: "봇 \(b + 1)", color: PlazaColor(hex: 0xFFFFFF))
             actor.setFrames(frames)
-            return PlazaFlagSeat(id: "bot\(b + 1)", name: "봇 \(b + 1)", tile: tiles[i], actor: actor, ownsActor: true, facing: PlazaFlagLayout.facing(of: tiles[i]))
+            return PlazaFlagSeat(id: "bot\(b + 1)", name: "봇 \(b + 1)", tile: tiles[i], kind: .bot(actor, presses: bots(b, rounds)), facing: PlazaFlagLayout.facing(of: tiles[i]))
         }
         let baseRoot = scene.root.children, baseCamera = scene.stage.camera?.children ?? []
-        let play = PlazaFlagPlay(seed: seed, seats: seats, me: 3, presses: presses, scene: scene, art: art,
-                                 uptime: { [unowned self] in up }, reduceMotion: false)
+        let play = PlazaFlagPlay(seed: seed, seats: seats, scene: scene, art: art,
+                                 uptime: { [unowned self] in up }, reduceMotion: false, endsItself: true)
         return Rig(scene: scene, play: play, baseRoot: baseRoot, baseCamera: baseCamera, rounds: rounds)
+    }
+
+    func testAPlayBuiltButNeverStartedLeavesNoTrace() async throws {
+        let r = try rig()
+        func nothingChanged() {
+            XCTAssertEqual(r.scene.root.children.count, r.baseRoot.count)
+            XCTAssertTrue(zip(r.scene.root.children, r.baseRoot).allSatisfy { $0 === $1 })
+            let camera = r.scene.stage.camera?.children ?? []
+            XCTAssertEqual(camera.count, r.baseCamera.count)
+            XCTAssertTrue(zip(camera, r.baseCamera).allSatisfy { $0 === $1 })
+            XCTAssertTrue(r.play.seats.allSatisfy { seat in
+                if case .bot(let actor, _) = seat.kind { return actor.worldNodes.allSatisfy { $0.parent == nil } }
+                return true
+            }, "no bot is attached")
+            XCTAssertNil(r.scene.keyFilter)
+            XCTAssertNil(r.scene.onFrame)
+            XCTAssertNil(r.scene.cameraFocus)
+        }
+        nothingChanged()
+        r.play.stop()
+        nothingChanged()
+        r.play.start()
+        nothingChanged()
+        r.play.show.setCallerFrames(PlazaCharacterFrames(front: [PlazaFrame(image: solid(24, 30), delay: 0.1)], back: [PlazaFrame(image: solid(24, 30), delay: 0.1)]))
+        nothingChanged()
+        XCTAssertTrue(r.play.show.caller.worldNodes.allSatisfy { $0.parent == nil }, "a picture arriving later attaches no caller")
+    }
+
+    func testTheClockCanStartFromAnEarlierZero() async throws {
+        let r = try rig()
+        r.play.start(zero: zero - 1.5)
+        XCTAssertEqual(r.play.gameMilliseconds, -1500)
     }
 
     private func setMs(_ ms: Int) { up = zero + Double(ms + PlazaFlag.countdown) / 1000 }
@@ -107,7 +137,7 @@ final class PlazaFlagPlayTests: XCTestCase {
         XCTAssertFalse(r.scene.myActor.greyed, "a wrong press shows at its moment, not before")
         at(r, r3.inputAt + 500)
         XCTAssertTrue(r.scene.myActor.greyed)
-        XCTAssertEqual(r.play.runs[3].standing(rounds: r.rounds, at: r3.inputAt + 500), s(3, true))
+        XCTAssertEqual(r.play.runs[3]?.standing(rounds: r.rounds, at: r3.inputAt + 500), s(3, true))
         XCTAssertEqual(r.play.hint, L(.ko).plazaFlagStatus(round: 4, remaining: 7))
     }
 
@@ -163,7 +193,7 @@ final class PlazaFlagPlayTests: XCTestCase {
             key(r, .blue)
             key(r, .white)
         }
-        XCTAssertTrue(r.play.runs[3].presses.allSatisfy(\.isEmpty))
+        XCTAssertEqual(r.play.runs[3]?.presses.allSatisfy(\.isEmpty), true)
         XCTAssertNil(r.play.show.shown(seat: 3))
         XCTAssertEqual(r.scene.walker.tile, tile)
     }
@@ -176,7 +206,7 @@ final class PlazaFlagPlayTests: XCTestCase {
         key(r, r.rounds[0].flags[0].other)
         at(r, r.rounds[0].deadline)
         XCTAssertFalse(r.scene.myActor.greyed)
-        XCTAssertEqual(r.play.runs[3].presses[0].count, 3)
+        XCTAssertEqual(r.play.runs[3]?.presses[0].count, 3)
     }
 
     func testUnfinishedIsOutAtTheWindowsEnd() async throws {
@@ -189,7 +219,7 @@ final class PlazaFlagPlayTests: XCTestCase {
         XCTAssertFalse(r.scene.myActor.greyed)
         at(r, r0.deadline)
         XCTAssertTrue(r.scene.myActor.greyed)
-        XCTAssertEqual(r.play.runs[3].out(rounds: r.rounds, at: r0.deadline)?.verdict, .late)
+        XCTAssertEqual(r.play.runs[3]?.out(rounds: r.rounds, at: r0.deadline)?.verdict, .late)
         XCTAssertEqual(r.play.show.verdictTexts[3], L(.ko).plazaFlagOut)
     }
 
@@ -200,7 +230,7 @@ final class PlazaFlagPlayTests: XCTestCase {
         setMs(t)
         key(r, r0.flags[0])
         key(r, r0.flags[1])
-        XCTAssertEqual(r.play.runs[3].presses[0], [PlazaFlagPress(side: r0.flags[0], at: t), PlazaFlagPress(side: r0.flags[1], at: t)])
+        XCTAssertEqual(r.play.runs[3]?.presses[0], [PlazaFlagPress(side: r0.flags[0], at: t), PlazaFlagPress(side: r0.flags[1], at: t)])
     }
 
     func testAHeldArrowRepeatsDoNotCount() async throws {
@@ -211,7 +241,7 @@ final class PlazaFlagPlayTests: XCTestCase {
         let code = r0.flags[0] == .blue ? left : right
         r.scene.handleKeyDown(keyCode: code, characters: nil, isRepeat: false)
         for _ in 0..<3 { r.scene.handleKeyDown(keyCode: code, characters: nil, isRepeat: true) }
-        XCTAssertEqual(r.play.runs[3].presses[0].count, 1)
+        XCTAssertEqual(r.play.runs[3]?.presses[0].count, 1)
     }
 
     func testArrowsDoNotWalkAndOtherKeysDoNothing() async throws {
@@ -241,9 +271,9 @@ final class PlazaFlagPlayTests: XCTestCase {
         for m: PlazaModifiers in [.command, .control, .option] {
             r.scene.handleKeyDown(keyCode: code, characters: nil, isRepeat: false, modifiers: m)
         }
-        XCTAssertTrue(r.play.runs[3].presses.allSatisfy(\.isEmpty))
+        XCTAssertEqual(r.play.runs[3]?.presses.allSatisfy(\.isEmpty), true)
         r.scene.handleKeyDown(keyCode: code, characters: nil, isRepeat: false, modifiers: [.shift])
-        XCTAssertEqual(r.play.runs[3].presses[0].first?.side, r.rounds[0].flags[0], "control: a plain arrow (shift is not blocking) counts")
+        XCTAssertEqual(r.play.runs[3]?.presses[0].first?.side, r.rounds[0].flags[0], "control: a plain arrow (shift is not blocking) counts")
     }
 
     func testAHeldArrowAtTheStartDoesNotWalkMeOff() async throws {
@@ -459,7 +489,7 @@ final class PlazaFlagPlayTests: XCTestCase {
         at(r, r.rounds[3].deadline + 10)
         XCTAssertEqual(ended, [L(.ko).plazaFlagWinners(["나"])])
         XCTAssertFalse(r.scene.myActor.greyed, "round 3 made me late, but I won")
-        for i in r.play.seats.indices where i != 3 { XCTAssertTrue(r.play.seats[i].actor.greyed, "seat \(i)") }
+        for i in r.play.seats.indices where i != 3 { XCTAssertTrue(r.play.show.actor(i)!.greyed, "seat \(i)") }
     }
 
     func testTheEndRestoresThePlaza() async throws {
@@ -494,7 +524,7 @@ final class PlazaFlagPlayTests: XCTestCase {
         XCTAssertGreaterThan(r.rounds[2].deadline - r.rounds[1].deadline, PlazaFlag.verdictShow, "test precondition")
         at(r, r.rounds[2].deadline + 100)
         XCTAssertNil(r.play.outcome, "test precondition: the game goes on")
-        XCTAssertTrue(r.play.seats[0].actor.greyed && r.play.seats[1].actor.greyed && r.scene.myActor.greyed)
+        XCTAssertTrue(r.play.show.actor(0)!.greyed && r.play.show.actor(1)!.greyed && r.scene.myActor.greyed)
         var expected = [String?](repeating: nil, count: 8)
         expected[1] = L(.ko).plazaFlagOut
         XCTAssertEqual(r.play.show.verdictTexts, expected, "bot 1's fall is 0.1 s old; bot 0's, mine and the passes are not shown")

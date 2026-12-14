@@ -27,13 +27,12 @@ final class PlazaFlagRingTests: XCTestCase {
         scene.myActor.setFrames(frames)
         let spots = tiles ?? PlazaFlagLayout.seats(n)
         let seats = spots.enumerated().map { i, tile -> PlazaFlagSeat in
-            if i == 0 { return PlazaFlagSeat(id: "me", name: names[0], tile: tile, actor: scene.myActor, ownsActor: false, facing: PlazaFlagLayout.facing(of: tile)) }
+            if i == 0 { return PlazaFlagSeat(id: "me", name: names[0], tile: tile, kind: .me, facing: PlazaFlagLayout.facing(of: tile)) }
             let actor = PlazaActor(name: names[i % names.count], color: PlazaColor(hex: 0xFFFFFF))
             actor.setFrames(frames)
-            return PlazaFlagSeat(id: "bot\(i)", name: names[i % names.count], tile: tile, actor: actor, ownsActor: true, facing: PlazaFlagLayout.facing(of: tile))
+            return PlazaFlagSeat(id: "bot\(i)", name: names[i % names.count], tile: tile, kind: .bot(actor, presses: []), facing: PlazaFlagLayout.facing(of: tile))
         }
-        let presses: [[[PlazaFlagPress]]?] = seats.indices.map { _ in nil }
-        let play = PlazaFlagPlay(seed: 1, seats: seats, me: 0, presses: presses, scene: scene, art: art, uptime: { 100 }, reduceMotion: true)
+        let play = PlazaFlagPlay(seed: 1, seats: seats, scene: scene, art: art, uptime: { 100 }, reduceMotion: true, endsItself: true)
         play.show.setCallerFrames(frames)
         play.start()
         for k in 1...3 { scene.update(Double(k) / 60) }
@@ -62,7 +61,7 @@ final class PlazaFlagRingTests: XCTestCase {
             for n in 2...8 {
                 let r = try rig(n: n, viewport: viewport)
                 let area = visibleCamera(viewport)
-                var actors = r.play.seats.map(\.actor)
+                var actors = r.play.seats.indices.map { r.play.show.actor($0)! }
                 actors.append(r.play.show.caller)
                 for (i, a) in actors.enumerated() {
                     let who = i < n ? "seat \(i)" : "the caller"
@@ -97,7 +96,7 @@ final class PlazaFlagRingTests: XCTestCase {
             for n in 2...8 {
                 for names in sets {
                     let r = try rig(n: n, viewport: viewport, names: names)
-                    let plates = r.play.seats.map { plate($0.actor) }
+                    let plates = r.play.seats.indices.map { plate(r.play.show.actor($0)!) }
                     XCTAssertTrue(plates.allSatisfy { $0.width > 0 }, "test precondition: the plates are drawn")
                     for i in plates.indices {
                         for j in plates.indices where j > i {

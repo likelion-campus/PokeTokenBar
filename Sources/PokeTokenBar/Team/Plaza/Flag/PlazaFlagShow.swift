@@ -1,13 +1,13 @@
 import Foundation
 
-/// One seat of the flag game: a figure on a tile. `ownsActor` is true for the game's own bots (the show attaches and places them);
-/// false for an actor the plaza already places (mine).
+/// One seat of the flag game: a figure on a tile. A `.bot` owns its actor (the show attaches and places it); `.me` is the plaza's own
+/// actor and `.teammate` is looked up by member id every frame (the plaza rebuilds that actor when the member leaves and returns).
 struct PlazaFlagSeat {
+    enum Kind { case me, teammate, bot(PlazaActor, presses: [[PlazaFlagPress]]) }
     let id: String
     let name: String
     let tile: TilePoint
-    let actor: PlazaActor
-    let ownsActor: Bool
+    let kind: Kind
     var facing: PlazaDirection = .up
 }
 
@@ -24,7 +24,7 @@ struct PlazaFlagFrame: Equatable {
 }
 
 /// Draws the flag game on the plaza's own stage: the caller and the flags in the world, the time bar, the stars of the fallen and the
-/// texts on the camera. Everything is made once in `init`; `show` only moves and hides.
+/// texts on the camera. Everything is made once in `init` and put on the scene by `attach()`; `show` only moves and hides.
 @MainActor final class PlazaFlagShow {
     private static let barSize = CGSize(width: 48, height: 4), barGap: CGFloat = 6
     private static let textZ: CGFloat = 12
@@ -37,6 +37,7 @@ struct PlazaFlagFrame: Equatable {
     private let reduceMotion: Bool
     private var callerPicture = false
     private var removed = false
+    private var attached = false
     private let cameraNode: PlazaNode
 
     private let callerFlagSprites: (blue: PlazaSprite, white: PlazaSprite)
@@ -73,7 +74,21 @@ struct PlazaFlagFrame: Equatable {
         verdictLabels = seats.map { _ in CameraText() }
         dotLabels = seats.map { _ in CameraText() }
         seatShown = seats.map { _ in nil }
+    }
 
+    /// The actor this seat is drawn on right now; nil when a teammate is not in the plaza.
+    func actor(_ seat: Int) -> PlazaActor? {
+        switch seats[seat].kind {
+        case .me: return scene.myActor
+        case .teammate: return scene.memberActor(seats[seat].id)
+        case .bot(let actor, _): return actor
+        }
+    }
+
+    /// Adds every node, the bots and the caller (if its frames came) to the scene. `init` adds nothing.
+    func attach() {
+        guard !attached, !removed else { return }
+        attached = true
         let root = scene.root, camera = cameraNode
         for sprite in [callerFlagSprites.blue, callerFlagSprites.white] + seatFlagSprites.flatMap({ [$0.blue, $0.white] }) { root.addChild(sprite) }
         for set in starSets { root.addChild(set.root) }
@@ -84,15 +99,16 @@ struct PlazaFlagFrame: Equatable {
             text.sprite.zPosition = Self.textZ
             camera.addChild(text.sprite)
         }
-        for seat in seats where seat.ownsActor { seat.actor.attach(world: root, camera: camera) }
+        for seat in seats { if case .bot(let actor, _) = seat.kind { actor.attach(world: root, camera: camera) } }
+        if callerPicture { caller.attach(world: root, camera: camera) }
     }
 
-    /// nil: Mr. Mime is missing, so the flags and the bar stand around his spot on their own.
+    /// nil: Mr. Mime is missing, so the flags and the bar stand around his spot on their own. Before `attach()` the frames are only kept.
     func setCallerFrames(_ frames: PlazaCharacterFrames?) {
         guard !removed else { return }
         if let frames {
             caller.setFrames(frames)
-            if !callerPicture { caller.attach(world: scene.root, camera: cameraNode) }
+            if attached && !callerPicture { caller.attach(world: scene.root, camera: cameraNode) }
             callerPicture = true
         } else {
             caller.detach()
@@ -113,14 +129,15 @@ struct PlazaFlagFrame: Equatable {
             caller.place(foot: PlazaFlagLayout.callerFoot, pose: PlazaPose.choice(facing: .down, isWalking: false, clock: clock), in: context)
         }
         for (i, seat) in seats.enumerated() {
-            seat.actor.greyed = out(i)
-            if seat.ownsActor {
+            guard let actor = actor(i) else { continue }
+            actor.greyed = out(i)
+            if case .bot = seat.kind {
                 let pose = PlazaPose.choice(facing: seat.facing, isWalking: false, clock: clock)
-                seat.actor.animate(by: dt, useBack: pose.useBack)
-                seat.actor.plateLift = plateLift(i, zoom: scene.zoom)
-                seat.actor.place(foot: PlazaWalker.footPoint(from: seat.tile, to: seat.tile, progress: 0), pose: pose, in: context)
+                actor.animate(by: dt, useBack: pose.useBack)
+                actor.plateLift = plateLift(i, zoom: scene.zoom)
+                actor.place(foot: PlazaWalker.footPoint(from: seat.tile, to: seat.tile, progress: 0), pose: pose, in: context)
             } else {
-                seat.actor.plateLift = plateLift(i, zoom: scene.zoom)
+                actor.plateLift = plateLift(i, zoom: scene.zoom)
             }
         }
 
@@ -146,10 +163,19 @@ struct PlazaFlagFrame: Equatable {
 
         // The players' flags, stars and verdicts.
         for (i, seat) in seats.enumerated() {
+            guard let actor = actor(i) else {
+                for sprite in [seatFlagSprites[i].blue, seatFlagSprites[i].white] { sprite.isHidden = true }
+                seatShown[i] = nil
+                starSets[i].hide()
+                verdictLabels[i].show(nil, color: Self.gold, scale: backing, backing: backing)
+                dotLabels[i].show(nil, color: PlazaColor(hex: 0xFFFFFF), scale: backing, backing: backing)
+                continue
+            }
+            for sprite in [seatFlagSprites[i].blue, seatFlagSprites[i].white] { sprite.isHidden = false }
             let footWorld = PlazaWalker.footPoint(from: seat.tile, to: seat.tile, progress: 0)
-            let picture = seat.actor.characterSize.width > 0 && seat.actor.characterSize.height > 0
-            let figure = picture ? Self.rect(of: seat.actor) : Self.standInRect(foot: Self.sceneFoot(footWorld, worldHeight))
-            let z = picture ? seat.actor.characterZ : Self.zFor(footWorld, worldHeight)
+            let picture = actor.characterSize.width > 0 && actor.characterSize.height > 0
+            let figure = picture ? Self.rect(of: actor) : Self.standInRect(foot: Self.sceneFoot(footWorld, worldHeight))
+            let z = picture ? actor.characterZ : Self.zFor(footWorld, worldHeight)
             let down = out(i)
             let side = !down && i < frame.raised.count ? frame.raised[i] : nil
             put(seatFlagSprites[i], PlazaFlagLayout.flagFrames(figure: figure, scale: PlazaFlagLayout.playerFlagScale), side, z: z - 0.0001, loweredAlpha: PlazaFlagLayout.playerLoweredAlpha)
@@ -164,13 +190,13 @@ struct PlazaFlagFrame: Equatable {
             label.show(verdict.map { $0 == .pass ? L(.ko).plazaFlagGood : L(.ko).plazaFlagOut },
                        color: verdict == .pass ? Self.gold : Self.red, scale: backing, backing: backing)
             if verdict != nil {
-                label.sprite.position = CGPoint(x: seat.actor.namePlatePosition.x, y: seat.actor.namePlateTop + 2 + label.sprite.size.height / 2)
+                label.sprite.position = CGPoint(x: actor.namePlatePosition.x, y: actor.namePlateTop + 2 + label.sprite.size.height / 2)
             }
             let dots = verdict == nil && i < frame.progress.count ? frame.progress[i] : nil
             let dotLabel = dotLabels[i]
             dotLabel.show(dots.map { L(.ko).plazaFlagProgress(done: $0.done, total: $0.total) }, color: PlazaColor(hex: 0xFFFFFF), scale: backing, backing: backing)
             if dots != nil {
-                dotLabel.sprite.position = CGPoint(x: seat.actor.namePlatePosition.x, y: seat.actor.namePlateTop + 2 + dotLabel.sprite.size.height / 2)
+                dotLabel.sprite.position = CGPoint(x: actor.namePlatePosition.x, y: actor.namePlateTop + 2 + dotLabel.sprite.size.height / 2)
             }
         }
 
@@ -190,10 +216,12 @@ struct PlazaFlagFrame: Equatable {
         for set in starSets { set.root.removeFromParent() }
         for text in [big, keys] + verdictLabels + dotLabels { text.sprite.removeFromParent() }
         caller.detach()
-        for seat in seats {
-            if seat.ownsActor { seat.actor.detach() }
-            seat.actor.greyed = false
-            seat.actor.plateLift = 0
+        for (i, seat) in seats.enumerated() {
+            if case .bot(let actor, _) = seat.kind { actor.detach() }
+            if let actor = actor(i) {
+                actor.greyed = false
+                actor.plateLift = 0
+            }
         }
     }
 
@@ -226,12 +254,14 @@ struct PlazaFlagFrame: Equatable {
     /// last frame). Seats on other rows can be one row apart (the wide ring's rows 19 and 20) but never overlap.
     private func plateLift(_ i: Int, zoom: Int) -> CGFloat {
         let mine = seats[i]
+        guard let mineActor = actor(i) else { return 0 }
         let touches = (0..<i).contains { j in
-            seats[j].tile.y == mine.tile.y
-                && PlazaFlagLayout.staggers(plateWidths: [seats[j].actor.namePlateWidth, mine.actor.namePlateWidth],
+            guard let other = actor(j) else { return false }
+            return seats[j].tile.y == mine.tile.y
+                && PlazaFlagLayout.staggers(plateWidths: [other.namePlateWidth, mineActor.namePlateWidth],
                                             spacing: CGFloat(abs(seats[j].tile.x - mine.tile.x) * PlazaMap.tileSize * zoom))
         }
-        return touches ? mine.actor.namePlateTop - mine.actor.namePlatePosition.y + 2 : 0
+        return touches ? mineActor.namePlateTop - mineActor.namePlatePosition.y + 2 : 0
     }
 
     private static func rect(of actor: PlazaActor) -> CGRect {
