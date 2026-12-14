@@ -363,7 +363,7 @@ extension PlazaRace {
             if let roll = runner.advance(from: lastMs, to: ms, course: course, others: field.blocking, speedUp: field.speedUp(row: runner.tile.y),
                                          rolls: drops.unspent) {
                 drops.spend(roll)   // a big log hits a runner once
-                myFx.showBump(from: clock)
+                if runner.rollKnocked { myFx.showBump(from: clock) }   // none for a log I jumped over
             }
             lastMs = ms
             landArrivals(at: ms)

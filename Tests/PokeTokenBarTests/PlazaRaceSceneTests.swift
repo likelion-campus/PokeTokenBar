@@ -1312,12 +1312,15 @@ final class PlazaRaceSceneTests: XCTestCase {
             r.scene.receive(item(.bigLog, at: TilePoint(x: me.x, y: me.y - 4)), from: "a")
             r.run(from: 116, to: 284)
             if jump { r.scene.stageKeyDown(key(PlazaKeyCode.z)) }
-            var stunned = false
+            var stunned = false, bumped = false
+            let mine = try XCTUnwrap(r.scene.effects(nil))
             for ms in stride(from: 300, to: 2000, by: 16) {
                 r.frame(ms)
                 stunned = stunned || r.scene.runner.isStunned(at: ms)
+                bumped = bumped || !mine.bump.isHidden
             }
             XCTAssertEqual(stunned, !jump, "jump \(jump)")
+            XCTAssertEqual(bumped, !jump, "퍽! only when the log hit, not when it was jumped (jump \(jump))")
             XCTAssertEqual(r.scene.runner.tile, jump ? me : TilePoint(x: me.x, y: me.y + 3), "jump \(jump)")
             XCTAssertTrue(r.scene.drops.unspent.isEmpty, "spent either way (jump \(jump))")
         }

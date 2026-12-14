@@ -14,6 +14,8 @@ extension PlazaRace {
 /// the ms since the start, handed in by the caller.
 struct PlazaRaceRunner: Sendable {
     private(set) var finishedAt: Int?
+    /// Whether the roll the last `advance` returned knocked me (false: I was in the air and cleared it; the caller still spends it).
+    private(set) var rollKnocked = false
     private var walker: PlazaWalker
     /// The keys the player holds, oldest first. The walker only hears of them while it may walk.
     private var keys: [PlazaDirection] = []
@@ -184,6 +186,7 @@ struct PlazaRaceRunner: Sendable {
     mutating func advance(from: Int, to: Int, course: PlazaRaceCourse, others: Set<TilePoint> = [], speedUp: Double = 1,
                           rolls: [PlazaRaceHazards.Roll] = []) -> PlazaRaceHazards.Roll? {
         guard to >= 0 else { return nil }
+        rollKnocked = false
         started = true
         clock = to
         var t = to - max(0, min(to - max(from, 0), PlazaRace.maxFrame))
@@ -218,6 +221,7 @@ struct PlazaRaceRunner: Sendable {
         if let roll = PlazaRaceHazards.rollHit(course, tile: bodyTile, from: lo, to: to, rolls: rolls) {
             if !isAirborne(at: PlazaRaceHazards.rollContact(roll, tile: bodyTile, from: lo)) {
                 knock(.down, tiles: PlazaRace.logKnock, stun: PlazaRace.logStun, at: to)
+                rollKnocked = true
             }
             return roll
         }
