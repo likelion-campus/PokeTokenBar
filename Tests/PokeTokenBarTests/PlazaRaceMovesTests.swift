@@ -250,6 +250,26 @@ final class PlazaRaceMovesTests: XCTestCase {
         XCTAssertEqual(PlazaRaceMoves.land(hit, on: &pc.runner, course: c, ms: 1500), .bump(.down, tiles: 2))
     }
 
+    /// A runner being gathered cannot be tackled, pulled or hit mid-slide: no knock queued, no stun, nothing changes after the slide.
+    func testATackleOrAThrowMidGatherChangesNothing() {
+        var c = bare()
+        c.pits = [tile(5, 38)]   // a pull has water to drag me to
+        let hit = sig(.hit, at: tile(5, 35), dir: .down, tiles: 2)
+        for (name, s) in [("tackle", sig(.tackle, at: tile(5, 40), dir: .up, tiles: 2)), ("pull", sig(.pull, at: tile(5, 37), dir: .up, tiles: 2)), ("hit", hit)] {
+            var pc = PC("me", at: tile(5, 42), course: c)
+            pc.seen["a"] = tile(5, 40)
+            pc.runner.gathered(to: tile(5, 40), at: 1000)
+            let end = 1000 + PlazaRaceRunner.gatherMs(from: tile(5, 42), to: tile(5, 40))
+            pc.settle(from: 1000, to: 1200)
+            let judged = name == "hit" ? PlazaRaceMoves.land(s, on: &pc.runner, course: c, ms: 1200) : pc.receive(s, from: "a", ms: 1200)
+            XCTAssertNil(judged, name)
+            pc.settle(from: 1200, to: end + 2000)
+            XCTAssertEqual(pc.runner.tile, tile(5, 40), "\(name): the landing is unchanged")
+            XCTAssertFalse(pc.runner.isStunned(at: end + 1), "\(name): no stun")
+            XCTAssertFalse(pc.runner.isProtected(at: end + 1), "\(name): no protection")
+        }
+    }
+
     func testTwoTacklesAtOnceKnockBothAndTheNextTwoSecondsAreProtected() {
         let c = bare()
         var a = PC("a", at: tile(4, 40), course: c), b = PC("b", at: tile(5, 40), course: c)

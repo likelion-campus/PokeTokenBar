@@ -79,10 +79,10 @@ extension PlazaRaceMoves {
     enum Effect: Equatable { case bump(PlazaDirection, tiles: Int) }
 
     /// Applies a tackle or pull aimed at me, or returns nil (ignored, or a hit, which lands later). `sender`: the sender's tiles on my
-    /// screen (drawn, last told) plus `signal.tile`. Ignored when I am finished or immune (protected), or before ms 0.
+    /// screen (drawn, last told) plus `signal.tile`. Ignored when I am finished, immune (protected) or being gathered, or before ms 0.
     static func receive(_ s: PlazaRaceSignal, by runner: inout PlazaRaceRunner, sender: [TilePoint], course: PlazaRaceCourse,
                         ms: Int) -> Effect? {
-        guard ms >= 0, runner.finishedAt == nil, !runner.isImmune(at: ms) else { return nil }
+        guard ms >= 0, runner.finishedAt == nil, !runner.isImmune(at: ms), !runner.isGathering(at: ms) else { return nil }
         let me = runner.bodyTile
         switch s.action {
         case .tackle:
@@ -110,7 +110,7 @@ extension PlazaRaceMoves {
 
     /// A hit lands when it arrives (R8), if I am on its line; applies it.
     static func land(_ s: PlazaRaceSignal, on runner: inout PlazaRaceRunner, course: PlazaRaceCourse, ms: Int) -> Effect? {
-        guard s.action == .hit, ms >= 0, runner.finishedAt == nil, !runner.isImmune(at: ms),
+        guard s.action == .hit, ms >= 0, runner.finishedAt == nil, !runner.isImmune(at: ms), !runner.isGathering(at: ms),
               let d = s.direction, let n = s.tiles else { return nil }
         let me = runner.bodyTile
         // On the line, or one tile sideways of it.

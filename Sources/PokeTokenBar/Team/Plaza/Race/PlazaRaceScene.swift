@@ -367,7 +367,7 @@ extension PlazaRace {
             }
             lastMs = ms
             landArrivals(at: ms)
-            pickUpItem()
+            if !runner.isGathering(at: ms) { pickUpItem() }   // a box on the landing counts once the slide has ended
         }
         drops.prune(at: ms, rows: course.rows)
         showTimeBomb(at: ms)
@@ -810,7 +810,7 @@ extension PlazaRace {
         // The runner.
         runnerActor.fitted = CGSize(width: Self.runnerBox.width * s, height: Self.runnerBox.height * s)
         let pose = PlazaPose.choice(facing: runner.facing, isWalking: runner.isMoving, clock: clock)
-        let swimming = runner.isSwimming(course)
+        let swimming = !runner.isGathering(at: ms) && runner.isSwimming(course)   // not on a slide toward water (the rivals' drawn tile)
         let water = swimming ? waterRect(around: runner.bodyTile, s: s, worldH: worldH, margin: margin) : nil
         runnerActor.showsSwimRing = water != nil
         let sink = swimming && runnerActor.fullSpriteHeight > 0 ? PlazaPond.swimSink(spriteHeight: runnerActor.fullSpriteHeight) : 0

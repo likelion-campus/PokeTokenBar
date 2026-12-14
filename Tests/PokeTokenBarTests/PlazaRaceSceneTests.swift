@@ -3138,6 +3138,57 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertEqual(Double((qa.characterY - y) / qs), 0, accuracy: 0.3, "still on the second landing, not walked back to the stale tile")
     }
 
+    /// A gather that lands on a box row gives nothing while the slide runs; the box counts once the slide has ended (M2).
+    func testAGatherOntoABoxRowPicksNothingUntilTheSlideEnds() async throws {
+        let r = try teamRig()
+        r.scene.drawRoll = { 0 }
+        let row = r.scene.course.boxRows.last!
+        let user = TilePoint(x: 6, y: row)
+        r.scene.setRivals([rival("a", seat: 1, at: user)])
+        r.frame(100)
+        let landing = try XCTUnwrap(PlazaRaceItems.landings(course: r.scene.course, user: user, targets: ["me"])["me"])
+        XCTAssertTrue(r.scene.course.isBox(landing), "the landing is a box tile")
+        r.scene.receive(item(.gather, at: user, naming: ["me"]), from: "a")
+        XCTAssertTrue(r.scene.runner.isGathering(at: 100))
+        var ms = 116
+        while r.scene.runner.isGathering(at: ms) {
+            r.frame(ms)
+            XCTAssertNil(r.scene.heldItem, "no item on the slide (\(ms))")
+            XCTAssertTrue(crateShown(r)[crateShown(r).count - 1].allSatisfy { $0 }, "the row stays until the slide ends (\(ms))")
+            ms += 16
+        }
+        r.frame(ms)
+        r.frame(ms + 16)
+        XCTAssertEqual(r.scene.heldItem, .bigLog, "the touch applies once it has ended")
+        XCTAssertTrue(crateShown(r)[crateShown(r).count - 1].allSatisfy { !$0 }, "and the row is consumed")
+    }
+
+    /// A gather toward water is not drawn swimming until the slide has ended (M3).
+    func testIAmNotDrawnSwimmingOnAGatherSlideTowardWater() async throws {
+        var c = Course.bare(floors: [.grass, .water, .grass, .water, .grass])
+        c.bridges = []   // no deck: the whole row is water, so the landing beside the user is water too
+        // A water row clear of the start.
+        let row = try XCTUnwrap((0..<c.rows).reversed().first { y in
+            y < c.startRow - 4 && (0..<PlazaRace.columns).allSatisfy { c.floor(at: TilePoint(x: $0, y: y)) == .water && c.isSoft(TilePoint(x: $0, y: y)) }
+        })
+        let r = try teamRig(c)
+        let user = TilePoint(x: 6, y: row)
+        r.scene.setRivals([rival("a", seat: 1, at: user)])
+        r.frame(100)
+        let landing = try XCTUnwrap(PlazaRaceItems.landings(course: c, user: user, targets: ["me"])["me"])
+        XCTAssertTrue(c.isSoft(landing))
+        r.scene.receive(item(.gather, at: user, naming: ["me"]), from: "a")
+        var ms = 116
+        while r.scene.runner.isGathering(at: ms) {
+            r.frame(ms)
+            XCTAssertFalse(r.scene.runnerActor.showsSwimRing, "not swimming on the slide (\(ms))")
+            ms += 16
+        }
+        r.frame(ms)
+        r.frame(ms + 16)
+        XCTAssertTrue(r.scene.runnerActor.showsSwimRing, "swimming once it has landed")
+    }
+
     func testAStalePresenceNeverWalksAGatheredRivalBackAndAFreshOneIsFollowed() async throws {
         let (r, step) = try threeRacers()
         let user = TilePoint(x: 6, y: r.scene.runner.tile.y - 6)
