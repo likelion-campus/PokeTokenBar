@@ -289,7 +289,7 @@ var plateLift: CGFloat    // 0; camera points the name plate (and what follows i
 
 ```swift
 enum PlazaFlagLayout {
-    static let seatRow = 19, callerRow = 17, centreX = 24               // tiles; the campfire is (23,15)–(24,16)
+    static let seatRow = 19, callerRow = 17, centreX = 24               // tiles; the campfire is (23,15)–(24,16) [superseded: caller row 14, half-ring — see the note above the rulings]
     static let topReserve: CGFloat = 90, bottomReserve: CGFloat = 40    // points kept clear for the pills and the keys line
     static let playerFlagScale: CGFloat = 1, callerFlagScale: CGFloat = 2   // world points per sheet pixel
     static let standIn = CGSize(width: 40, height: 56)                  // a figure without a picture yet
@@ -482,6 +482,8 @@ func showBanner(_ text: String, for duration: Duration = PlazaWindowController.b
 ---
 
 ## Rulings where the spec is silent
+
+> **Superseded during execution (2026-12-14).** The owner picked a half-ring with the caller behind the fire after the first render. Task 4's `seatRow = 19` / `callerRow = 17` single row, and rulings 2, 4 and 14 below, describe the layout as first planned. The code now has the caller on row 14 and a half-ring on rows 15/17 (`PlazaFlagLayout.seats`); plates rise only when same-row neighbours would touch; "좋아!" shows over my seat only (ruling F2). See the execution ledger and the spec §5.1–5.2.
 
 1. **Bots:** seven (eight players), fixed accuracies 80–98.5 % (`PlazaFlagBots.accuracy`), one seeded roll per call. Right: the answer 0.2 s to 60 % of the limit after the answer moment. Wrong: on a trick, the decoy during its first motion; on a plain call, the other flag or silence, half each. Pictures #25, 4, 7, 94, 133, 1, 39 (the look sheet's cast), names "봇 1…7", drawn by the game only (no roster row, not targetable). *If wrong:* the solo try feels too easy or too hard, or rarely reaches the countdown; constants only.
 2. **Seats:** me in seat 3 of 0…7; row 19, one tile apart, centred on x 24 (eight: x 20…27); the caller at world x 24.0 tiles (between the fire's columns) on row 17, facing down; no name plate for Mr. Mime. *If wrong:* crowding at one-tile spacing; spacing is `seats(_:)` plus `neededRect`.
