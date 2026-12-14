@@ -54,7 +54,7 @@ final class PlazaFlagRingTests: XCTestCase {
     private func camera(_ a: PlazaActor, _ r: Rig) -> CGRect {
         let context = r.scene.actorContext, z = CGFloat(r.scene.zoom)
         let w = a.characterSize.width, h = a.characterSize.height
-        return CGRect(x: a.characterX - w / 2 - context.cameraPosition.x, y: a.characterY - context.cameraPosition.y, width: w, height: h)
+        return CGRect(x: (a.characterX - w / 2 - context.cameraPosition.x) * z, y: (a.characterY - context.cameraPosition.y) * z, width: w * z, height: h * z)
     }
 
     func testEveryFigureThePlateAndTheCallerAreInViewFromTwoToEightPlayers() async throws {
