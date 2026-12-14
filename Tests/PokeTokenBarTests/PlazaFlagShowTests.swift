@@ -46,6 +46,7 @@ final class PlazaFlagShowTests: XCTestCase {
     private func frame(_ build: (inout PlazaFlagFrame) -> Void = { _ in }) -> PlazaFlagFrame {
         var f = PlazaFlagFrame()
         f.raised = Array(repeating: nil, count: 8); f.out = Array(repeating: false, count: 8); f.verdicts = Array(repeating: nil, count: 8)
+        f.progress = Array(repeating: nil, count: 8)
         build(&f)
         return f
     }
@@ -188,6 +189,23 @@ final class PlazaFlagShowTests: XCTestCase {
         XCTAssertEqual(r.show.verdictTexts[3], L(.ko).plazaFlagOut)
         XCTAssertNil(r.show.bigText)
         XCTAssertNil(r.show.keysText)
+    }
+
+    func testDotsSitOverThePlateAndAVerdictTakesTheirPlace() async throws {
+        XCTAssertEqual(L(.ko).plazaFlagProgress(done: 2, total: 5), "●●○○○")
+        let r = try await rig()
+        r.show.show(frame { $0.progress[3] = PlazaFlagProgress(done: 2, total: 5) }, clock: 1, dt: 0.016)
+        XCTAssertEqual(r.show.progressTexts[3], "●●○○○")
+        for i in 0..<8 where i != 3 { XCTAssertNil(r.show.progressTexts[i]) }
+        let plate = r.scene.myActor
+        let texts = r.scene.stage.camera?.children.compactMap { $0 as? PlazaSprite } ?? []
+        let label = try XCTUnwrap(texts.first { abs($0.position.x - plate.namePlatePosition.x) < 0.01 && $0.position.y > plate.namePlateTop && !$0.isHidden })
+        XCTAssertEqual(label.position.y - label.size.height / 2, plate.namePlateTop + 2, accuracy: 0.01)
+        r.show.show(frame { $0.progress[3] = PlazaFlagProgress(done: 2, total: 5); $0.verdicts[3] = .pass }, clock: 1, dt: 0.016)
+        XCTAssertNil(r.show.progressTexts[3])
+        XCTAssertEqual(r.show.verdictTexts[3], L(.ko).plazaFlagGood)
+        r.show.show(frame(), clock: 1, dt: 0.016)
+        XCTAssertNil(r.show.progressTexts[3])
     }
 
     func testBotsStandAtTheirSeatsFacingAway() async throws {

@@ -44,6 +44,7 @@ import Foundation
         }
         show = PlazaFlagShow(scene: scene, art: art, seats: seats, reduceMotion: reduceMotion)
         remaining = seats.count
+        round = 0
     }
 
     let rounds: [PlazaFlagRound]
@@ -62,6 +63,7 @@ import Foundation
     private var started = false, stopped = false
     private var savedZoom = 1
     private var remaining: Int
+    private var round: Int
     private var lastTime: TimeInterval?
     private var endMs = 0                        // the moment the deciding round's last result came in: the picture stays there
     private var finishAt: Int?                   // game ms at which the 5 s of result are over
@@ -69,7 +71,7 @@ import Foundation
 
     var gameMilliseconds: Int { Int(((uptime() - zero) * 1000).rounded()) - PlazaFlag.countdown }
 
-    var hint: String? { outcome == nil ? L(.ko).plazaFlagStatus(remaining: remaining) : nil }
+    var hint: String? { outcome == nil ? L(.ko).plazaFlagStatus(round: round + 1, remaining: remaining) : nil }
 
     /// Seat me, install the hooks, hold the view, start the clock.
     func start() {
@@ -132,6 +134,7 @@ import Foundation
             return verdict == .pass && i != me ? nil : verdict
         }
         if !over {
+            frame.progress = seats.indices.map { $0 == me ? runs[me].progress(rounds: rounds, at: at) : nil }
             frame.caller = rounds[PlazaFlagRounds.current(at: at, in: rounds)].shown(at: at)
             if let k = PlazaFlagRounds.index(answering: at, in: rounds) {
                 frame.timer = 1 - Double(at - rounds[k].inputAt) / Double(rounds[k].limit)
@@ -142,8 +145,10 @@ import Foundation
         show.show(frame, clock: time, dt: dt)
 
         let left = frame.out.filter { !$0 }.count
-        let hintChanged = left != remaining || ending
+        let current = over ? round : PlazaFlagRounds.current(at: at, in: rounds)
+        let hintChanged = left != remaining || current != round || ending
         remaining = left
+        round = current
         if ending, let outcome {
             let l = L(.ko)
             switch outcome {

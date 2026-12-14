@@ -126,7 +126,7 @@ final class PlazaFlagControllerTests: XCTestCase {
         c.scene?.handleKeyDown(keyCode: code, characters: nil, isRepeat: false, modifiers: modifiers)
     }
 
-    private func status(_ n: Int) -> String { L(.ko).plazaFlagStatus(remaining: n) }
+    private func status(round: Int, remaining n: Int) -> String { L(.ko).plazaFlagStatus(round: round, remaining: n) }
 
     private struct World { let c: PlazaWindowController, me: Node, b: Node }
 
@@ -148,7 +148,7 @@ final class PlazaFlagControllerTests: XCTestCase {
         start(c)
         XCTAssertNotNil(c.flagPlay)
         XCTAssertEqual(c.hud.suppressed, [.shortcuts])
-        XCTAssertEqual(c.hint, status(8))
+        XCTAssertEqual(c.hint, status(round: 1, remaining: 8))
         XCTAssertEqual(c.scene?.walker.tile, PlazaFlagLayout.seats(8)[PlazaFlagPlay.soloSeat])
     }
 

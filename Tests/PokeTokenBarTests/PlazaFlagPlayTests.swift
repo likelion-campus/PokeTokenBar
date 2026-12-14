@@ -90,7 +90,7 @@ final class PlazaFlagPlayTests: XCTestCase {
         XCTAssertEqual(r.scene.cameraFocus, view.focus)
         XCTAssertNotNil(r.scene.keyFilter)
         XCTAssertNotNil(r.scene.onFrame)
-        XCTAssertEqual(r.play.hint, L(.ko).plazaFlagStatus(remaining: 8))
+        XCTAssertEqual(r.play.hint, L(.ko).plazaFlagStatus(round: 1, remaining: 8))
     }
 
     func testMyArrowsFollowTheSequence() async throws {
@@ -108,7 +108,51 @@ final class PlazaFlagPlayTests: XCTestCase {
         at(r, r3.inputAt + 500)
         XCTAssertTrue(r.scene.myActor.greyed)
         XCTAssertEqual(r.play.runs[3].standing(rounds: r.rounds, at: r3.inputAt + 500), s(3, true))
-        XCTAssertEqual(r.play.hint, L(.ko).plazaFlagStatus(remaining: 7))
+        XCTAssertEqual(r.play.hint, L(.ko).plazaFlagStatus(round: 4, remaining: 7))
+    }
+
+    func testMyDotsFillAsIPressAndOnlyMine() async throws {
+        let r = try rig()
+        r.play.start()
+        let r0 = r.rounds[0]
+        at(r, r0.showAt + 100)
+        XCTAssertNil(r.play.show.progressTexts[3])
+        at(r, r0.inputAt)
+        XCTAssertEqual(r.play.show.progressTexts[3], "○○○")
+        for i in r.play.show.progressTexts.indices where i != 3 { XCTAssertNil(r.play.show.progressTexts[i], "seat \(i)") }
+        press(r, 0, 0)
+        XCTAssertEqual(r.play.show.progressTexts[3], "●○○")
+        for i in r.play.show.progressTexts.indices where i != 3 { XCTAssertNil(r.play.show.progressTexts[i], "seat \(i)") }
+        press(r, 0, 1)
+        press(r, 0, 2)
+        XCTAssertNil(r.play.show.progressTexts[3])
+        XCTAssertEqual(r.play.show.verdictTexts[3], L(.ko).plazaFlagGood)
+        at(r, r0.deadline)
+        XCTAssertNil(r.play.show.progressTexts[3])
+    }
+
+    func testTheTopLineNamesTheRoundAndWhoIsLeft() async throws {
+        let r = try rig(bots: { b, rounds in
+            rounds.enumerated().map { i, rd in b == 0 && i == 1 ? [] : rd.flags.enumerated().map { PlazaFlagPress(side: $1, at: rd.inputAt + 50 + $0 * 200) } }
+        })
+        var changes = 0
+        r.play.onHintChange = { changes += 1 }
+        r.play.start()
+        func status(_ round: Int, _ n: Int) -> String { L(.ko).plazaFlagStatus(round: round, remaining: n) }
+        XCTAssertEqual(r.play.hint, status(1, 8))
+        at(r, -2000)
+        XCTAssertEqual(r.play.hint, status(1, 8))
+        at(r, r.rounds[1].showAt - 1)
+        perfect(r, through: 1)
+        at(r, r.rounds[1].showAt - 1)
+        XCTAssertEqual(r.play.hint, status(1, 8))
+        let before = changes
+        at(r, r.rounds[1].showAt)
+        XCTAssertEqual(r.play.hint, status(2, 8))
+        XCTAssertGreaterThan(changes, before)
+        for j in r.rounds[1].flags.indices { press(r, 1, j) }
+        at(r, r.rounds[1].deadline)
+        XCTAssertEqual(r.play.hint, status(2, 7))
     }
 
     func testPressesOutsideTheInputWindowDoNothing() async throws {

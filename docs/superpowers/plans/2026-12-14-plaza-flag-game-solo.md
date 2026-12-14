@@ -1,5 +1,7 @@
 # Plaza Flag Game, Stage 1: the Solo Try — Implementation Plan
 
+> **Rules superseded (2026-12-14):** calls, tricks and the 30 s countdown were replaced by follow-the-sequence rounds — see 2026-12-14-plaza-flag-game-sequence.md. Tasks 3–5 (art, layout, hooks, show) and the controller glue still hold.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Stage 1 of the spec (§8.1): "청기백기" played on the plaza itself, in front of the campfire, by the owner against seven seeded bots, started only by the dev launch argument `--flags-solo`. Nothing is sent to teammates and no menu row is added.

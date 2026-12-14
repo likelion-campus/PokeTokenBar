@@ -17,6 +17,7 @@ struct PlazaFlagFrame: Equatable {
     var raised: [PlazaFlagSide?] = []           // per seat
     var out: [Bool] = []                        // per seat: grey and stars, flags down
     var verdicts: [PlazaFlagRun.Verdict?] = []  // per seat: "좋아!" or "탈락" over the plate
+    var progress: [PlazaFlagProgress?] = []     // per seat; the play fills only mine
     var timer: Double?                          // share of the limit left, 1…0; nil hides the bar
     var big: String?                            // "3", "2", "1"
     var keysLine = false                        // "← 청기 · → 백기" at the bottom
@@ -46,6 +47,7 @@ struct PlazaFlagFrame: Equatable {
     private let starSets: [PlazaRaceStars]
     private let big = CameraText(), keys = CameraText()
     private let verdictLabels: [CameraText]
+    private let dotLabels: [CameraText]
     private var callerShown: PlazaFlagSide?
     private var seatShown: [PlazaFlagSide?]
 
@@ -69,6 +71,7 @@ struct PlazaFlagFrame: Equatable {
         seatFlagSprites = seats.map { _ in flagPair() }
         starSets = seats.map { _ in PlazaRaceStars() }
         verdictLabels = seats.map { _ in CameraText() }
+        dotLabels = seats.map { _ in CameraText() }
         seatShown = seats.map { _ in nil }
 
         let root = scene.root, camera = cameraNode
@@ -77,7 +80,7 @@ struct PlazaFlagFrame: Equatable {
         track.anchorPoint = .zero
         fill.anchorPoint = .zero
         for bar in [track, fill] { bar.isHidden = true; root.addChild(bar) }
-        for text in [big, keys] + verdictLabels {
+        for text in [big, keys] + verdictLabels + dotLabels {
             text.sprite.zPosition = Self.textZ
             camera.addChild(text.sprite)
         }
@@ -163,6 +166,12 @@ struct PlazaFlagFrame: Equatable {
             if verdict != nil {
                 label.sprite.position = CGPoint(x: seat.actor.namePlatePosition.x, y: seat.actor.namePlateTop + 2 + label.sprite.size.height / 2)
             }
+            let dots = verdict == nil && i < frame.progress.count ? frame.progress[i] : nil
+            let dotLabel = dotLabels[i]
+            dotLabel.show(dots.map { L(.ko).plazaFlagProgress(done: $0.done, total: $0.total) }, color: PlazaColor(hex: 0xFFFFFF), scale: backing, backing: backing)
+            if dots != nil {
+                dotLabel.sprite.position = CGPoint(x: seat.actor.namePlatePosition.x, y: seat.actor.namePlateTop + 2 + dotLabel.sprite.size.height / 2)
+            }
         }
 
         // The camera texts.
@@ -179,7 +188,7 @@ struct PlazaFlagFrame: Equatable {
         let sprites = [callerFlagSprites.blue, callerFlagSprites.white] + seatFlagSprites.flatMap { [$0.blue, $0.white] } + [track, fill]
         for sprite in sprites { sprite.removeFromParent() }
         for set in starSets { set.root.removeFromParent() }
-        for text in [big, keys] + verdictLabels { text.sprite.removeFromParent() }
+        for text in [big, keys] + verdictLabels + dotLabels { text.sprite.removeFromParent() }
         caller.detach()
         for seat in seats {
             if seat.ownsActor { seat.actor.detach() }
@@ -199,6 +208,7 @@ struct PlazaFlagFrame: Equatable {
     var bigText: String? { big.shown }
     var keysText: String? { keys.shown }
     var verdictTexts: [String?] { verdictLabels.map(\.shown) }
+    var progressTexts: [String?] { dotLabels.map(\.shown) }
 
     // MARK: helpers
 
