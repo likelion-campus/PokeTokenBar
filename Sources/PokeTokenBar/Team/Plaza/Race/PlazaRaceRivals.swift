@@ -335,6 +335,18 @@ struct PlazaRaceEffectArt {
                 }
                 if run?.jumping == true, entry.run?.jumping != true { entry.actor.jump() }
                 entry.run = run
+                if run?.finishMs != nil || run?.away == true {
+                    // Items only act on a rival that runs on my screen (spec §5.3): its bomb goes without a blast, its stars and slide
+                    // end, and it follows its run's tile again. Its own PC judged whatever happened to it.
+                    if entry.bombFrom != nil { entry.bombFrom = nil; entry.actor.setBomb(false) }
+                    entry.slowUntil = nil
+                    entry.staleTold = nil
+                    entry.told = told
+                    if entry.slide != nil {
+                        entry.slide = nil
+                        entry.motion = PlazaRemoteMotion(tile: told, facing: entry.motion.facing)
+                    }
+                }
                 if entry.slide == nil {   // on a slide, the told tiles wait: the motion restarts on the landing tile (`advance`)
                     entry.motion.moveTo(entry.told)
                     if !entry.motion.isWalking { entry.motion.facing = run?.facing ?? entry.motion.facing }
@@ -368,25 +380,30 @@ struct PlazaRaceEffectArt {
 
     // MARK: items drawn on a rival (the victim's PC judges; here they are only drawn)
 
+    /// The index of a rival that runs on my screen: neither finished nor away. Items act on no other.
+    private func runningIndex(_ id: String) -> Int? {
+        entries.firstIndex { $0.id == id && $0.run?.finishMs == nil && $0.run?.away != true }
+    }
+
     /// The time bomb hangs over `id` for `timeBombFuse` (urgent for the last `timeBombUrgent`), then it blasts. One that ticks is not replaced.
     func bomb(_ id: String, at clock: TimeInterval) {
-        guard let i = entries.firstIndex(where: { $0.id == id }), entries[i].bombFrom == nil else { return }
+        guard let i = runningIndex(id), entries[i].bombFrom == nil else { return }
         entries[i].bombFrom = clock
         entries[i].actor.setBomb(true, urgent: false)
     }
 
     /// Its stars show until `clock`, stunned or not.
     func slow(_ id: String, until clock: TimeInterval) {
-        guard let i = entries.firstIndex(where: { $0.id == id }) else { return }
+        guard let i = runningIndex(id) else { return }
         entries[i].slowUntil = max(entries[i].slowUntil ?? clock, clock)
     }
 
     /// Slides `id`'s drawn foot in a straight line from where it is drawn to `to` over `gatherMs(from: drawn tile, to:)`. Ignored while one runs.
     func gather(_ id: String, to: TilePoint, clock: TimeInterval) {
-        guard let i = entries.firstIndex(where: { $0.id == id }), entries[i].slide == nil else { return }
+        guard let i = runningIndex(id), entries[i].slide == nil else { return }
         let milliseconds = PlazaRaceRunner.gatherMs(from: Self.bodyTile(entries[i].motion), to: to)
         entries[i].slide = (Self.foot(entries[i].motion), to, clock, Double(milliseconds) / 1000)
-        entries[i].staleTold = entries[i].told
+        entries[i].staleTold = entries[i].staleTold ?? entries[i].told   // a second gather during the hold keeps the pre-gather tile
         entries[i].told = to
     }
 

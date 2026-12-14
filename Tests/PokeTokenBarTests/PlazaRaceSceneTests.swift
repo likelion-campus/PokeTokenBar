@@ -3052,6 +3052,92 @@ final class PlazaRaceSceneTests: XCTestCase {
 
     /// A presence that has not caught up (it still says the pre-gather tile) never walks the rival back from the landing; once it says another
     /// tile, the rival follows it (spec §5.6).
+    /// A bomb that has not gone off when its runner finishes (or its window hides) just vanishes on my screen: no blast, no spin, no burst
+    /// (rework spec §5.3).
+    func testABombOnARivalWhoFinishesOrGoesAwayBeforeTheFuseNeverBlasts() async throws {
+        for ending in ["finished", "away"] {
+            let (r, step) = try threeRacers()
+            let user = TilePoint(x: 6, y: r.scene.runner.tile.y - 6)
+            step(100, nil)
+            r.scene.receive(item(.timeBomb, at: user, naming: ["b"]), from: "a")
+            r.scene.receive(item(.slow, at: user, naming: ["b"]), from: "a")
+            step(116, nil)
+            XCTAssertTrue(r.scene.rivals.hasBomb("b"), ending)
+            XCTAssertTrue(r.scene.rivals.showsStars("b"), ending)
+            let tile = TilePoint(x: 10, y: r.scene.runner.tile.y - 8)
+            let done = rival("b", seat: 2, at: tile, away: ending == "away" ? true : nil, finishMs: ending == "finished" ? 400 : nil)
+            var blasted = false, burst = false
+            var ms = 132
+            while ms < 3800 {
+                r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 6, y: tile.y)), done])
+                r.frame(ms)
+                blasted = blasted || r.scene.rivalActor("b")?.isBlasting == true
+                burst = burst || r.scene.blastSpritesShown > 0
+                XCTAssertFalse(r.scene.rivals.hasBomb("b"), "\(ending) at \(ms)")
+                XCTAssertFalse(r.scene.rivals.showsStars("b"), "no stars (\(ending) at \(ms))")
+                ms += 16
+            }
+            XCTAssertFalse(blasted, "no spin (\(ending))")
+            XCTAssertFalse(burst, "no burst (\(ending))")
+        }
+    }
+
+    /// An item that names a rival who is already finished or away changes nothing for it on my screen (only its own PC could judge it).
+    func testAnItemNamingAFinishedOrAwayRivalChangesNothingForIt() async throws {
+        for ending in ["finished", "away"] {
+            let (r, _) = try threeRacers()
+            let me = r.scene.runner.tile
+            let user = TilePoint(x: 6, y: me.y - 6)
+            let b = rival("b", seat: 2, at: TilePoint(x: 10, y: me.y - 7), away: ending == "away" ? true : nil, finishMs: ending == "finished" ? 50 : nil)
+            r.scene.setRivals([rival("a", seat: 1, at: user), b])
+            r.frame(100)
+            for action in [PlazaRaceSignal.Action.timeBomb, .slow, .gather] {
+                r.scene.receive(item(action, at: user, naming: ["b"]), from: "a")
+            }
+            r.frame(116)
+            XCTAssertFalse(r.scene.rivals.hasBomb("b"), ending)
+            XCTAssertFalse(r.scene.rivals.showsStars("b"), ending)
+            XCTAssertFalse(r.scene.rivals.isGathering("b"), ending)
+            XCTAssertEqual(r.scene.lastUse?.item, .gather, "the banner still names the use (\(ending))")
+        }
+    }
+
+    /// A rival that finishes mid-slide ends the slide at once and follows its run's tile again; a gather during the hold keeps the
+    /// original pre-gather tile as the one a stale presence still says (T6).
+    func testAFinishEndsASlideAndASecondGatherKeepsTheStaleTile() async throws {
+        let (r, step) = try threeRacers()
+        let me = r.scene.runner.tile
+        let user = TilePoint(x: 6, y: me.y - 6)
+        step(100, nil)
+        r.scene.receive(item(.gather, at: user, naming: ["b"]), from: "a")
+        step(116, nil)
+        XCTAssertTrue(r.scene.rivals.isGathering("b"))
+        let end = TilePoint(x: 10, y: me.y - 9)
+        r.scene.setRivals([rival("a", seat: 1, at: user), rival("b", seat: 2, at: end, finishMs: 300)])
+        r.frame(132)
+        XCTAssertFalse(r.scene.rivals.isGathering("b"), "a finished rival's slide ends")
+        for ms in stride(from: 148, to: 1500, by: 16) { r.frame(ms) }
+        let actor = try XCTUnwrap(r.scene.rivalActor("b")), s = r.scene.side
+        let atY = r.scene.runnerActor.characterY - CGFloat(end.y - me.y) * s
+        XCTAssertEqual(Double((actor.characterY - atY) / s), 0, accuracy: 0.3, "and it follows its run's tile again")
+
+        // T6: a second gather after the first slide, with the presence still saying the pre-gather tile.
+        let (q, qstep) = try threeRacers()
+        let stale = TilePoint(x: 10, y: q.scene.runner.tile.y - 6)
+        qstep(100, stale)
+        q.scene.receive(item(.gather, at: user, naming: ["b"]), from: "a")
+        var ms = 116
+        while ms < 1700 { qstep(ms, stale); ms += 16 }
+        XCTAssertFalse(q.scene.rivals.isGathering("b"))
+        let user2 = TilePoint(x: 6, y: q.scene.runner.tile.y - 3)
+        q.scene.receive(item(.gather, at: user2, naming: ["b"]), from: "a")
+        let second = try XCTUnwrap(PlazaRaceItems.landings(course: q.scene.course, user: user2, targets: ["b"])["b"])
+        while ms < 3600 { qstep(ms, stale); ms += 16 }
+        let qa = try XCTUnwrap(q.scene.rivalActor("b")), qs = q.scene.side
+        let y = q.scene.runnerActor.characterY - CGFloat(second.y - q.scene.runner.tile.y) * qs
+        XCTAssertEqual(Double((qa.characterY - y) / qs), 0, accuracy: 0.3, "still on the second landing, not walked back to the stale tile")
+    }
+
     func testAStalePresenceNeverWalksAGatheredRivalBackAndAFreshOneIsFollowed() async throws {
         let (r, step) = try threeRacers()
         let user = TilePoint(x: 6, y: r.scene.runner.tile.y - 6)
