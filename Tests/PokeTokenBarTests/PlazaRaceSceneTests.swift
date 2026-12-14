@@ -1427,7 +1427,7 @@ final class PlazaRaceSceneTests: XCTestCase {
     }
 
     private func scoredState(players: Int, rounds: Int, ended: Bool = false) -> PlazaGameState {
-        var s = PlazaGameState(id: "a@1", kind: "race", host: "p0", opensAt: 1_800_000_000)
+        var s = PlazaGameState(id: "a@1", kind: "race2", host: "p0", opensAt: 1_800_000_000)
         s.players = (0..<players).map { "p\($0)" }
         let marks = (0..<players).map { PlazaRaceMark(ms: 20_000 + $0 * 1_300, row: 0) as PlazaRaceMark? }
         s.race = PlazaRaceState(marks: Array(repeating: marks, count: rounds), left: [], step: rounds)

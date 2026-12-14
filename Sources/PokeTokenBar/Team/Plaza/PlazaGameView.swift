@@ -117,7 +117,7 @@ struct PlazaGameView: Equatable {
             let left = max(0, Int((s.opensAt + PlazaGame.recruitSeconds - t).rounded(.up)))
             var card = Card(title: l.plazaGameCardTitle(host: s.host == me ? nil : nick(s.host), game: game), lines: [])
             guard let kind, engine.joinableKind(s.kind) != nil else {
-                card.lines = [s.kind == PlazaGameKind.legacyChip ? l.plazaGameHostOutdatedNote : l.plazaGameUpdateNote]
+                card.lines = [s.kind == PlazaGameKind.legacyChip || s.kind == PlazaGameKind.legacyRace ? l.plazaGameHostOutdatedNote : l.plazaGameUpdateNote]
                 card.buttons = [Button(label: l.plazaGameButtonClose, action: "decline")]
                 view.card = card
                 break

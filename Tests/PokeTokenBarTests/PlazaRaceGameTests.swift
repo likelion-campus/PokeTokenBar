@@ -7,7 +7,7 @@ final class PlazaRaceGameTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_031)
 
     private func state(players: Int, marks: [[PlazaRaceMark?]] = [], left: [Int] = [], step: Int? = nil) -> PlazaGameState {
-        var s = PlazaGameState(id: "a@1", kind: "race", host: "p0", opensAt: 1_800_000_000)
+        var s = PlazaGameState(id: "a@1", kind: "race2", host: "p0", opensAt: 1_800_000_000)
         s.startsAt = 1_800_000_030
         s.players = (0..<players).map { "p\($0)" }
         s.race = PlazaRaceState(marks: marks, left: left, step: step ?? marks.count)
@@ -155,5 +155,77 @@ final class PlazaRaceGameTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(PlazaRaceRun.self, from: data), shield)
         let old = #"{"game":"a@1","round":2,"tile":{"x":3,"y":4},"facing":"left"}"#
         XCTAssertNil(try JSONDecoder().decode(PlazaRaceRun.self, from: Data(old.utf8)).shielded)
+    }
+
+    // MARK: - Older versions (v2.5.651 opens the race as kind "race"; this version's is "race2", rework spec §8)
+
+    private func raceInvitation(rawKind: String? = nil) -> (guest: PlazaGameEngine, now: Date) {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var host = PlazaGameEngine(me: "a"), guest = PlazaGameEngine(me: "b")
+        XCTAssertTrue(host.open(.race, now: now))
+        var sent = host.state
+        if let rawKind { sent?.kind = rawKind }
+        guest.learn(sent, from: "a", now: now)
+        return (guest, now)
+    }
+
+    func testThisVersionOpensTheRaceAsRace2WithItsPayloadUnderRace2() throws {
+        XCTAssertEqual(PlazaGameKind.race.rawValue, "race2")
+        XCTAssertNil(PlazaGameKind(rawValue: PlazaGameKind.legacyRace), "the older kind is not one this version plays")
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(state(players: 3))) as? [String: Any]
+        XCTAssertEqual(json?["kind"] as? String, "race2")
+        XCTAssertNotNil(json?["race2"], "the payload is under the new key")
+        XCTAssertNil(json?["race"], "nothing under the key v2.5.651 reads")
+    }
+
+    func testAnOlderRaceInvitationIsNeverJoinable() {
+        var (guest, now) = raceInvitation(rawKind: PlazaGameKind.legacyRace)
+        XCTAssertNotNil(guest.state, "test precondition: the invitation arrived")
+        XCTAssertNil(guest.joinableKind(PlazaGameKind.legacyRace))
+        guest.answer(join: true, now: now)
+        XCTAssertNil(guest.joined, "a yes is refused")
+        let l = L(.ko)
+        let view = PlazaGameView.make(engine: guest, now: now, joinedCount: 1, canPlay: true, flash: nil, name: { $0 })
+        XCTAssertEqual(view.card?.lines, [l.plazaGameHostOutdatedNote])
+        XCTAssertEqual(l.plazaGameName(ofKind: "race"), l.plazaRaceGameName)
+        XCTAssertEqual(l.plazaGameName(ofKind: PlazaGameKind.race.rawValue), l.plazaRaceGameName)
+    }
+
+    func testAnOlderRacePayloadIsKeptAndPassedOnWhole() throws {
+        // What v2.5.651 sends: kind "race", the payload under "race", at its own bounds (row 93, a finish at 120 s).
+        let payload = PlazaRaceState(marks: [[PlazaRaceMark(ms: 120_000, row: 93), nil, PlazaRaceMark(ms: nil, row: 40)]], left: [1], step: 5)
+        let old: [String: Any] = ["id": "g", "kind": "race", "host": "p0", "opensAt": 1_800_000_000.0, "startsAt": 1_800_000_030.0,
+                                  "players": ["p0", "p1", "p2"], "seed": 7,
+                                  "race": try JSONSerialization.jsonObject(with: JSONEncoder().encode(payload))]
+        let received = try JSONDecoder().decode(PlazaGameState.self, from: JSONSerialization.data(withJSONObject: old))
+        XCTAssertNil(received.race, "never this version's race")
+        XCTAssertEqual(received.legacyRace, payload)
+        let kept = try XCTUnwrap(PlazaGame.accepted(received, now: now))
+        XCTAssertEqual(kept.legacyRace, payload)
+        let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(kept)) as? [String: Any]
+        XCTAssertEqual(sent?["kind"] as? String, "race")
+        XCTAssertNil(sent?["race2"])
+        XCTAssertEqual(try JSONDecoder().decode(PlazaRaceState.self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(sent?["race"]))), payload)
+        var engine = PlazaGameEngine(me: "bystander")
+        XCTAssertTrue(engine.learn(received, from: "p0", now: now))
+        XCTAssertEqual(engine.state?.legacyRace, payload)
+        XCTAssertFalse(engine.isPlayer)
+        var later = kept, stripped = kept
+        later.legacyRace?.step = 6
+        stripped.legacyRace = nil
+        XCTAssertTrue(PlazaGame.precedes(kept, later))
+        XCTAssertFalse(PlazaGame.precedes(later, kept))
+        XCTAssertTrue(PlazaGame.precedes(stripped, kept))
+        // The older bounds hold, and the payload belongs to the older kind only.
+        var broken = received
+        broken.legacyRace?.marks = [[PlazaRaceMark(ms: nil, row: 94), nil, nil]]
+        XCTAssertNil(PlazaGame.accepted(broken, now: now))
+        var misplaced = state(players: 3)
+        misplaced.legacyRace = PlazaRaceState(marks: [], left: [], step: 0)
+        XCTAssertNil(PlazaGame.accepted(misplaced, now: now), "this version's kind never carries the older payload")
+        var recruiting = PlazaGameState(id: "g", kind: PlazaGameKind.legacyRace, host: "p0", opensAt: 1_800_000_000)
+        XCTAssertNotNil(PlazaGame.accepted(recruiting, now: now))
+        recruiting.legacyRace = PlazaRaceState(marks: [], left: [], step: 0)
+        XCTAssertNil(PlazaGame.accepted(recruiting, now: now), "a recruiting game has no payload")
     }
 }

@@ -885,7 +885,7 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
     func testAFutureRaceKindSaysUpdateAndYDoesNothing() async throws {
         let w = await world()
         let l = L(.ko)
-        let future = PlazaGameState(id: "a-host@9", kind: "race2", host: w.b.id, opensAt: now.timeIntervalSince1970)
+        let future = PlazaGameState(id: "a-host@9", kind: "race3", host: w.b.id, opensAt: now.timeIntervalSince1970)
         // `b` is a bare engine that steps and re-publishes its own state, so it holds the future kind and tells it through its session.
         w.b.engine.learn(future, from: w.b.id, now: now)
         w.b.session.updateGame(future, join: future.id, run: nil)

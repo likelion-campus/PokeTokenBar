@@ -8,7 +8,7 @@ final class PlazaRaceBoardTests: XCTestCase {
     private func name(_ id: String) -> String { names[id] ?? id }
 
     private func state(players: Int, marks: [[PlazaRaceMark?]], left: [Int] = [], ended: Bool = false) -> PlazaGameState {
-        var s = PlazaGameState(id: "a@1", kind: "race", host: "p0", opensAt: 1_800_000_000)
+        var s = PlazaGameState(id: "a@1", kind: "race2", host: "p0", opensAt: 1_800_000_000)
         s.players = (0..<players).map { "p\($0)" }
         s.race = PlazaRaceState(marks: marks, left: left, step: marks.count)
         if ended { s = PlazaRace.ended(s, playing: Set(s.players.indices).subtracting(left), at: 1_800_000_100) }

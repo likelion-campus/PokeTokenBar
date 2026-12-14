@@ -157,6 +157,21 @@ extension PlazaRace {
         return r
     }
 
+    /// `accepted` as v2.5.651 wrote it, frozen with its bounds as literals (rounds 3, rows 94, finish 120 s): a carried "race" game is judged
+    /// by the rules it was played under, however the constants above move (rework spec §8).
+    static func acceptedLegacy(_ r: PlazaRaceState, players: Int) -> PlazaRaceState? {
+        guard (1...maxPlayers).contains(players), r.marks.count <= 3,
+              r.marks.allSatisfy({ row in
+                  row.count == players && row.allSatisfy { m in
+                      guard let m else { return true }
+                      return (0..<94).contains(m.row) && (m.ms.map { (0...120_000).contains($0) } ?? true)
+                  }
+              }),
+              r.left.allSatisfy({ (0..<players).contains($0) }), zip(r.left, r.left.dropFirst()).allSatisfy({ $0 < $1 }),
+              (r.marks.count...maxStep).contains(r.step) else { return nil }
+        return r
+    }
+
     /// For `PlazaGame.precedes`: [step]; [-1] for no payload.
     static func keys(_ r: PlazaRaceState?) -> [Double] {
         guard let r else { return [-1] }
