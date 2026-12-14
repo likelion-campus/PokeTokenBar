@@ -65,7 +65,7 @@ import Foundation
     private var remaining: Int
     private var round: Int
     private var lastTime: TimeInterval?
-    private var endMs = 0                        // the moment the deciding round's last result came in: the picture stays there
+    private var endFrozen: (ending: PlazaFlagEnd.Ending, seats: [PlazaFlagEnd.Seat])?   // the end and the seats it was found with: the picture stays there
     private var finishAt: Int?                   // game ms at which the 5 s of result are over
     private var finished = false
 
@@ -116,18 +116,24 @@ import Foundation
         holdView()
         let ms = gameMilliseconds
         var ending = false
-        if outcome == nil,
-           let found = PlazaFlagEnd.ending(ids: seats.map(\.id), standings: runs.map { $0.standing(rounds: rounds, at: ms) }, lastRound: rounds.count - 1) {
-            outcome = found.outcome
-            endMs = runs.flatMap { $0.events(rounds: rounds, at: ms) }.filter { $0.round == found.round }.map(\.at).max() ?? ms
-            finishAt = ms + PlazaFlag.endShow
-            ending = true
+        if outcome == nil {
+            let heard = seats.indices.map { PlazaFlagEnd.Seat(id: seats[$0].id, standing: runs[$0].standing(rounds: rounds, at: ms)) }
+            if let found = PlazaFlagEnd.ending(heard, lastRound: rounds.count - 1) {
+                outcome = found.outcome
+                endFrozen = (found, heard)
+                finishAt = ms + PlazaFlag.endShow
+                ending = true
+            }
         }
         let over = outcome != nil
-        let at = over ? endMs : ms
+        let at = ms
         var frame = PlazaFlagFrame()
         frame.raised = runs.map { over ? nil : $0.raised(rounds: rounds, at: at) }
-        frame.out = runs.map { $0.out(rounds: rounds, at: at) != nil }
+        if let endFrozen {
+            frame.out = endFrozen.seats.map { endFrozen.ending.isGrey($0) }
+        } else {
+            frame.out = runs.map { $0.out(rounds: rounds, at: at) != nil }
+        }
         // "좋아!" only over me; a bot's pass would clutter eight plates. "탈락" shows over anyone who falls.
         frame.verdicts = runs.enumerated().map { i, run in
             let verdict = over ? nil : run.showing(rounds: rounds, at: at)

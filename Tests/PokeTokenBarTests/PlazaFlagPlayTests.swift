@@ -448,6 +448,20 @@ final class PlazaFlagPlayTests: XCTestCase {
         XCTAssertFalse(r.scene.myActor.greyed)
     }
 
+    /// A pin (it also passes on stage 1's rule; RED only by compile), guarded by the fault "isGrey ignores winners": I pass rounds 0-2 and
+    /// go silent, so round 3 makes me late before the one frame that finds the end.
+    func testTheFrozenPictureFollowsTheDecidingRound() async throws {
+        let r = try rig(bots: perfectBots(until: 2))
+        r.play.start()
+        var ended: [String] = []
+        r.play.onEnded = { ended.append($0) }
+        perfect(r, through: 3)
+        at(r, r.rounds[3].deadline + 10)
+        XCTAssertEqual(ended, [L(.ko).plazaFlagWinners(["나"])])
+        XCTAssertFalse(r.scene.myActor.greyed, "round 3 made me late, but I won")
+        for i in r.play.seats.indices where i != 3 { XCTAssertTrue(r.play.seats[i].actor.greyed, "seat \(i)") }
+    }
+
     func testTheEndRestoresThePlaza() async throws {
         let r = try rig(zoom: 3)
         let focusBefore = r.scene.cameraFocus

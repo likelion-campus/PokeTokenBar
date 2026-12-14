@@ -74,22 +74,30 @@ struct PlazaFlagRun: Equatable, Sendable {
     }
 }
 
-/// One seat as its own PC knows it (what spec §4's presence carries): rounds passed in a row from round 0, and whether it fell
-/// (wrong, late or left) in round `passed`.
-struct PlazaFlagStanding: Equatable, Sendable { var passed: Int; var out: Bool }
+/// One seat as its own PC knows it (what spec §4's presence carries): rounds passed in a row from round 0, whether it fell
+/// (wrong or late) in round `passed`, and whether it left the game.
+struct PlazaFlagStanding: Codable, Hashable, Sendable { var passed: Int; var out: Bool; var left = false }
 
 enum PlazaFlagEnd {
     enum Outcome: Equatable, Sendable { case winners([String]), draw([String]) }
     struct Ending: Equatable, Sendable { let round: Int; let outcome: Outcome }
+    /// nil `standing`: nothing heard from the seat yet.
+    struct Seat: Equatable, Sendable { let id: String; let standing: PlazaFlagStanding? }
 
-    /// The first round k that every seat has settled (passed > k, or out with passed <= k) and that leaves at most one with
-    /// passed > k; or the last round once settled. nil while a seat's result for that round is unknown. Seat order is kept.
-    static func ending(ids: [String], standings: [PlazaFlagStanding], lastRound: Int) -> Ending? {
+    /// Leavers are left out of everything. One seat staying while some seat left wins at once. Otherwise: the first round k that every
+    /// staying seat has settled (passed > k, or out with passed <= k) and that leaves at most one with passed > k; or the last round
+    /// once settled. nil while a staying seat's result for that round is unknown. Seat order is kept.
+    static func ending(_ seats: [Seat], lastRound: Int) -> Ending? {
+        let stay = seats.filter { $0.standing?.left != true }
+        if stay.count == 1 && seats.count > 1 {
+            return Ending(round: stay[0].standing?.passed ?? 0, outcome: .winners([stay[0].id]))
+        }
         for k in 0...lastRound {
             var survivors: [String] = [], fell: [String] = []
-            for (id, st) in zip(ids, standings) {
-                if st.passed > k { survivors.append(id) }
-                else if st.out { if st.passed == k { fell.append(id) } }
+            for seat in stay {
+                guard let st = seat.standing else { return nil }
+                if st.passed > k { survivors.append(seat.id) }
+                else if st.out { if st.passed == k { fell.append(seat.id) } }
                 else { return nil }
             }
             if survivors.count == 1 { return Ending(round: k, outcome: .winners(survivors)) }
@@ -97,5 +105,18 @@ enum PlazaFlagEnd {
             if k == lastRound { return Ending(round: k, outcome: .winners(survivors)) }
         }
         return nil
+    }
+}
+
+extension PlazaFlagEnd.Ending {
+    var winners: [String] {
+        if case .winners(let ids) = outcome { return ids }
+        return []
+    }
+
+    /// Drawn grey in the frozen picture: fell, did not leave, and is not a winner (a winner who was late afterwards stays up).
+    func isGrey(_ seat: PlazaFlagEnd.Seat) -> Bool {
+        guard let st = seat.standing else { return false }
+        return st.out && !st.left && !winners.contains(seat.id)
     }
 }
