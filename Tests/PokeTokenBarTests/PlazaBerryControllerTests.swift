@@ -474,7 +474,7 @@ final class PlazaBerryControllerTests: XCTestCase {
         press(w, spaceKey)
         XCTAssertEqual(interacted, 1, "after 1.1 s Space acts")
         press(w, escKey)
-        XCTAssertTrue(shell.take().contains(.requestClose), "and Esc closes the window")
+        XCTAssertFalse(shell.take().contains(.requestClose), "and Esc never closes the window: only Cmd+W does")
     }
 
     func testYAndNDoNothingAtTheBerryTable() async {

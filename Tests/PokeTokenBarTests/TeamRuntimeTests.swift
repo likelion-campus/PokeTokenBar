@@ -328,8 +328,8 @@ final class TeamRuntimeTests: XCTestCase {
         plaza.handleClose()
     }
 
-    /// A modified app can send any `treeDrop`: only the mint at the top level is drawn. A shiny charm, a rare candy and a mint at a lower level shake
-    /// the tree and show no item (the item slot stays free); the genuine drop still shows. Through the real receive path. (An unreadable or unknown
+    /// A modified app can send any `treeDrop`: only the tree's item (`PlazaTree.dropItem`, the rare candy) at the top level is drawn. A shiny charm,
+    /// a mint (what an app before the candy drops) and a candy at a lower level shake the tree and show no item (the item slot stays free); the genuine drop still shows. Through the real receive path. (An unreadable or unknown
     /// kind never gets here: the decode test in `TeamHostilePeerTests` turns it into nil.)
     func testAHostileTreeDropShowsNoItem() async {
         let (a, b) = connectedPair()
@@ -351,14 +351,14 @@ final class TeamRuntimeTests: XCTestCase {
             return seen
         }
         _ = frames(2)
-        for (drop, level) in [(ItemKind.shinyCharm, 3), (.rareCandy, 3), (.mint, 2), (.mint, 1)] {
+        for (drop, level) in [(ItemKind.shinyCharm, 3), (.mint, 3), (.rareCandy, 2), (.rareCandy, 1)] {
             a.runtime.session.sendEmote(.treeShake, target: nil, pushTiles: level, treeDrop: drop)
             await settle { plaza.scene?.isTreeBusy == true }
             XCTAssertNil(frames(260), "\(drop) at level \(level) shows no item")
             XCTAssertEqual(plaza.scene?.isTreeBusy, false, "it shook and settled")
             XCTAssertEqual(plaza.scene?.treeLayers[0].isFlying, false)
         }
-        a.runtime.session.sendEmote(.treeShake, target: nil, pushTiles: 3, treeDrop: .mint)
+        a.runtime.session.sendEmote(.treeShake, target: nil, pushTiles: 3, treeDrop: PlazaTree.dropItem)
         await settle { plaza.scene?.isTreeBusy == true }
         XCTAssertNotNil(frames(150), "control: the real drop is drawn")
         plaza.handleClose()

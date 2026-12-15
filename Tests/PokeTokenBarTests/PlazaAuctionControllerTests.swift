@@ -870,7 +870,7 @@ final class PlazaAuctionControllerTests: XCTestCase {
         press(w, spaceKey)
         XCTAssertEqual(interacted, 1, "after the second Space acts")
         press(w, escKey)
-        XCTAssertTrue(shell.take().contains(.requestClose), "and Esc closes the window again")
+        XCTAssertFalse(shell.take().contains(.requestClose), "and Esc never closes the window: only Cmd+W does")
     }
 
     func testTheResultIsABannerForWatchersAndForPlayersAfterTheTable() async throws {

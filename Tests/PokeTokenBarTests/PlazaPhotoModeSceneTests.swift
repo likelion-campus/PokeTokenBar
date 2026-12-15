@@ -250,8 +250,8 @@ final class PlazaPhotoModeSceneTests: XCTestCase {
         XCTAssertEqual(down(scene, 53), .swallowed)
         XCTAssertFalse(scene.isPhotoMode)
         XCTAssertEqual(c.close, 0)
-        XCTAssertEqual(down(scene, 53), .closeRequested)
-        XCTAssertEqual(c.close, 1)
+        XCTAssertEqual(down(scene, 53), .swallowed, "Esc after leaving photo mode keeps the plaza")
+        XCTAssertEqual(c.close, 0)
     }
 
     func testLeavingPutsTheCameraBackOnMe() async {
