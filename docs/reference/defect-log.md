@@ -4052,3 +4052,11 @@ Found before release by three independent read-only reviews (correctness, policy
   - `settings.advancedCapture`(`WindowsSelftestAdvanced.swift`): `waitFor(errorRow)`·`waitFor(scanMatches)` 의 결과를 버리고 찍으므로 오류 줄·검색 결과가 사진에 없어도 `wrote.count == 6` 이면 통과한다.
   - `pet.extrasCapture`(`WindowsSelftestPetExtras.swift`): 하트·한계 경고·기도 장면은 조건 없이 `settle` 만 하고 찍는다(하트는 `heartsShowing` 을 기다리지 않는다). 쓰기 실패만 센다.
   이번에는 고치지 않고 기록한다. 새 캡처 검사는 사진이 담아야 할 상태를 통과 조건에 넣어야 한다.
+
+## 관찰로 다시 그려지는 패널을 `await Task.yield()` 한 번 뒤에 읽는 테스트가 윈도 CI 에서 가끔 한 모드 늦은 라벨을 봤다 (2026-12-15, fix/plaza-toggle-modes-flake)
+- **증상:** windows.yml 실행 49421477591(main a5ee8e31, 샤드 4)에서 `PlazaToggleModesTests.testFourClicksStepThroughTheModesInOrderAndTheFifthIsTheFirst` 가 "click 4" 의 라벨이 "UI·배경 숨김"(직전 모드)이라며 실패했다. 같은 트리가 윈도 49412432816 과 Mac 에서 통과했고 재실행도 통과했다. 상태 단언(`isUIHidden`, `isBackgroundHidden`)은 통과했고 다시 그려진 라벨만 늦었다.
+- **직접 원인:** 단추의 그림은 두 번의 비동기 홉 뒤에 갱신된다. `PlazaChangeObserver` 의 `onChange` 가 `Task { @MainActor }` 로 `modelChanged()` 를 부르고(1홉), 그것이 `PlazaHUD.setNeedsRender` 로 `Task { @MainActor }` 를 또 띄워 `flush()` 가 그린다(2홉). 테스트는 클릭 뒤 `Task.yield()` 한 번만 했다. 한 번의 양보가 두 홉을 비우는지는 실행기의 스케줄링 순서에 달려 있다.
+- **왜 못 걸렀나:** Mac 실행기에서는 한 번의 양보에 두 홉이 우연히 모두 돌아 늘 통과했다. 윈도 실행기는 순서가 달라 가끔 한 홉이 남는다. 테스트가 "홉 수"가 아니라 "이 실행기에서 양보 한 번이 충분했다"는 사실에 기대고 있었는데 그 가정은 어디에서도 검사되지 않았다. 상태 단언이 같은 지점에서 먼저 통과해 읽는 사람에게도 안전해 보였다.
+- **부류 스윕:** `Tests/PokeTokenBarTests` 의 `await Task.yield()` 단독 호출 전부(28곳)를 훑었다. 관찰·`setNeedsRender` 로 갱신되는 `shell.panels.drawings` / `hud.frames` 를 읽는 것은 `PlazaToggleModesTests` 의 3곳(라벨, 배너 옆 알약 위치, 배너 알약)뿐이었다. 나머지는 해당 없음: 상한 있는 반복 대기(`for … where` 조건 루프), `FakeIcons` 의 비동기 흉내, 장면 틱을 돌리는 루프, 렌더 횟수를 세는 부하 테스트(`for _ in 0..<5` 를 이미 쓴다), 그림이 아닌 상태(게이트 기간, 카드 로딩)를 읽는 테스트다.
+- **고침:** 세 곳을 같은 파일의 `settle()`(`for _ in 0..<30 { await Task.yield() }`, `PlazaBerryControllerTests` 와 같은 모양)로 바꿨다. 단언은 바꾸지 않았다. 제품 코드는 손대지 않았다(홉 두 개는 의도한 합치기이고 실제 화면에서는 문제가 없다).
+- **영구 캡처:** 규칙 — 관찰로 갱신되는 그림·배치를 읽기 전에는 한 번의 `Task.yield()` 가 아니라 상한 있는 `settle()` 이나 조건 대기를 쓴다. 이 부류의 새 테스트는 `await Task.yield()` 단독 호출 직후 `drawings`/`frames(of:)` 를 읽지 않는다.
