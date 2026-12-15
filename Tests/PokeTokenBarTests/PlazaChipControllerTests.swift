@@ -1571,7 +1571,7 @@ final class PlazaChipControllerTests: XCTestCase {
         press(w, spaceKey)
         XCTAssertEqual(interacted, 1, "after the second Space acts")
         press(w, escKey)
-        XCTAssertTrue(shell.take().contains(.requestClose), "and Esc closes the window again")
+        XCTAssertFalse(shell.take().contains(.requestClose), "and Esc never closes the window: only Cmd+W does")
 
         // A close by the player's own key drops nothing.
         let v = await world(shell: shell)
@@ -1582,8 +1582,8 @@ final class PlazaChipControllerTests: XCTestCase {
         press(v, spaceKey)
         XCTAssertFalse(v.c.isChipTableOpen)
         _ = shell.take()
-        press(v, escKey)
-        XCTAssertTrue(shell.take().contains(.requestClose), "no drop after my own close")
+        press(v, spaceKey)
+        XCTAssertEqual(touched, 1, "no drop after my own close")
     }
 
     /// The rematch delay (5 s) is shorter than the result (8 s): a game opened while the result shows closes the table early. That close is as good as
@@ -1611,7 +1611,7 @@ final class PlazaChipControllerTests: XCTestCase {
         press(w, spaceKey)
         XCTAssertEqual(interacted, 1, "after 1.1 s Space acts")
         press(w, escKey)
-        XCTAssertTrue(shell.take().contains(.requestClose), "and Esc closes the window")
+        XCTAssertFalse(shell.take().contains(.requestClose), "and Esc never closes the window: only Cmd+W does")
     }
 
     func testAChipTableThatOpenedWhileHiddenHasItsBoardWhenShown() async throws {

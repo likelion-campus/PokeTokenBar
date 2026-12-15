@@ -178,7 +178,7 @@ import Observation
     /// from this one when the table closes.
     fileprivate var tableEnded: PlazaGameState?
     /// When a table last closed on its own timer (uptime): Esc and Space are dropped for `keysDroppedAfterAutoClose` after it, so a key meant
-    /// for the plate does not close the window or act on what is behind it.
+    /// for the plate does not act on what is behind it (Esc with nothing open does nothing anyway: the window closes with Cmd+W only).
     fileprivate var tableAutoClosedAt: TimeInterval?
     static let keysDroppedAfterAutoClose: TimeInterval = 1
     var dropsEscapeAndSpace: Bool { tableAutoClosedAt.map { uptime() - $0 < Self.keysDroppedAfterAutoClose } ?? false }
