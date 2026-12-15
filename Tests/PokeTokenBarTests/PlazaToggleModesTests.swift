@@ -21,6 +21,8 @@ import XCTest
     }
 
     private func defaults() -> UserDefaults { TestDefaults.make(suite: "plaza.uitoggle.\(UUID())") }
+    /// The pill redraws two main-actor hops after a click (observer task, then the HUD's flush task); one yield is not always enough.
+    private func settle() async { for _ in 0..<30 { await Task.yield() } }
     private func clickToggle(_ c: PlazaWindowController) { c.hud.press(PlazaPanelHit(action: "toggle", index: nil), in: .backgroundToggle) }
     private func key(_ scene: PlazaScene, _ code: UInt16) {
         scene.handleKeyDown(keyCode: code, characters: nil, isRepeat: false, modifiers: [])
@@ -53,7 +55,7 @@ import XCTest
         for step in 0...3 {
             if step > 0 {
                 clickToggle(c)
-                await Task.yield()
+                await settle()
             }
             let frame = try XCTUnwrap(c.hud.frames(of: [.backgroundToggle], viewport: viewport, scale: 2)[.backgroundToggle])
             XCTAssertLessThanOrEqual(frame.maxX - PlazaPanelStyle.strokeRoom, bannerText, "\(Self.modes[step].label): the pill's right edge")
@@ -100,7 +102,7 @@ import XCTest
         XCTAssertEqual(try label(), Self.modes[0].label)
         for step in 1...4 {
             clickToggle(c)
-            await Task.yield()
+            await settle()
             let m = Self.modes[step]
             XCTAssertEqual(c.isUIHidden, m.ui, "click \(step)")
             XCTAssertEqual(c.isBackgroundHidden, m.background, "click \(step)")
@@ -137,7 +139,7 @@ import XCTest
         c.show()
         c.overlayBindings.overlayModel.banner = "소식"
         for step in 0...3 {
-            await Task.yield()
+            await settle()
             XCTAssertNotNil(shell.panels.drawings[.pills], "mode \(step + 1): the banner pill is drawn")
             XCTAssertFalse(PlazaPanelID.hiddenWithUI.contains(.pills))
             clickToggle(c)
