@@ -797,9 +797,9 @@ final class PlazaCardTests: XCTestCase {
         XCTAssertEqual(closeRequests, 0)
         XCTAssertEqual(c.overlayContent, .none)
         XCTAssertFalse(scene.isOverlayOpen)
-        // 닫힌 뒤의 Esc는 다시 창을 닫는다.
-        XCTAssertEqual(scene.handleKeyDown(keyCode: escKey, characters: nil, isRepeat: false), .closeRequested)
-        XCTAssertEqual(closeRequests, 1)
+        // 닫힌 뒤의 Esc도 창을 닫지 않는다(창은 ⌘W 로만 닫는다).
+        XCTAssertEqual(scene.handleKeyDown(keyCode: escKey, characters: nil, isRepeat: false), .swallowed)
+        XCTAssertEqual(closeRequests, 0)
     }
 
     func testSpaceClosesOpenOverlay() async {
@@ -842,7 +842,7 @@ final class PlazaCardTests: XCTestCase {
         XCTAssertEqual(c.overlayContent, .board)
     }
 
-    func testRepeatedEscWithNothingOpenDoesNotCloseWindow() async {
+    func testEscWithNothingOpenDoesNotCloseWindow() async {
         let me = node("나")
         let c = controller(me, start: aboveBoard)
         c.prepareScene()
@@ -850,9 +850,8 @@ final class PlazaCardTests: XCTestCase {
         var closeRequests = 0
         scene.onCloseRequest = { closeRequests += 1 }
         XCTAssertEqual(scene.handleKeyDown(keyCode: escKey, characters: nil, isRepeat: true), .swallowed)
+        XCTAssertEqual(scene.handleKeyDown(keyCode: escKey, characters: nil, isRepeat: false), .swallowed)
         XCTAssertEqual(closeRequests, 0)
-        XCTAssertEqual(scene.handleKeyDown(keyCode: escKey, characters: nil, isRepeat: false), .closeRequested)
-        XCTAssertEqual(closeRequests, 1)
     }
 
     func testArrowsAndEmoteKeysBlockedWhileOverlayOpen() async {

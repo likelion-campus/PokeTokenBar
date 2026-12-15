@@ -864,12 +864,8 @@ struct PlazaSceneMember: Equatable, Sendable {
             return .swallowed
         }
         if isPhotoMode { return handlePhotoModeKeyDown(keyCode: keyCode, characters: characters, isRepeat: isRepeat, modifiers: modifiers) }
-        if keyCode == Self.escapeKeyCode {
-            // 누르고 있는 Esc가 방금 닫은 판 다음에 창까지 닫지 않게 반복은 무시한다.
-            if isRepeat || dropsEscapeAndSpace?() == true { return .swallowed }
-            onCloseRequest?()
-            return .closeRequested
-        }
+        // 열린 것이 없을 때 Esc는 아무것도 하지 않는다. 광장 창은 ⌘W 로만 닫는다(2026-12-15 사용자 결정: Esc로 창이 닫히지 않게).
+        if keyCode == Self.escapeKeyCode { return .swallowed }
         if keyCode == Self.spaceKeyCode {
             if dropsEscapeAndSpace?() == true { return .swallowed }
             if !isRepeat && modifiers.isDisjoint(with: Self.emoteBlockingModifiers) { onInteractKey?() }
@@ -1690,7 +1686,7 @@ struct PlazaSceneMember: Equatable, Sendable {
                 landing = PlazaTree.footPoint(of: PlazaTree.landingTile(run: treeRuns[tree], hitter: hitter.foot, size: hitter.size, direction: direction,
                                                                       map: map, covered: treeCovered))
             }
-            // 내 드랍은 날고 있는 팀원의 아이템을 갈아 끼운다(내 민트가 내 화면에서 팀원에게 가면 안 된다). 팀원의 드랍은 누구의 것도 갈아 끼우지 않는다.
+            // 내 드랍은 날고 있는 팀원의 아이템을 갈아 끼운다(내 사탕가 내 화면에서 팀원에게 가면 안 된다). 팀원의 드랍은 누구의 것도 갈아 끼우지 않는다.
             var mine = false
             if case .some(.none) = treeDropFor[tree] { mine = true }
             // 새 아이템을 받아들였을 때만 그 반짝임의 주인을 바꾼다(내 아이템이 날고 있으면 그것이 먼저다).

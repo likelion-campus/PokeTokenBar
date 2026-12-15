@@ -267,15 +267,16 @@ private struct RecordingFetcher: PlazaSpriteFetching {
         XCTAssertFalse(scene.walker.isWalking)
     }
 
-    func testCmdWAndEscapeRequestClose() async {
+    func testCmdWRequestsCloseAndEscapeDoesNot() async {
         let c = controller(defaults())
         c.prepareScene()
         guard let scene = c.scene else { return XCTFail("scene missing") }
         var closes = 0
         scene.onCloseRequest = { closes += 1 }
+        XCTAssertEqual(scene.handleKeyDown(keyCode: 53, characters: "\u{1b}", isRepeat: false), .swallowed, "Esc with nothing open keeps the plaza")
+        XCTAssertEqual(closes, 0)
         XCTAssertEqual(scene.handleKeyDown(keyCode: 13, characters: "w", isRepeat: false, modifiers: .command), .closeRequested)
-        XCTAssertEqual(scene.handleKeyDown(keyCode: 53, characters: "\u{1b}", isRepeat: false), .closeRequested)
-        XCTAssertEqual(closes, 2)
+        XCTAssertEqual(closes, 1)
     }
 
     func testCommandArrowDoesNotStartWalking() async {
