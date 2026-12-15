@@ -36,7 +36,7 @@ import Foundation
     private let landDustSprites: [PlazaSprite]
     /// 떨어진 자리에서 튀고 쉬는 동안의 아이템(`groundRoot` 안). 뛰는 동안은 `itemSprite`(`fxRoot`, 늘 위)가 맡는다.
     private let restSprite: PlazaSprite
-    /// 배경을 숨기면 먼지는 숨는다(트렁크 먼지처럼). 쉬는 사탕는 남는다.
+    /// 배경을 숨기면 먼지는 숨는다(트렁크 먼지처럼). 쉬는 사탕은 남는다.
     private var backgroundHidden = false
     private let leafImages: [PlazaWeather.Kind: [PlazaImage]]
     private let leafTextures: [PlazaWeather.Kind: [PlazaTexture]]
@@ -166,11 +166,11 @@ import Foundation
 
     /// 한 번 때린다. 진행 중이던 때림(흔들림·별·먼지)은 처음부터 다시 시작하고, 잎은 풀의 빈 자리를 먼저 쓴다.
     /// `tacklerFoot` 는 때린 쪽의 발 자리(월드 픽셀, y 아래로). `level` 은 1...3 으로 맞춘다.
-    /// 아이템(`drop`)은 튀는 것이 없을 때만 새로 튀어나온다: 이미 가는 아이템은 끝까지 이어 가고 거두어진다(내 사탕가 팀원의 때림에 사라지지 않게).
+    /// 아이템(`drop`)은 튀는 것이 없을 때만 새로 튀어나온다: 이미 가는 아이템은 끝까지 이어 가고 거두어진다(내 사탕이 팀원의 때림에 사라지지 않게).
     /// 날던 아이템을 갈아 끼우면 그 아이템은 이 화면에서 거기서 끝난다.
     /// `landing` 은 아이템이 떨어져 쉴 자리(월드 픽셀, `PlazaTree.landingTile`). 새 아이템을 받아들였으면 true.
     @discardableResult
-    /// `replacing` 이면 날고 있는 아이템을 이 아이템으로 갈아 끼운다(내 사탕가 팀원의 사탕에 가려지지 않게: 장면이 내 때림에만 준다).
+    /// `replacing` 이면 날고 있는 아이템을 이 아이템으로 갈아 끼운다(내 사탕이 팀원의 사탕에 가려지지 않게: 장면이 내 때림에만 준다).
     func hit(direction: PlazaDirection, level: Int, tacklerFoot: CGPoint, tacklerHeight: CGFloat, drop: ItemKind?, landing: CGPoint,
              replacing: Bool = false) -> Bool {
         let level = min(max(level, 1), PlazaTree.bend.count)

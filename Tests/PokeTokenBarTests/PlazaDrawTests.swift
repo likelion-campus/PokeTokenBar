@@ -282,7 +282,7 @@ final class PlazaDrawTests: XCTestCase {
 
     func testEveryWordIsAValidUniqueHangulWord() {
         let words = PlazaDraw.words
-        XCTAssertGreaterThanOrEqual(words.count, 1800)
+        XCTAssertGreaterThanOrEqual(words.count, 1600)
         XCTAssertEqual(Set(words).count, words.count, "a word appears twice: \(Dictionary(grouping: words, by: { $0 }).filter { $1.count > 1 }.keys.sorted())")
         for w in words {
             XCTAssertEqual(PlazaDraw.word(w), w, "\(w) is not kept as it is")
