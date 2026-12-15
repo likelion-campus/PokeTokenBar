@@ -122,7 +122,7 @@ import Observation
     /// 왼쪽 아래 대화 기록과 오른쪽 아래 작은 지도가 겹치지 않는 폭, 펼친 단축키 안내가 다 보이는 높이.
     static let minContentSize = CGSize(width: 600, height: 372)
     private var lastEmoteAt: Date?
-    /// 오늘 큰 나무를 친 횟수와 받은 민트(내 Mac 에만 저장한다). `prepareScene` 이 저장된 값으로 채운다.
+    /// 오늘 큰 나무를 친 횟수와 받은 사탕(내 Mac 에만 저장한다). `prepareScene` 이 저장된 값으로 채운다.
     private var treeDays = PlazaTreeDays()
     /// 기도 소식 연타 제한: 마지막으로 팀원에게 보낸 시각부터 잰다. 횟수는 제한 없이 센다.
     private var lastPraySentAt: Date?
@@ -1979,7 +1979,7 @@ import Observation
     }
 
     /// 큰 나무 치기(C): 나무를 바라보고 있으면(몸이 크면 몸이 나무에 닿고 그쪽을 바라보면) 팀원 대신 나무를 친다. 나무를 보고 있으면 true
-    /// (연타 제한에 걸려도 true라 C가 옆 팀원으로 넘어가지 않는다). 그 나무의 하루 다섯 번째에는 민트가 떨어지는데, 정하고 주고 알리는 것은 여기서
+    /// (연타 제한에 걸려도 true라 C가 옆 팀원으로 넘어가지 않는다). 그 나무의 하루 다섯 번째에는 이상한 사탕(`PlazaTree.dropItem`)이 떨어지는데, 정하고 주고 알리는 것은 여기서
     /// 한 번이고 장면이 그리는지와 상관없다. 몸통박치기가 아니라서 오늘 한 일의 몸통박치기에는 세지 않는다.
     private func hitTree() -> Bool {
         guard let scene, let tree = scene.treeRuns.firstIndex(where: { PlazaTree.isFacing(scene.myBody, facing: scene.walker.facing, tiles: $0) })
@@ -2011,7 +2011,7 @@ import Observation
         // 어느 나무인지는 그 팀원의 몸과 바라보는 쪽에서 안다(새 필드가 없다). 어느 나무에도 닿지 않으면 그리지 않는다.
         guard let tree = scene.treeIndex(hitting: body, facing: facing) else { return }
         let direction = PlazaTree.hitDirection(body, facing: facing, tiles: scene.treeRuns[tree])
-        // 받은 아이템은 진짜 떨어지는 때림(`dropItem` 이고 맨 위 단계)일 때만 그린다. 고친 앱이 보낸 이로치 부적·이상한 사탕이나 낮은 단계의 민트는
+        // 받은 아이템은 진짜 떨어지는 때림(`dropItem` 이고 맨 위 단계)일 때만 그린다. 고친 앱이 보낸 이로치 부적, 옛 앱(v2.5.653 이하)이 보낸 민트, 낮은 단계의 아이템은
         // 흔들림만 그린다(아이템 자리를 붙들지 못한다).
         let level = TeamEmote.pushTiles(level)
         let shown = drop == PlazaTree.dropItem && level == PlazaTree.bend.count ? drop : nil

@@ -250,22 +250,22 @@ final class PlazaTreeControllerTests: XCTestCase {
 
     // MARK: - The drop
 
-    func testTheFifthHitGrantsOneMintOnce() async {
+    func testTheFifthHitGrantsOneRareCandyOnce() async {
         let w = await world(me: p(17, 11), facing: .up)
         let shown = w.c.bannersShown
         for _ in 0..<4 { await hit(w) }
         XCTAssertTrue(granted.isEmpty, "the 4th hit drops nothing")
         await hit(w)
-        XCTAssertEqual(granted, [.mint])
-        XCTAssertEqual(w.c.banner, "나무에서 민트가 떨어졌어요! 가방에 넣었어요")
+        XCTAssertEqual(granted, [.rareCandy])
+        XCTAssertEqual(w.c.banner, "나무에서 이상한 사탕이 떨어졌어요! 가방에 넣었어요")
         XCTAssertEqual(w.c.bannersShown, shown + 1, "one banner")
         XCTAssertEqual(w.c.activity.pickups, 1)
         XCTAssertEqual(w.c.activity.tackles, 0)
         let sent = shakes(w.b)
         XCTAssertEqual(sent.map { TeamEmote.pushTiles($0.pushTiles) }, [1, 1, 2, 2, 3])
-        XCTAssertEqual(sent.map(\.treeDrop), [nil, nil, nil, nil, .mint])
+        XCTAssertEqual(sent.map(\.treeDrop), [nil, nil, nil, nil, .rareCandy])
         await hit(w)
-        XCTAssertEqual(granted, [.mint], "a sixth hit grants nothing")
+        XCTAssertEqual(granted, [.rareCandy], "a sixth hit grants nothing")
         XCTAssertEqual(w.c.bannersShown, shown + 1)
         XCTAssertEqual(TeamEmote.pushTiles(shakes(w.b).last?.pushTiles), 1)
         XCTAssertNil(shakes(w.b).last?.treeDrop)
@@ -282,7 +282,7 @@ final class PlazaTreeControllerTests: XCTestCase {
         await hitNoAdvance(w)
         XCTAssertTrue(granted.isEmpty, "the third hit is on a new day: it counts as the first")
         for _ in 0..<4 { now = now.addingTimeInterval(0.4); await hitNoAdvance(w) }
-        XCTAssertEqual(granted, [.mint])
+        XCTAssertEqual(granted, [.rareCandy])
         w.c.handleClose()
     }
 
@@ -300,7 +300,7 @@ final class PlazaTreeControllerTests: XCTestCase {
         let second = await world(me: p(17, 11), facing: .up, suite: first.suite)
         XCTAssertEqual(second.c.treeHitsToday(), 4)
         await hit(second)
-        XCTAssertEqual(granted, [.mint], "the fifth hit of the day, across a restart")
+        XCTAssertEqual(granted, [.rareCandy], "the fifth hit of the day, across a restart")
         second.c.handleClose()
     }
 
@@ -309,7 +309,7 @@ final class PlazaTreeControllerTests: XCTestCase {
         for _ in 0..<4 { await hit(w) }
         w.c.setRendering(visible: false)
         await hit(w)
-        XCTAssertEqual(granted, [.mint], "the grant is the controller's, whatever the scene draws")
+        XCTAssertEqual(granted, [.rareCandy], "the grant is the controller's, whatever the scene draws")
         XCTAssertEqual(w.c.activity.pickups, 1)
         w.c.handleClose()
     }
@@ -324,7 +324,7 @@ final class PlazaTreeControllerTests: XCTestCase {
         XCTAssertTrue(w.scene.isTreeBusy)
         run(w.scene, 0.08)
         XCTAssertNotEqual(w.scene.lungeOffset(memberID: w.b.id), .zero, "b lunges")
-        w.c.showTreeShake(from: w.b.id, level: 3, drop: .mint)
+        w.c.showTreeShake(from: w.b.id, level: 3, drop: .rareCandy)
         var sparkled = false
         for _ in 0..<40 { t += 0.05; w.scene.update(t); if w.scene.sparkleCount > 0 { sparkled = true } }
         XCTAssertTrue(sparkled, "the drop landed and sparkled for b")
@@ -338,7 +338,7 @@ final class PlazaTreeControllerTests: XCTestCase {
     /// A teammate's drop bounces out to a tile two away from them, rests there, and comes to their foot.
     func testADropBouncesOutBesideTheSenderAndComesToTheirFoot() async {
         let w = await world(me: p(20, 12), b: p(17, 11))
-        w.c.showTreeShake(from: w.b.id, level: 3, drop: .mint)
+        w.c.showTreeShake(from: w.b.id, level: 3, drop: .rareCandy)
         let foot = w.scene.memberFoot(w.b.id)!
         var seen: [CGPoint] = []
         for _ in 0..<60 { t += 0.05; w.scene.update(t); if let q = w.scene.treeItemPosition { seen.append(q) } }
@@ -367,17 +367,17 @@ final class PlazaTreeControllerTests: XCTestCase {
         XCTAssertEqual(w.c.treeHitsToday(tree: 0), 0, "the first tree's count is untouched")
         XCTAssertTrue(granted.isEmpty, "the 4th hit drops nothing")
         await hit(w)
-        XCTAssertEqual(granted, [.mint], "the 5th hit of this tree drops")
+        XCTAssertEqual(granted, [.rareCandy], "the 5th hit of this tree drops")
         XCTAssertEqual(w.c.bannersShown, shown + 1)
         for _ in 0..<5 { await hit(w) }
-        XCTAssertEqual(granted, [.mint], "one drop a day from this tree")
+        XCTAssertEqual(granted, [.rareCandy], "one drop a day from this tree")
         XCTAssertEqual(shakes(w.b).count, 10)
         w.c.handleClose()
     }
 
     /// Four hits on the first tree (a reopen standing at the second keeps the save): the second tree is still at zero, its fifth hit drops one
-    /// mint and the first tree's fifth hit drops another: two a day, one from each tree.
-    func testEachTreeGivesItsOwnMintAndTheOtherIsUnaffected() async {
+    /// rare candy and the first tree's fifth hit drops another: two a day, one from each tree.
+    func testEachTreeGivesItsOwnCandyAndTheOtherIsUnaffected() async {
         let first = await world(me: p(17, 11), facing: .up)
         for _ in 0..<4 { await hit(first) }
         first.c.handleClose()
@@ -387,15 +387,15 @@ final class PlazaTreeControllerTests: XCTestCase {
         for _ in 0..<4 { await hit(second) }
         XCTAssertTrue(granted.isEmpty, "tree B at 4 hits drops nothing, though tree A is at 4 too")
         await hit(second)
-        XCTAssertEqual(granted, [.mint], "tree B's own 5th hit")
+        XCTAssertEqual(granted, [.rareCandy], "tree B's own 5th hit")
         XCTAssertTrue(second.scene.treeLayers[1].isBusy)
         XCTAssertFalse(second.scene.treeLayers[0].isBusy)
         second.c.handleClose()
         let third = await world(me: p(17, 11), facing: .up, suite: first.suite)
         await hit(third)
-        XCTAssertEqual(granted, [.mint, .mint], "tree A's 5th hit still drops its own, after B's drop")
+        XCTAssertEqual(granted, [.rareCandy, .rareCandy], "tree A's 5th hit still drops its own, after B's drop")
         for _ in 0..<4 { await hit(third) }
-        XCTAssertEqual(granted, [.mint, .mint], "never a second drop from the same tree that day")
+        XCTAssertEqual(granted, [.rareCandy, .rareCandy], "never a second drop from the same tree that day")
         third.c.handleClose()
     }
 
@@ -421,7 +421,7 @@ final class PlazaTreeControllerTests: XCTestCase {
         XCTAssertTrue(PlazaTree.touches(PlazaBody(foot: p(17, 11), size: 1), tiles: old), "control: a hit on the first tree still reaches an old peer")
         // And the new rule sees an old peer's hit on the first tree as the first tree.
         let w = await world(me: p(30, 5), b: p(17, 11))
-        w.c.showTreeShake(from: w.b.id, level: 3, drop: .mint)
+        w.c.showTreeShake(from: w.b.id, level: 3, drop: .rareCandy)
         XCTAssertTrue(w.scene.treeLayers[0].isBusy)
         XCTAssertFalse(w.scene.treeLayers[1].isBusy)
         w.c.handleClose()
@@ -454,14 +454,14 @@ final class PlazaTreeControllerTests: XCTestCase {
 
     func testAShakeFromAPeerNotTouchingTheTreeIsIgnored() async {
         let w = await world(me: p(20, 12), b: p(14, 11))
-        w.c.showTreeShake(from: w.b.id, level: 3, drop: .mint)
+        w.c.showTreeShake(from: w.b.id, level: 3, drop: .rareCandy)
         XCTAssertFalse(w.scene.isTreeBusy)
         XCTAssertEqual(w.scene.lungeOffset(memberID: w.b.id), .zero)
-        w.c.showTreeShake(from: "nobody", level: 3, drop: .mint)
+        w.c.showTreeShake(from: "nobody", level: 3, drop: .rareCandy)
         XCTAssertFalse(w.scene.isTreeBusy)
         let away = await world(me: p(20, 12), b: p(17, 11))
         await place(away, p(17, 11), inPlaza: false)
-        away.c.showTreeShake(from: away.b.id, level: 3, drop: .mint)
+        away.c.showTreeShake(from: away.b.id, level: 3, drop: .rareCandy)
         XCTAssertFalse(away.scene.isTreeBusy, "a teammate who is not in the plaza")
         w.c.handleClose(); away.c.handleClose()
     }
@@ -475,11 +475,24 @@ final class PlazaTreeControllerTests: XCTestCase {
         w.c.handleClose()
     }
 
+    /// An app before the rare candy (v2.5.653 and older) still drops a mint; any kind but `PlazaTree.dropItem` draws the shake and no item.
+    func testAShakeWithAnotherItemThanTheTreesShakesOnly() async throws {
+        for kind in ItemKind.allCases where kind != PlazaTree.dropItem {
+            let w = await world(me: p(20, 12), b: p(17, 11))
+            w.c.showTreeShake(from: w.b.id, level: 3, drop: kind)
+            XCTAssertTrue(w.scene.isTreeBusy, "\(kind): the shake is drawn")
+            var seen = false
+            for _ in 0..<40 { t += 0.05; w.scene.update(t); if w.scene.treeItemPosition != nil { seen = true } }
+            XCTAssertFalse(seen, "\(kind): no item")
+            w.c.handleClose()
+        }
+    }
+
     func testAShakeNeverMovesMe() async {
         let w = await world(me: p(17, 12), b: p(17, 11), facing: .down)
         let tile = w.scene.walker.tile
         for i in 0..<100 {
-            w.c.showTreeShake(from: w.b.id, level: i % 3 + 1, drop: i % 7 == 0 ? .mint : nil)
+            w.c.showTreeShake(from: w.b.id, level: i % 3 + 1, drop: i % 7 == 0 ? .rareCandy : nil)
             if i % 10 == 0 { run(w.scene, 0.1) }
         }
         run(w.scene, 1.0)
