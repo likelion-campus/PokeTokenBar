@@ -167,7 +167,7 @@ final class PlazaRaceRenderTests: XCTestCase {
         }
         XCTAssertEqual(scene.progressMarkers.count, 4)
         XCTAssertEqual(scene.hudPillFrames.count, 3, "three rivals' pills")
-        XCTAssertEqual(scene.hudTexts.hint, "Z 점프 · 스페이스 시한폭탄")
+        XCTAssertEqual(scene.hudTexts.hint, "스페이스 점프 · Z 시한폭탄")
         XCTAssertEqual(scene.hudTexts.banner, .used(name: names[1], color: colors[1], item: .timeBomb))
         let png = try XCTUnwrap(PlazaRenderRun.png(bgra: renderer.bytes(), width: pixels.width, height: pixels.height))
         let url = URL(fileURLWithPath: dir).appendingPathComponent("screenshot-plaza-obstacle-race.png")
