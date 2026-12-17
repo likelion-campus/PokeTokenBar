@@ -262,5 +262,39 @@ Set-Content -Path $tmpLog -Value $wl
 Check ((Get-RunLoopWakes $tmpLog) -eq 11 -and (Get-WakeDelta $tmpLog).loops -eq 7) 'from a log file: wakes 11, and the wake trace pair still reads (loops 7)'
 Remove-Item $tmpLog -ErrorAction SilentlyContinue
 
+# ---- the WARP pool is told by module, not offset: release 2.5.655's windows-app run 49953992799 (2026-12-17, new runner image), shard 1,
+# plaza-visible-120s. Its ntdll started the pool workers at +0x845f0, the gate's pinned 'ntdll.dll+0x845d0' matched no thread, and the pool
+# counted as the app's own: 688,580,401 cycles/s > 450,000,000 and 82,164.5 cs/min > 40,000 (idle-gate.ps1's visible-plaza own budgets).
+$visible = @(
+    [pscustomobject]@{ start = 'PokeTokenBar.exe+0x137be54'; cycles = [uint64]13572611768; contextSwitches = 17560 }   # main
+    [pscustomobject]@{ start = 'ntdll.dll+0x845f0'; cycles = [uint64]11916281966; contextSwitches = 24439 }
+    [pscustomobject]@{ start = 'ntdll.dll+0x845f0'; cycles = [uint64]11897366147; contextSwitches = 23931 }
+    [pscustomobject]@{ start = 'ntdll.dll+0x845f0'; cycles = [uint64]10663088422; contextSwitches = 21193 }
+    [pscustomobject]@{ start = 'ntdll.dll+0x845f0'; cycles = [uint64]9980524314; contextSwitches = 19912 }
+    [pscustomobject]@{ start = 'ntdll.dll+0x845f0'; cycles = [uint64]9687066912; contextSwitches = 16243 }
+    [pscustomobject]@{ start = 'ntdll.dll+0x845f0'; cycles = [uint64]8751507461; contextSwitches = 16311 }
+    [pscustomobject]@{ start = 'ntdll.dll+0x845f0'; cycles = [uint64]5081521488; contextSwitches = 11179 }
+    [pscustomobject]@{ start = 'PokeTokenBar.exe+0x11b0b0'; cycles = [uint64]646080605; contextSwitches = 7266 }   # plaza clock
+    [pscustomobject]@{ start = 'ucrtbase.dll+0x3780'; cycles = [uint64]217080121; contextSwitches = 2142 }
+    [pscustomobject]@{ start = 'ucrtbase.dll+0x3780'; cycles = [uint64]30398121; contextSwitches = 525 }
+    [pscustomobject]@{ start = 'ucrtbase.dll+0x3780'; cycles = [uint64]29735354; contextSwitches = 512 }
+)
+function Get-OwnRates($Split) {
+    return @{ cycles = [math]::Round((($Split.own | Measure-Object cycles -Sum).Sum) / 120); cs = ((($Split.own | Measure-Object contextSwitches -Sum).Sum) / 2.0) }
+}
+$pinned = Split-OwnThreads $visible 'ntdll.dll+0x845d0'
+$pinnedRates = Get-OwnRates $pinned
+Check ($pinned.pool.Count -eq 0 -and $pinnedRates.cycles -gt 450000000 -and $pinnedRates.cs -gt 40000) "49953992799: the old pinned start matches none of the +0x845f0 workers and fails the own budgets (why the release stopped; got pool $($pinned.pool.Count), $($pinnedRates.cycles)/s, $($pinnedRates.cs) cs/min)"
+$byModule = Split-OwnThreads $visible $WarpPoolStart
+$moduleRates = Get-OwnRates $byModule
+Check ($byModule.pool.Count -eq 7 -and $byModule.own.Count -eq 5) "49953992799: the gate's pattern '$WarpPoolStart' takes the seven workers as the pool and leaves main, clock and dispatch as own (got pool $($byModule.pool.Count), own $($byModule.own.Count))"
+Check ($moduleRates.cycles -eq 120799216 -and $moduleRates.cs -eq 14002.5) "49953992799: own threads 120,799,216 cycles/s and 14,002.5 cs/min (got $($moduleRates.cycles), $($moduleRates.cs))"
+Check ($moduleRates.cycles -le 450000000 -and $moduleRates.cs -le 40000) '49953992799: with the pool told by module the app passes its own budgets (as 2.5.654 did: 129 M/s, 16,912.5 cs/min)'
+Check ((Test-ExcludedStart 'ntdll.dll+0x845d0' $WarpPoolStart) -and (Test-ExcludedStart 'ntdll.dll+0x845f0' $WarpPoolStart)) "the workers of both runner images (+0x845d0 to 2026-12-15, +0x845f0 from 2026-12-17) match '$WarpPoolStart'"
+foreach ($s in 'PokeTokenBar.exe+0x137be54', 'PokeTokenBar.exe+0x11b0b0', 'ucrtbase.dll+0x3780', 'CRYPT32.dll+0x9a130', '', '0x7ffd1a2b3c4d') {
+    Check (-not (Test-ExcludedStart $s $WarpPoolStart)) "a thread starting at '$s' stays the app's own"
+}
+Check ((Split-OwnThreads $visible '').own.Count -eq 12 -and -not (Test-ExcludedStart 'ntdll.dll+0x845f0' '')) 'no pattern excludes nothing (every other window budgets all threads)'
+
 "$script:count checks, $script:failed failed"
 if ($script:failed -gt 0) { exit 1 }

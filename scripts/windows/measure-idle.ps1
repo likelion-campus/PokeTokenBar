@@ -9,9 +9,10 @@
 #   per-slice context switches of the busiest threads, to see WHEN a waker starts.
 # Usage: measure-idle.ps1 -ProcessId <pid> -Seconds 120 [-Also explorer] [-Baseline] [-Out idle.json] [-Label name]
 #        [-MaxMainCsPerMin n] [-MaxProcessCsPerMin n] [-MaxPrivateGrowthMB n] [-MaxHandleGrowth n] [-MaxProcessCyclesPerSec n]
-# -OwnExcludeStart <module+offset> with -MaxOwnCsPerMin / -MaxOwnCyclesPerSec: the same totals over the threads that do NOT start there
-#   ("our" threads: on a GPU-less runner the Direct2D device is WARP, whose rasterizer workers all start at ntdll.dll+0x845d0 and
-#   dominate the process totals; they are reported as information, the app's own threads are budgeted).
+# -OwnExcludeStart <module+offset pattern> with -MaxOwnCsPerMin / -MaxOwnCyclesPerSec: the same totals over the threads whose start does NOT
+#   match it (-like, e.g. 'ntdll.dll+*'; "our" threads: on a GPU-less runner the Direct2D device is WARP, whose rasterizer workers are ntdll
+#   thread-pool threads and dominate the process totals; they are reported as information, the app's own threads are budgeted. Match the
+#   module, not an offset: the offset moves with Windows updates, see $WarpPoolStart in idle-rules.ps1).
 # -MaxLiveCyclesPerSec: the cycles of the threads alive at the end of the window (the app's own threads, read one by one). The process figure
 #   (-MaxProcessCyclesPerSec) also counts threads that exited during the window; that part is printed as `gone` and bounded only by the
 #   process figure (their switches are not counted either: switches are summed over the threads alive at the end), which the gate sets as a runaway catch (run 44873075438: 352 k/s of a plaza-closed window's 487 k/s were threads that
@@ -36,7 +37,7 @@ param(
     [double]$MaxOwnCyclesPerSec = -1
 )
 $ErrorActionPreference = "Stop"
-. "$PSScriptRoot/idle-rules.ps1"   # Get-CycleSplit (tested: idle-rules.tests.ps1)
+. "$PSScriptRoot/idle-rules.ps1"   # Get-CycleSplit, Split-OwnThreads (tested: idle-rules.tests.ps1)
 if (-not ([System.Management.Automation.PSTypeName]'PtbIdle').Type) {
     Add-Type -TypeDefinition @'
 using System;
@@ -193,8 +194,9 @@ $minutes = $Seconds / 60.0
 $mainRow = $rows | Where-Object { $_.main } | Select-Object -First 1
 $totalCs = ($rows | Measure-Object contextSwitches -Sum).Sum
 $procCycles = [uint64]($b.Cycles - $a.Cycles)
-$ownRows = @($rows | Where-Object { -not $OwnExcludeStart -or $_.start -ne $OwnExcludeStart })
-$poolRows = @($rows | Where-Object { $OwnExcludeStart -and $_.start -eq $OwnExcludeStart })
+$ownSplit = Split-OwnThreads $rows $OwnExcludeStart
+$ownRows = $ownSplit.own
+$poolRows = $ownSplit.pool
 $ownCs = [int](($ownRows | Measure-Object contextSwitches -Sum).Sum)
 $ownCycles = [uint64](($ownRows | Measure-Object cycles -Sum).Sum)
 $poolCs = [int](($poolRows | Measure-Object contextSwitches -Sum).Sum)
