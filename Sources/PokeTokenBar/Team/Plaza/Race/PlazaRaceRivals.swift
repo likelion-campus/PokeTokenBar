@@ -18,6 +18,8 @@ struct PlazaRaceRival: Equatable {
 extension PlazaRace {
     /// A platform pause shorter than this is a watchdog kick, not a lost key-up.
     static let shortPause: TimeInterval = 0.1
+    /// How long after the final board comes up Space (the jump key) starts closing it: the plaza's 1 s, as after a table closes by itself.
+    static let finalBoardSpaceDelay: TimeInterval = 1
     /// A rival told tiles faster than the plain step (the rank bonus) is drawn at this pace while a tile waits in the queue, seconds a land tile.
     static let catchUpStep = 0.12
 }

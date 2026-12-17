@@ -115,6 +115,20 @@ class Gate(unittest.TestCase):
         self.r.commit("feat(win): popover")
         self.assertEqual(self.r.check().returncode, 2)
 
+    def test_recapture_under_a_new_name_counts_even_when_git_sees_a_rename(self):
+        # A capture redone with a small change (one hint line) and saved under a new name: git's rename detection pairs it with
+        # the deleted old file, and the new name must still count as added.
+        body = "".join(f"row {i}\n" for i in range(40))
+        self.r.write("assets/screenshot-race.png", body + "hint Z\n")
+        self.r.commit("docs: shot")
+        self.r.git("tag", "v1.0.1")
+        self.r.write(MAC_SRC, "1")
+        self.r.git("rm", "-q", "assets/screenshot-race.png")
+        self.r.write("assets/screenshot-race-space.png", body + "hint Space\n")
+        self.r.commit("feat(ui): keys")
+        res = self.r.check()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+
     def test_shots_txt_alone_is_not_a_capture(self):
         self.r.write(WIN_SRC, "1")
         self.r.write("assets/windows/NOTES.txt", "text")

@@ -74,6 +74,9 @@ extension PlazaRace {
     /// Team: the words and pictures of the HUD, the board over the course (if any) and what the texts said at the last frame.
     private var hud: PlazaRaceHUD?
     private var board: PlazaRaceBoard?
+    /// When the final board came up (uptime). Space, the jump key, closes it only `PlazaRace.finalBoardSpaceDelay` later, so a jump
+    /// pressed as the race ends does not close the results unseen; Esc closes it at once.
+    private var finalBoardAt: TimeInterval?
     private(set) var hudTexts = PlazaRaceHUDTexts()
     /// My own first sight of any finish, mine or a rival's, in my run's ms (R13: "N초 남음" counts from it on every PC).
     private var firstFinishMs: Int?
@@ -313,11 +316,13 @@ extension PlazaRace {
 
     /// Team: the result board to draw (nil: none). Only the final board exists now (one round); it shows at any time.
     func setBoard(_ newBoard: PlazaRaceBoard?) {
+        if newBoard?.isFinal == true, !finalBoardShown { finalBoardAt = uptime() }
         board = newBoard
         layout(ms: raceMilliseconds)
     }
 
     private var finalBoardShown: Bool { board?.isFinal == true }
+    private var spaceClosesFinalBoard: Bool { finalBoardAt.map { uptime() - $0 >= PlazaRace.finalBoardSpaceDelay } ?? true }
     func rivalStars(_ id: String) -> PlazaRaceStars? { rivals.stars(id) }
 
     /// False while my window is hidden: the keys are let go and my run says `away` (R18). True: it does not, and judging goes on
@@ -402,13 +407,15 @@ extension PlazaRace {
             return
         }
         if case .team = mode {
-            if !command, finalBoardShown, e.keyCode == PlazaKeyCode.space || e.keyCode == PlazaKeyCode.escape { onCloseResult?(); return }
+            if !command, finalBoardShown, e.keyCode == PlazaKeyCode.escape || (e.keyCode == PlazaKeyCode.space && spaceClosesFinalBoard) {
+                onCloseResult?(); return
+            }
             if command { if e.keyCode == PlazaKeyCode.w { onCloseRequest?() } }
             else if e.keyCode == PlazaKeyCode.returnKey || e.keyCode == PlazaKeyCode.keypadEnter { onChat?() }
             else if e.keyCode == PlazaKeyCode.c { pressC() }
             else if e.keyCode == PlazaKeyCode.v { pressV() }
-            else if e.keyCode == PlazaKeyCode.space { pressItem() }
-            else if e.keyCode == PlazaKeyCode.z { pressJump() }
+            else if e.keyCode == PlazaKeyCode.space { pressJump() }   // 2026-12-17 the players asked: Space jumps, Z uses the item
+            else if e.keyCode == PlazaKeyCode.z { pressItem() }
             return
         }
         switch e.keyCode {
@@ -435,7 +442,7 @@ extension PlazaRace {
         }
     }
 
-    // MARK: C, V and Space
+    // MARK: C, V and the item key
 
     /// Team: the plaza's season ball (nil: the throw flies unseen).
     func setThrowBall(_ image: PlazaImage?) {
@@ -508,7 +515,8 @@ extension PlazaRace {
         }
     }
 
-    /// Z: jump (the plaza's key). Works from my start to my finish, in the water or not; a board or a hidden window stops it.
+    /// Space in a team race, Z in a solo run (where Space starts again): jump. Works from my start to my finish, in the water or not;
+    /// a board or a hidden window stops it.
     private func pressJump() {
         let ms = raceMilliseconds
         guard shown, board == nil, ms >= 0, runner.jump(at: ms) else { return }
@@ -550,7 +558,7 @@ extension PlazaRace {
               extraZ: 0.001, size: CGSize(width: w, height: w * size.height / size.width))
     }
 
-    /// The item key (Space) uses the held item, always: it goes to every rival still running, or says nobody is left and keeps the
+    /// The item key (Z) uses the held item, always: it goes to every rival still running, or says nobody is left and keeps the
     /// item. The big log always goes (rework spec §5.4).
     func pressItem() {
         let ms = raceMilliseconds

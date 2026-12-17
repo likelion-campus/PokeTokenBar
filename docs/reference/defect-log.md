@@ -4060,3 +4060,11 @@ Found before release by three independent read-only reviews (correctness, policy
 - **부류 스윕:** `Tests/PokeTokenBarTests` 의 `await Task.yield()` 단독 호출 전부(28곳)를 훑었다. 관찰·`setNeedsRender` 로 갱신되는 `shell.panels.drawings` / `hud.frames` 를 읽는 것은 `PlazaToggleModesTests` 의 3곳(라벨, 배너 옆 알약 위치, 배너 알약)뿐이었다. 나머지는 해당 없음: 상한 있는 반복 대기(`for … where` 조건 루프), `FakeIcons` 의 비동기 흉내, 장면 틱을 돌리는 루프, 렌더 횟수를 세는 부하 테스트(`for _ in 0..<5` 를 이미 쓴다), 그림이 아닌 상태(게이트 기간, 카드 로딩)를 읽는 테스트다.
 - **고침:** 세 곳을 같은 파일의 `settle()`(`for _ in 0..<30 { await Task.yield() }`, `PlazaBerryControllerTests` 와 같은 모양)로 바꿨다. 단언은 바꾸지 않았다. 제품 코드는 손대지 않았다(홉 두 개는 의도한 합치기이고 실제 화면에서는 문제가 없다).
 - **영구 캡처:** 규칙 — 관찰로 갱신되는 그림·배치를 읽기 전에는 한 번의 `Task.yield()` 가 아니라 상한 있는 `settle()` 이나 조건 대기를 쓴다. 이 부류의 새 테스트는 `await Task.yield()` 단독 호출 직후 `drawings`/`frames(of:)` 를 읽지 않는다.
+
+## 문서 게이트가 새 이름으로 다시 찍은 캡처를 "추가"로 세지 않았다: git 의 이름 바뀜 짝짓기가 지운 옛 파일과 묶었다 (2026-12-17, feat/race-swap-jump-item)
+- **증상:** 장애물 달리기 키를 바꾸고 안내 줄만 달라진 맥 캡처를 새 이름(`-space-jump`)으로 넣고 옛 파일을 지웠는데 `team_docs_check.py` 가 "shared paths have feat commits but no new mac asset was added" 로 멈췄다.
+- **직접 원인:** `changed()` 가 `git diff --name-only --diff-filter=A` 를 썼다. git diff 는 이름 바뀜을 기본으로 짝짓기 때문에 내용이 82% 같은 새 파일은 A 가 아니라 R(옛 이름 → 새 이름)로 나와 걸러졌다. 윈도 캡처 하나도 R051 이었다.
+- **왜 못 걸렀나 (테스트·리뷰 공백):** 게이트 테스트의 캡처는 "png", "v1" 같은 몇 글자짜리 서로 다른 내용이라 git 이 이름 바뀜으로 짝지을 일이 없었다. 지난 릴리스(나무 사탕)의 새 이름 캡처는 그림이 충분히 달라 통과해서, 작은 변경을 새 이름으로 다시 찍는 경우를 아무도 밟지 않았다.
+- **부류:** 파일 추가 여부를 `git diff --diff-filter=A` 로 셈(이름 바뀜 짝짓기에 가려짐).
+- **부류 스윕:** `scripts/` 와 `.github/` 의 `diff-filter`·`--name-only` 를 훑었다. `scripts/release.sh` 의 신규 에셋 검사가 같은 꼴이라 `--no-renames` 를 더했다. `scripts/windows/stamp-changed.ps1` 은 이미 `--no-renames` 다. 나머지 `--name-only` 는 추가 여부가 아니라 바뀐 여부만 보므로 짝짓기와 무관하다.
+- **회귀 테스트:** `scripts/tests/test_team_docs_check.py` 의 `test_recapture_under_a_new_name_counts_even_when_git_sees_a_rename` (40줄 중 한 줄만 다른 캡처를 새 이름으로 넣고 옛 것을 지움). 고치기 전에 실패하는 것을 확인했다.

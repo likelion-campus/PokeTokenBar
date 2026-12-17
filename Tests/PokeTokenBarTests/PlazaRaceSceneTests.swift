@@ -1161,14 +1161,14 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertEqual(PlazaRace.jumpTime, Int((PlazaActor.jumpDuration * 1000).rounded()))
     }
 
-    func testZJumpsAndSpaceUsesTheItem() async throws {
+    func testSpaceJumpsAndZUsesTheItem() async throws {
         let r = try teamRig()
         let box = signals(r)
         let me = r.scene.runner.tile
         r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 6, y: me.y - 5))])
         r.frame(0)
         XCTAssertEqual(r.scene.runnerActor.jumpLift, 0)
-        r.scene.stageKeyDown(key(PlazaKeyCode.z))
+        r.scene.stageKeyDown(key(PlazaKeyCode.space))
         r.frame(16)
         XCTAssertGreaterThan(r.scene.runnerActor.jumpLift, 0, "the actor jumps a frame later")
         XCTAssertTrue(r.scene.runner.isAirborne(at: 16))
@@ -1176,28 +1176,28 @@ final class PlazaRaceSceneTests: XCTestCase {
         r.scene.giveItemForTesting(.slow)
         r.run(from: 32, to: 700)
         XCTAssertFalse(r.scene.runner.isAirborne(at: 700))
-        r.scene.stageKeyDown(key(PlazaKeyCode.z))
-        XCTAssertEqual(r.scene.heldItem, .slow, "Z does not use the item")
-        XCTAssertTrue(box.list.isEmpty)
         r.scene.stageKeyDown(key(PlazaKeyCode.space))
-        XCTAssertEqual(box.list.map(\.action), [.slow], "Space does")
+        XCTAssertEqual(r.scene.heldItem, .slow, "Space does not use the item")
+        XCTAssertTrue(box.list.isEmpty)
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
+        XCTAssertEqual(box.list.map(\.action), [.slow], "Z does")
         XCTAssertNil(r.scene.heldItem)
     }
 
-    func testZJumpsOnlyOncePerPressAndOnlyAfterTheRest() async throws {
+    func testSpaceJumpsOnlyOncePerPressAndOnlyAfterTheRest() async throws {
         let r = try teamRig()
         r.frame(0)
-        r.scene.stageKeyDown(key(PlazaKeyCode.z))
-        r.scene.stageKeyDown(key(PlazaKeyCode.z, isRepeat: true))
+        r.scene.stageKeyDown(key(PlazaKeyCode.space))
+        r.scene.stageKeyDown(key(PlazaKeyCode.space, isRepeat: true))
         r.run(from: 16, to: 400)
         XCTAssertFalse(r.scene.runner.isAirborne(at: 400))
-        r.scene.stageKeyDown(key(PlazaKeyCode.z))
+        r.scene.stageKeyDown(key(PlazaKeyCode.space))
         r.frame(416)
         XCTAssertFalse(r.scene.runner.isAirborne(at: 416), "resting after the landing")
         XCTAssertEqual(r.scene.runnerActor.jumpLift, 0, "and the actor does not jump either")
     }
 
-    func testZJumpsInSoloToo() async throws {
+    func testZStillJumpsInSolo() async throws {
         let r = try rig()
         var again = 0
         r.scene.onAgain = { _ in again += 1 }
@@ -1213,13 +1213,13 @@ final class PlazaRaceSceneTests: XCTestCase {
     func testNoJumpBeforeTheStartUnderABoardOrAfterTheFinish() async throws {
         let r = try teamRig()
         r.frame(-500)
-        r.scene.stageKeyDown(key(PlazaKeyCode.z))
+        r.scene.stageKeyDown(key(PlazaKeyCode.space))
         r.frame(-484)
         XCTAssertEqual(r.scene.runnerActor.jumpLift, 0, "before the start")
         r.frame(0)
         r.scene.setBoard(PlazaRaceBoard(head: "h", lines: ["l"], foot: nil))
         r.frame(16)
-        r.scene.stageKeyDown(key(PlazaKeyCode.z))
+        r.scene.stageKeyDown(key(PlazaKeyCode.space))
         r.frame(32)
         XCTAssertEqual(r.scene.runnerActor.jumpLift, 0, "under a board")
         let f = try teamRig()
@@ -1230,12 +1230,13 @@ final class PlazaRaceSceneTests: XCTestCase {
         }
         XCTAssertNotNil(f.scene.runner.finishedAt)
         f.run(from: f.scene.raceMilliseconds + 16, to: f.scene.raceMilliseconds + 400)
-        f.scene.stageKeyDown(key(PlazaKeyCode.z))
+        f.scene.stageKeyDown(key(PlazaKeyCode.space))
         f.frame(f.scene.raceMilliseconds + 16)
         XCTAssertEqual(f.scene.runnerActor.jumpLift, 0, "after the finish")
     }
 
-    func testSpaceStillClosesTheBoard() async throws {
+    /// Space is the jump key: a jump pressed as the race ends must not close the results unseen.
+    func testSpaceClosesTheFinalBoardASecondAfterItCameUpAndEscAtOnce() async throws {
         let final = try XCTUnwrap(PlazaRaceBoard.final(scoredState(players: 3, ended: true), me: "p0", name: { $0 }))
         let r = try teamRig(players: 3)
         let box = signals(r)
@@ -1247,9 +1248,26 @@ final class PlazaRaceSceneTests: XCTestCase {
         r.scene.setBoard(final)
         r.frame(16)
         r.scene.stageKeyDown(key(PlazaKeyCode.space))
-        XCTAssertEqual(closed, 1)
-        XCTAssertEqual(r.scene.heldItem, .slow, "Space closed the board and used nothing")
+        r.frame(32)
+        XCTAssertEqual(closed, 0, "a Space as the board comes up does not close it")
+        XCTAssertFalse(r.scene.runner.isAirborne(at: 32), "nor jump under it")
+        r.frame(984)
+        r.scene.stageKeyDown(key(PlazaKeyCode.space))
+        XCTAssertEqual(closed, 0, "nor just under a second later")
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
+        XCTAssertEqual(r.scene.heldItem, .slow, "Z uses nothing under the board")
+        r.frame(1000)
+        r.scene.stageKeyDown(key(PlazaKeyCode.space))
+        XCTAssertEqual(closed, 1, "Space closes it a second after it came up")
+        XCTAssertEqual(r.scene.heldItem, .slow)
         XCTAssertTrue(box.list.isEmpty)
+        let e = try teamRig(players: 3)
+        var escClosed = 0
+        e.scene.onCloseResult = { escClosed += 1 }
+        e.frame(0)
+        e.scene.setBoard(final)
+        e.scene.stageKeyDown(key(PlazaKeyCode.escape))
+        XCTAssertEqual(escClosed, 1, "Esc closes it at once")
     }
 
     func testNoOvertakeSignalExists() async throws {
@@ -1258,9 +1276,9 @@ final class PlazaRaceSceneTests: XCTestCase {
         let box = signals(r)
         r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: me.x, y: me.y - 1))])
         r.frame(0)
-        r.scene.stageKeyDown(key(PlazaKeyCode.space))
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
         r.run(from: 16, to: 400)
-        XCTAssertTrue(box.list.isEmpty, "Space with no item sends nothing, beside a runner too")
+        XCTAssertTrue(box.list.isEmpty, "Z with no item sends nothing, beside a runner too")
         XCTAssertEqual(r.scene.runner.tile, me, "and steps nowhere")
         XCTAssertNil(r.scene.lastNotice)
     }
@@ -1294,7 +1312,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         r.scene.onRun = { runs.append($0) }
         r.frame(0)
         XCTAssertNil(runs.last?.jumping)
-        r.scene.stageKeyDown(key(PlazaKeyCode.z))
+        r.scene.stageKeyDown(key(PlazaKeyCode.space))
         r.frame(16)
         XCTAssertEqual(runs.last?.jumping, true)
         r.run(from: 32, to: 400)
@@ -1311,7 +1329,7 @@ final class PlazaRaceSceneTests: XCTestCase {
             // Started at 100 on row me.y - 2: it reaches my row about 333 ms later (433...600).
             r.scene.receive(item(.bigLog, at: TilePoint(x: me.x, y: me.y - 4)), from: "a")
             r.run(from: 116, to: 284)
-            if jump { r.scene.stageKeyDown(key(PlazaKeyCode.z)) }
+            if jump { r.scene.stageKeyDown(key(PlazaKeyCode.space)) }
             var stunned = false, bumped = false
             let mine = try XCTUnwrap(r.scene.effects(nil))
             for ms in stride(from: 300, to: 2000, by: 16) {
@@ -1366,14 +1384,14 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertTrue(fbox.list.isEmpty, "after the finish")
     }
 
-    func testVAndSpaceDoNothingInWater() async throws {
+    func testVAndZDoNothingInWater() async throws {
         let home = PlazaRace.startTile(seat: 0, of: 2, row: plain().startRow)
         let r = try teamRig(pitCourse(around: home))
         let box = signals(r)
         r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: home.x, y: home.y - 2))])
         r.frame(0)
         r.scene.stageKeyDown(key(PlazaKeyCode.v))
-        r.scene.stageKeyDown(key(PlazaKeyCode.space))
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
         r.frame(60)
         XCTAssertTrue(box.list.isEmpty)
         XCTAssertTrue(try XCTUnwrap(r.scene.effects(nil)).ball.isHidden, "no throw from the water")
@@ -1713,7 +1731,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         r.frame(100)
         r.scene.setBoard(PlazaRaceBoard(head: "h", lines: ["l"], foot: nil))
         r.frame(200)
-        for k in [PlazaKeyCode.c, PlazaKeyCode.v, PlazaKeyCode.space, PlazaKeyCode.up] { r.scene.stageKeyDown(key(k)) }
+        for k in [PlazaKeyCode.c, PlazaKeyCode.v, PlazaKeyCode.space, PlazaKeyCode.z, PlazaKeyCode.up] { r.scene.stageKeyDown(key(k)) }
         r.frame(400)
         XCTAssertTrue(box.list.isEmpty, "no signal under a board")
         XCTAssertEqual(r.scene.runner.tile, me, "no step under a board")
@@ -1883,7 +1901,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         for other in rows.dropLast() { XCTAssertEqual(other, Array(repeating: true, count: 6)) }
         XCTAssertEqual(try XCTUnwrap(r.scene.effects(nil)).shownTag, .picked(.bigLog))
         XCTAssertFalse(try XCTUnwrap(r.scene.effects(nil)).tag.isHidden)
-        XCTAssertEqual(r.scene.hudTexts.hint, "Z 점프 · 스페이스 큰 통나무")
+        XCTAssertEqual(r.scene.hudTexts.hint, "스페이스 점프 · Z 큰 통나무")
         r.run(from: ms + 16, to: ms + 1200)
         XCTAssertNil(try XCTUnwrap(r.scene.effects(nil)).shownTag, "the name shows for one second")
         XCTAssertTrue(try XCTUnwrap(r.scene.effects(nil)).tag.isHidden)
@@ -1986,7 +2004,7 @@ final class PlazaRaceSceneTests: XCTestCase {
             r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: me.x + 4, y: me.y))])   // level: the old swap, bomb and blackout kept
             r.scene.giveItemForTesting(item)
             r.frame(0)
-            r.scene.stageKeyDown(key(PlazaKeyCode.space))
+            r.scene.stageKeyDown(key(PlazaKeyCode.z))
             assertUsed(r, box, item, action, "level, \(item)")
         }
     }
@@ -1999,7 +2017,7 @@ final class PlazaRaceSceneTests: XCTestCase {
             r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: me.x, y: me.y - 1), protected: true)])   // the old swap kept
             r.scene.giveItemForTesting(item)
             r.frame(0)
-            r.scene.stageKeyDown(key(PlazaKeyCode.space))
+            r.scene.stageKeyDown(key(PlazaKeyCode.z))
             assertUsed(r, box, item, action, "protected ahead, \(item)")
         }
     }
@@ -2015,7 +2033,7 @@ final class PlazaRaceSceneTests: XCTestCase {
             r.run(from: 116, to: 300)
             XCTAssertTrue(r.scene.runner.isStunned(at: 300), "a hit stops me (the old mayAct gate ignored the key here)")
             r.scene.giveItemForTesting(item)
-            r.scene.stageKeyDown(key(PlazaKeyCode.space))
+            r.scene.stageKeyDown(key(PlazaKeyCode.z))
             assertUsed(r, box, item, action, "stunned, \(item)")
         }
     }
@@ -2029,7 +2047,7 @@ final class PlazaRaceSceneTests: XCTestCase {
             r.scene.giveItemForTesting(item)
             r.frame(0)
             XCTAssertTrue(r.scene.runner.isSwimming(r.scene.course))
-            r.scene.stageKeyDown(key(PlazaKeyCode.space))
+            r.scene.stageKeyDown(key(PlazaKeyCode.z))
             assertUsed(r, box, item, action, "swimming, \(item)")
         }
     }
@@ -2042,10 +2060,10 @@ final class PlazaRaceSceneTests: XCTestCase {
             r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: me.x, y: me.y - 5))])
             r.scene.giveItemForTesting(item)
             r.frame(0)
-            r.scene.stageKeyDown(key(PlazaKeyCode.z))
-            r.frame(100)
-            XCTAssertTrue(r.scene.runner.isAirborne(at: 100), "Z took me off the ground")
             r.scene.stageKeyDown(key(PlazaKeyCode.space))
+            r.frame(100)
+            XCTAssertTrue(r.scene.runner.isAirborne(at: 100), "Space took me off the ground")
+            r.scene.stageKeyDown(key(PlazaKeyCode.z))
             assertUsed(r, box, item, action, "mid-jump, \(item)")
         }
     }
@@ -2060,7 +2078,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         r.frame(116)
         XCTAssertTrue(r.scene.runner.isGathering(at: 116))
         r.scene.giveItemForTesting(.slow)
-        r.scene.stageKeyDown(key(PlazaKeyCode.space))
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
         assertUsed(r, box, .slow, .slow, "being gathered")
     }
 
@@ -2074,9 +2092,9 @@ final class PlazaRaceSceneTests: XCTestCase {
 
     func testTheHintNamesTheJumpAndTheHeldItem() async throws {
         let l = L(.ko)
-        XCTAssertEqual(PlazaRaceScene.teamTexts(ms: 5_000, finishedAt: nil, finishRank: nil, rank: 1, firstFinishMs: nil, board: nil).hint, "Z 점프 · 상자를 밟으면 아이템")
+        XCTAssertEqual(PlazaRaceScene.teamTexts(ms: 5_000, finishedAt: nil, finishRank: nil, rank: 1, firstFinishMs: nil, board: nil).hint, "스페이스 점프 · 상자를 밟으면 아이템")
         XCTAssertEqual(PlazaRaceScene.teamTexts(ms: 5_000, finishedAt: nil, finishRank: nil, rank: 1, firstFinishMs: nil, board: nil, item: .timeBomb).hint,
-                       "Z 점프 · 스페이스 \(l.plazaRaceItemName(.timeBomb))")
+                       "스페이스 점프 · Z \(l.plazaRaceItemName(.timeBomb))")
         XCTAssertEqual(l.plazaRaceItemName(.timeBomb), "시한폭탄")
     }
 
@@ -2099,7 +2117,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         r.frame(500)
         XCTAssertNil(r.scene.hudTexts.banner)
         r.scene.giveItemForTesting(.slow)
-        r.scene.stageKeyDown(key(PlazaKeyCode.space))
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
         r.frame(516)
         XCTAssertEqual(r.scene.hudTexts.banner, .used(name: "나", color: PlazaColor(hex: 0xFFFFFF), item: .slow), "my own nickname in my own colour")
         r.frame(1_500)
@@ -2163,7 +2181,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         r.scene.setRivals([])
         r.scene.giveItemForTesting(.slow)
         r.frame(500)
-        r.scene.stageKeyDown(key(PlazaKeyCode.space))
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
         r.frame(516)
         XCTAssertEqual(r.scene.hudTexts.banner, .nobody)
         XCTAssertEqual(r.scene.bannerFrames.count, 1)
@@ -2225,7 +2243,7 @@ final class PlazaRaceSceneTests: XCTestCase {
                 }
                 r.scene.giveItemForTesting(item)
                 r.frame(100)
-                r.scene.stageKeyDown(key(PlazaKeyCode.space))
+                r.scene.stageKeyDown(key(PlazaKeyCode.z))
                 XCTAssertTrue(box.list.isEmpty, "\(item), \(ending): nobody to aim at, nothing goes out")
                 XCTAssertEqual(r.scene.heldItem, item, "\(item), \(ending): the item stays")
                 XCTAssertEqual(r.scene.lastNotice?.text, "남은 사람이 없어요")
@@ -2239,7 +2257,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 5, y: 3), finishMs: 40_000)])
         r.scene.giveItemForTesting(.bigLog)
         r.frame(100)
-        r.scene.stageKeyDown(key(PlazaKeyCode.space))
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
         XCTAssertEqual(box.list.map(\.action), [.bigLog])
         XCTAssertNil(r.scene.heldItem)
         XCTAssertNil(r.scene.lastNotice)
@@ -2252,21 +2270,21 @@ final class PlazaRaceSceneTests: XCTestCase {
         r.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: me.x, y: me.y - 3))])
         r.scene.giveItemForTesting(.slow)
         r.frame(-500)
-        r.scene.stageKeyDown(key(PlazaKeyCode.space))
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
         XCTAssertTrue(box.list.isEmpty, "before the start")
         r.frame(100)
         r.scene.setBoard(PlazaRaceBoard(head: "h", lines: ["l"], foot: nil))
         r.frame(200)
-        r.scene.stageKeyDown(key(PlazaKeyCode.space))
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
         XCTAssertTrue(box.list.isEmpty, "under a board")
         r.scene.setBoard(nil)
         r.scene.setShown(false)
-        r.scene.stageKeyDown(key(PlazaKeyCode.space))
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
         XCTAssertTrue(box.list.isEmpty, "while hidden")
         XCTAssertEqual(r.scene.heldItem, .slow)
         r.scene.setShown(true)
         r.frame(300)
-        r.scene.stageKeyDown(key(PlazaKeyCode.space))
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
         XCTAssertEqual(box.list.map(\.action), [.slow], "the same key works without them")
         // After my finish.
         let f = try teamRig()
@@ -2279,7 +2297,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertNotNil(f.scene.runner.finishedAt)
         f.scene.setRivals([rival("a", seat: 1, at: TilePoint(x: 5, y: 40))])
         f.scene.giveItemForTesting(.slow)
-        f.scene.stageKeyDown(key(PlazaKeyCode.space))
+        f.scene.stageKeyDown(key(PlazaKeyCode.z))
         XCTAssertTrue(fbox.list.isEmpty, "after the finish")
         XCTAssertEqual(f.scene.heldItem, .slow)
     }
@@ -2298,8 +2316,8 @@ final class PlazaRaceSceneTests: XCTestCase {
         XCTAssertNil(r.scene.heldItem)
         for shown in crateShown(r) { XCTAssertEqual(shown, Array(repeating: true, count: 6)) }
         r.scene.giveItemForTesting(.slow)
-        r.scene.stageKeyDown(key(PlazaKeyCode.space))
-        XCTAssertEqual(r.scene.heldItem, .slow, "Z does nothing alone")
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
+        XCTAssertEqual(r.scene.heldItem, .slow, "Z only jumps alone")
         XCTAssertNil(r.scene.lastUse)
     }
 
@@ -2543,7 +2561,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         let me = r.scene.runner.tile
         r.scene.giveItemForTesting(.bigLog)
         r.frame(0)
-        r.scene.stageKeyDown(key(PlazaKeyCode.space))
+        r.scene.stageKeyDown(key(PlazaKeyCode.z))
         XCTAssertEqual(box.list.map(\.action), [.bigLog])
         XCTAssertNil(box.list.first?.targets)
         r.frame(100)
@@ -2715,7 +2733,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         var bombOnRival = 0   // the time bomb hangs over rival "a" from now on: the actor's bomb node (made with it) joins the camera
         for item in PlazaRaceItem.allCases {
             r.scene.giveItemForTesting(item)
-            r.scene.stageKeyDown(key(PlazaKeyCode.space))
+            r.scene.stageKeyDown(key(PlazaKeyCode.z))
             r.frame(r.scene.raceMilliseconds + 16)
             if item == .timeBomb { bombOnRival = 1 }
             XCTAssertNil(r.scene.heldItem, "Space used the \(item)")
@@ -2785,7 +2803,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         for (item, action) in itemActions {
             let (a, b, _, bOut) = try movingPair()
             b.scene.giveItemForTesting(item)
-            b.scene.stageKeyDown(key(PlazaKeyCode.space))
+            b.scene.stageKeyDown(key(PlazaKeyCode.z))
             XCTAssertEqual(bOut.list.map(\.action), [action], "\(item)")
             XCTAssertNil(b.scene.heldItem, "\(item)")
             XCTAssertEqual(b.scene.lastUse?.item, item)
@@ -2807,7 +2825,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         let (a, b, _, _) = try movingPair()
         var ms = a.scene.raceMilliseconds + 16
         b.scene.giveItemForTesting(.timeBomb)
-        b.scene.stageKeyDown(key(PlazaKeyCode.space))
+        b.scene.stageKeyDown(key(PlazaKeyCode.z))
         let pressed = ms
         var stunnedAt: Int?
         let before = a.scene.runner.tile
@@ -2828,7 +2846,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         let (a, b, _, _) = try movingPair()
         var ms = a.scene.raceMilliseconds + 16
         a.scene.giveItemForTesting(.timeBomb)
-        a.scene.stageKeyDown(key(PlazaKeyCode.space))
+        a.scene.stageKeyDown(key(PlazaKeyCode.z))
         let pressed = ms
         var aBlastAt: Int?, bBlastAt: Int?, aBurst = false, bBurst = false
         while ms < pressed + 3500 {
@@ -2868,7 +2886,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         let slide = PlazaRaceRunner.gatherMs(from: old, to: landing)
         let stepBound = Double(max(abs(landing.x - old.x), abs(landing.y - old.y))) / (Double(slide) / 1000) * 0.016
         a.scene.giveItemForTesting(.gather)
-        a.scene.stageKeyDown(key(PlazaKeyCode.space))
+        a.scene.stageKeyDown(key(PlazaKeyCode.z))
         let pressed = ms
         XCTAssertTrue(a.scene.rivals.isGathering("b"))
         let s = a.scene.side
@@ -2899,7 +2917,7 @@ final class PlazaRaceSceneTests: XCTestCase {
         var ms = a.scene.raceMilliseconds + 16
         XCTAssertFalse(a.scene.rivals.showsStars("b"))
         a.scene.giveItemForTesting(.slow)
-        a.scene.stageKeyDown(key(PlazaKeyCode.space))
+        a.scene.stageKeyDown(key(PlazaKeyCode.z))
         let pressed = ms
         var last: Int?
         while ms < pressed + 4400 {

@@ -365,7 +365,7 @@ extension WindowsSelftest {
 
     /// plaza.raceShot / plaza.raceKeys / plaza.raceItemShot / plaza.raceEnd: a FIXTURE team race on the real plaza window's stage (`startRaceFixtureForTesting`: no game behind it,
     /// nothing sent; every runner a FIXTURE colour block). `raceShot` draws and writes the course (CI and PC). `raceKeys` (CI only: real input) holds the four
-    /// arrows (each moves at least a tile and stops when released), then C (a tap and a 0.9 s hold), V, Space and Z with an item, and the race's own signals are
+    /// arrows (each moves at least a tile and stops when released), then C (a tap and a 0.9 s hold), V, Z with an item, Space (jump) and Z again, and the race's own signals are
     /// recorded. `raceItemShot` (CI and PC, after `raceKeys`) has a fixture rival use a time bomb on another one, so the banner and the bomb show on my screen, and
     /// writes `plaza-race-item.png`. `raceEnd` ends the race and asks whether its scene is released and the plaza has its stage back and draws. The race is ended on every way out.
     @MainActor static func plazaRaceChecks(_ r: Recorder, _ c: PlazaWindowController, _ shell: WinPlazaWindow, _ hwnd: HWND) async {
@@ -482,7 +482,7 @@ extension WindowsSelftest {
             arrowsOK = arrowsOK && ok
             arrowLog.append("\(name) \(tileText(from)) -> \(tileText(moved)), stopped \(tileText(stopped)) -> \(tileText(later)) \(ok ? "ok" : "FAIL")")
         }
-        // C, V, Space (the fixture's big log, then nothing), Z (jump) and Space (a big log again), with Fixture 1 on the tile to my right.
+        // C, V, Z (the fixture's big log, then nothing), Space (jump) and Z (a big log again), with Fixture 1 on the tile to my right.
         let me = race.runner.tile
         race.setRivals([rival(1, TilePoint(x: me.x + 1, y: me.y)), rival(2, TilePoint(x: 0, y: me.y - 10)), rival(3, TilePoint(x: 13, y: me.y - 10))])
         await pumpFor(1.5)
@@ -494,20 +494,20 @@ extension WindowsSelftest {
         await pumpFor(0.4)
         await tap(PlazaKeyCode.v)
         await pumpFor(0.4)
-        await tap(PlazaKeyCode.space)   // the big log the screenshot gave me
+        await tap(PlazaKeyCode.z)   // the big log the screenshot gave me
         await pumpFor(0.4)
-        await tap(PlazaKeyCode.space)   // no item now: nothing (Space overtook before the rework)
+        await tap(PlazaKeyCode.z)   // no item now: nothing
         await pumpFor(0.4)
-        await tap(PlazaKeyCode.z)
+        await tap(PlazaKeyCode.space)
         let jumped = race.isAirborneForTesting()   // a jump lasts 0.36 s; tap returns 0.04 s after the release
         await pumpFor(0.8)
         race.giveItemForTesting(.bigLog)
-        await tap(PlazaKeyCode.space)
+        await tap(PlazaKeyCode.z)
         await pumpFor(0.4)
         let expected: [PlazaRaceSignal.Action] = [.tackle, .tackle, .hit, .bigLog, .bigLog]
         r.add("plaza.raceKeys", arrowsOK && jumped && actions == expected && race.heldItem == nil,
               "arrows (0.3 s hold, tiles before -> after, then while stopped): " + arrowLog.joined(separator: "; ")
-              + "; Z left the ground \(jumped) (expected true); recorded actions \(actions.map(\.rawValue)) (expected \(expected.map(\.rawValue))), item left \(String(describing: race.heldItem)) (expected nil), "
+              + "; Space left the ground \(jumped) (expected true); recorded actions \(actions.map(\.rawValue)) (expected \(expected.map(\.rawValue))), item left \(String(describing: race.heldItem)) (expected nil), "
               + "Fixture 1 beside me at \(tileText(me))")
         await itemShot()
         return true

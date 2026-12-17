@@ -100,7 +100,7 @@ final class PlazaRaceRenderTests: XCTestCase {
     // MARK: the screenshot (TEAM.md)
 
     /// The picture the `TEAM.md` shows: a four-runner race in the middle of the course (960x640 at one pixel a point, sample names), drawn offscreen by
-    /// `SKRenderer` with no window. Written to `PTB_PLAZA_SHOT_OUT/screenshot-plaza-obstacle-race.png` and only then; `PTB_PLAZA_RENDER_SPRITES` gives real sprites.
+    /// `SKRenderer` with no window. Written to `PTB_PLAZA_SHOT_OUT/screenshot-plaza-obstacle-race-space-jump.png` and only then; `PTB_PLAZA_RENDER_SPRITES` gives real sprites.
     @MainActor func testWriteRaceScreenshot() async throws {
         guard let dir = ProcessInfo.processInfo.environment["PTB_PLAZA_SHOT_OUT"] else { throw XCTSkip("PTB_PLAZA_SHOT_OUT not set") }
         let sheet = try XCTUnwrap(PlatformPlaza.tileSheet(), "bundled plaza-tiles.png missing")
@@ -167,17 +167,17 @@ final class PlazaRaceRenderTests: XCTestCase {
         }
         XCTAssertEqual(scene.progressMarkers.count, 4)
         XCTAssertEqual(scene.hudPillFrames.count, 3, "three rivals' pills")
-        XCTAssertEqual(scene.hudTexts.hint, "Z 점프 · 스페이스 시한폭탄")
+        XCTAssertEqual(scene.hudTexts.hint, "스페이스 점프 · Z 시한폭탄")
         XCTAssertEqual(scene.hudTexts.banner, .used(name: names[1], color: colors[1], item: .timeBomb))
         let png = try XCTUnwrap(PlazaRenderRun.png(bgra: renderer.bytes(), width: pixels.width, height: pixels.height))
-        let url = URL(fileURLWithPath: dir).appendingPathComponent("screenshot-plaza-obstacle-race.png")
+        let url = URL(fileURLWithPath: dir).appendingPathComponent("screenshot-plaza-obstacle-race-space-jump.png")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try png.write(to: url)
         print("RACE screenshot written to \(url.path)")
     }
 
     /// The second picture `TEAM.md` shows for the race: a rival (지아) has just used a gather, and the others slide toward her leaving dust and
-    /// three afterimages (960x640, sample names, motion not reduced). Written to `PTB_PLAZA_SHOT_OUT/screenshot-plaza-race-gather.png` and only
+    /// three afterimages (960x640, sample names, motion not reduced). Written to `PTB_PLAZA_SHOT_OUT/screenshot-plaza-race-gather-space-jump.png` and only
     /// then; `PTB_PLAZA_RENDER_SPRITES` gives real sprites, a downloaded rare candy gives the boxes.
     @MainActor func testWriteRaceGatherScreenshot() async throws {
         guard let dir = ProcessInfo.processInfo.environment["PTB_PLAZA_SHOT_OUT"] else { throw XCTSkip("PTB_PLAZA_SHOT_OUT not set") }
@@ -252,7 +252,7 @@ final class PlazaRaceRenderTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(scene.ghosts.visibleCount, 3, "afterimages behind the sliders")
         XCTAssertGreaterThan(scene.dust.visibleCount, 0, "dust behind the sliders")
         let png = try XCTUnwrap(PlazaRenderRun.png(bgra: renderer.bytes(), width: pixels.width, height: pixels.height))
-        let url = URL(fileURLWithPath: dir).appendingPathComponent("screenshot-plaza-race-gather.png")
+        let url = URL(fileURLWithPath: dir).appendingPathComponent("screenshot-plaza-race-gather-space-jump.png")
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try png.write(to: url)
         print("RACE gather screenshot written to \(url.path) (seed \(shot.seed), \(scene.ghosts.visibleCount) afterimages, \(scene.dust.visibleCount) dust)")

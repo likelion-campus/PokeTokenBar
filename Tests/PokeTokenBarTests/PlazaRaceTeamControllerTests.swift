@@ -385,6 +385,7 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         let w = await world()
         try await playToTheFinal(w)
         let race = try XCTUnwrap(w.c.raceScene)
+        up += PlazaRace.finalBoardSpaceDelay   // Space is the jump key: it closes the board a second after it came up
         race.stageKeyDown(key(PlazaKeyCode.space))
         XCTAssertNil(w.c.raceScene)
         XCTAssertTrue(w.c.hud.suppressed.isEmpty)
@@ -475,7 +476,7 @@ final class PlazaRaceTeamControllerTests: XCTestCase {
         let race = try XCTUnwrap(w.c.raceScene)
         _ = await putBInFrontOfMe(w, race)
         race.giveItemForTesting(.slow)
-        race.stageKeyDown(key(PlazaKeyCode.space))
+        race.stageKeyDown(key(PlazaKeyCode.z))
         await settle()
         XCTAssertEqual(got.map(\.action), [.slow])
         let named = try XCTUnwrap(got.first?.targets)
