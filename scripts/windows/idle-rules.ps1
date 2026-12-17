@@ -186,6 +186,27 @@ function Get-CycleSplit([uint64]$ProcessCycles, [uint64[]]$ThreadCycles, [int]$S
     return @{ live = [math]::Round($live / $Seconds); gone = [math]::Round($gone / $Seconds) }
 }
 
+# The start that marks a thread-pool worker (measure-idle.ps1's -OwnExcludeStart for the visible plaza): on the GPU-less runner the Direct2D
+# device is WARP, whose rasterizer workers are ntdll thread-pool threads. They are matched by module, never by offset: the worker routine's
+# offset moves with Windows updates. Until 2026-12-15 it was ntdll.dll+0x845d0; release 2.5.655's windows-app run 49953992799 (2026-12-17,
+# a new runner image) had +0x845f0, the pinned start matched no thread, the pool's 566 M cycles/s were counted as the app's own and
+# plaza-visible-120s failed (688 M > 450 M) with the app unchanged. Only pool workers start in ntdll (every other thread starts at its own
+# routine: the exe, ucrtbase for dispatch, CRYPT32).
+$script:WarpPoolStart = 'ntdll.dll+*'
+
+# Whether a thread's start (module+offset as measure-idle.ps1 names it) matches the -OwnExcludeStart pattern (-like: '*' and '?' are wildcards).
+# No pattern excludes nothing.
+function Test-ExcludedStart([string]$Start, [string]$Exclude) {
+    return ([bool]$Exclude) -and ($Start -like $Exclude)
+}
+
+# The rows of a window split into the app's own threads and the excluded pool. $Rows: objects with a `start` property. Returns @{ own; pool }.
+function Split-OwnThreads($Rows, [string]$Exclude) {
+    $own = @(); $pool = @()
+    foreach ($r in @($Rows)) { if (Test-ExcludedStart $r.start $Exclude) { $pool += $r } else { $own += $r } }
+    return @{ own = $own; pool = $pool }
+}
+
 # The clock sources (`popoverClock`, `animationClock`) that fired in a window, as the WakeTrace lines name them. A page window standing still has
 # none: the idle gate fails any window of the Collection's log (after the fixture phase guard) and every other page that has one.
 function Get-PageClockSources($Wake) {

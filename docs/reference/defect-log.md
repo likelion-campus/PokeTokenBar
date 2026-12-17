@@ -4068,3 +4068,12 @@ Found before release by three independent read-only reviews (correctness, policy
 - **부류:** 파일 추가 여부를 `git diff --diff-filter=A` 로 셈(이름 바뀜 짝짓기에 가려짐).
 - **부류 스윕:** `scripts/` 와 `.github/` 의 `diff-filter`·`--name-only` 를 훑었다. `scripts/release.sh` 의 신규 에셋 검사가 같은 꼴이라 `--no-renames` 를 더했다. `scripts/windows/stamp-changed.ps1` 은 이미 `--no-renames` 다. 나머지 `--name-only` 는 추가 여부가 아니라 바뀐 여부만 보므로 짝짓기와 무관하다.
 - **회귀 테스트:** `scripts/tests/test_team_docs_check.py` 의 `test_recapture_under_a_new_name_counts_even_when_git_sees_a_rename` (40줄 중 한 줄만 다른 캡처를 새 이름으로 넣고 옛 것을 지움). 고치기 전에 실패하는 것을 확인했다.
+
+## 유휴 게이트가 WARP 풀 스레드를 고정 주소(`ntdll.dll+0x845d0`)로 골라, 러너 Windows 가 바뀌자 풀을 앱 몫으로 셌다 (2026-12-17, fix/idle-gate-pool-threads)
+- **증상:** 2.5.655 릴리스의 `windows-app.yml` 실행 49953992799 에서 유휴 게이트 1번 조각의 `plaza-visible-120s` 가 `idle.ownCyclesPerSec 688580401 <= 450000000`, `idle.ownCsPerMin 82164.5 <= 40000` 으로 실패해 `team-release.sh` 가 5단계에서 멈췄다. 앱은 광장 유휴 경로를 바꾸지 않았고, 프로세스 전체 값(688 M/초)은 2.5.654(679 M/초)와 같았다.
+- **직접 원인:** 게이트는 GPU 없는 러너에서 WARP 래스터라이저 풀(ntdll 스레드 풀 작업자)을 빼고 앱 스레드만 예산하는데, 풀을 시작 주소 `ntdll.dll+0x845d0` 과 문자열이 같은지로 골랐다. 새 러너 이미지의 ntdll 은 작업자 루틴이 `+0x845f0` 이라 하나도 빠지지 않았고("excluded pool threads (0)"), 풀의 566 M/초가 앱 몫이 됐다. 풀을 빼면 앱 스레드는 121 M/초·14,002 cs/분으로 한도 안이다.
+- **왜 못 걸렀나 (테스트·리뷰 공백):** 예산을 다시 정한 2026-11-16 표본과 그 뒤 모든 릴리스가 같은 Windows 이미지에서 돌아 주소가 한 번도 움직이지 않았다. `idle-rules.tests.ps1` 은 로그 줄 파싱과 사이클 나눔만 시험했고, 풀을 고르는 비교는 `measure-idle.ps1` 안에 있어 시험이 없었다. 리뷰도 OS DLL 내부 오프셋이 업데이트로 바뀐다는 점을 보지 않았다.
+- **부류:** 외부 바이너리(OS DLL)의 내부 주소·오프셋을 상수로 고정해 판정에 씀.
+- **부류 스윕:** `scripts/`·`.github/` 의 `.ps1`·`.yml`·`.py`·`.sh` 에서 `모듈+0x오프셋` 꼴 상수를 훑었다. 판정에 쓰는 것은 이 한 곳뿐이었고, 나머지는 주석과 이 문서의 기록이다.
+- **고침:** 풀을 모듈로 고른다. `idle-rules.ps1` 의 `$WarpPoolStart = 'ntdll.dll+*'` 와 `Test-ExcludedStart`(`-like`), `Split-OwnThreads` 를 `measure-idle.ps1` 과 `idle-gate.ps1` 이 쓴다. ntdll 에서 시작하는 스레드는 스레드 풀 작업자뿐이다(앱의 스레드는 exe, 디스패치는 ucrtbase, CRYPT32 에서 시작한다).
+- **회귀 테스트:** `idle-rules.tests.ps1` 에 실행 49953992799 의 실제 스레드 12개를 넣었다. 옛 고정 주소는 풀을 하나도 못 고르고 한도를 넘는 것, 새 패턴은 작업자 7개를 풀로 골라 121 M/초·14,002.5 cs/분으로 통과하는 것, 두 이미지의 주소(+0x845d0, +0x845f0)가 모두 풀이고 exe·ucrtbase·CRYPT32·빈 주소는 앱 몫인 것을 본다.

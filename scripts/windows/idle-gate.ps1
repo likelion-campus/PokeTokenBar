@@ -150,11 +150,11 @@ foreach ($mode in 'visible', 'minimized', 'closed', 'covered') {
     # what wakes the app is the shared controller (1 s focus tick, 1 s watchdog, the ditto host's 50-250 ms loop, on the Mac
     # too). Visible, nobody walking (main 5030-9922/min, 64-78 k cs/min, 0.28-0.81 G cycles/s): WARP draws on the CPU here.
     # Visible, re-derived 2026-11-16 after `idle.processCsPerMin 131897 <= 117500` failed in run 43788143040 with the app unchanged:
-    # the runner has no GPU, so WARP's rasterizer pool (nine workers, all starting at ntdll.dll+0x845d0) did 108 G of the
+    # the runner has no GPU, so WARP's rasterizer pool (nine ntdll thread-pool workers, $WarpPoolStart in idle-rules.ps1) did 108 G of the
     # 130 G cycles and 105 k of the 132 k cs/min; our threads were main 12829 cs/min + 20.6 G cycles, the plaza clock thread
     # 4757 cs/min + 1.3 G (own total 18984 cs/min, 184 M cycles/s). So the process-wide figures measure the runner's software
     # renderer, which varies 2x between identical runs (cycles/s 553, 959, 1181, 959, 1079 M; n=5 plus this run). The app is
-    # judged on its OWN threads (everything not starting at the WARP worker routine; main and clock thread are budgeted below at
+    # judged on its OWN threads (everything not starting in ntdll, where the WARP workers start; main and clock thread are budgeted below at
     # ~2x the one sample, samples to date: main 5030-12829 cs/min over n=8) and the draw/present counts, which the selftest
     # `plaza.idleVisible` judges deterministically. The pool is reported as information. The process-wide bounds stay as a
     # runaway catch only (a URLSession-style storm was 1.5-3 M cs/min, a spinning thread adds ~3 G cycles/s on its own and shows
@@ -164,7 +164,7 @@ foreach ($mode in 'visible', 'minimized', 'closed', 'covered') {
     $budgetPlaza = if ($mode -eq 'closed') { $budget } elseif ($mode -eq 'minimized' -or $mode -eq 'covered') {
         @{ MaxMainCsPerMin = 615; MaxProcessCsPerMin = 5360; MaxProcessCyclesPerSec = 10300000; MaxPrivateGrowthMB = 5; MaxHandleGrowth = 10 }
     } else {
-        @{ MaxMainCsPerMin = 26000; MaxProcessCsPerMin = 400000; MaxProcessCyclesPerSec = 4000000000; MaxOwnCsPerMin = 40000; MaxOwnCyclesPerSec = 450000000; OwnExcludeStart = 'ntdll.dll+0x845d0'; MaxPrivateGrowthMB = 5; MaxHandleGrowth = 10 }
+        @{ MaxMainCsPerMin = 26000; MaxProcessCsPerMin = 400000; MaxProcessCyclesPerSec = 4000000000; MaxOwnCsPerMin = 40000; MaxOwnCyclesPerSec = 450000000; OwnExcludeStart = $WarpPoolStart; MaxPrivateGrowthMB = 5; MaxHandleGrowth = 10 }
     }
     Measure-App $label 120 $off $budgetPlaza @('--plaza-idle-probe', $mode)
     $lines = @(Select-String -Path $logFile -Pattern 'plaza idle helper|plaza open at exit|plaza window open|plaza window: not opened' -ErrorAction SilentlyContinue | Select-Object -Last 3 | ForEach-Object { $_.Line })
