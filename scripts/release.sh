@@ -52,7 +52,7 @@ doc_check() {
     local ui_feats new_assets
     ui_feats=$(git log "$last_tag"..HEAD --format='%s' -- 'Sources/PokeTokenBar/UI/' 2>/dev/null \
                  | grep -iE '^(feat|feature)[(:]' || true)
-    new_assets=$(git diff --name-only --diff-filter=A "$last_tag"..HEAD -- 'assets/' 2>/dev/null)
+    new_assets=$(git diff --name-only --no-renames --diff-filter=A "$last_tag"..HEAD -- 'assets/' 2>/dev/null)
     if [[ -n "$ui_feats" && -z "$new_assets" ]]; then
       echo "  ✗ UI 를 바꾼 신규 기능이 있는데 assets/ 에 **새로 추가된** 파일이 없습니다:"
       echo "$ui_feats" | sed 's/^/       /'

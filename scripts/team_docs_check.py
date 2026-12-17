@@ -45,7 +45,8 @@ def feat_subjects(since, paths):
 
 
 def changed(since, diff_filter=None):
-    cmd = ["diff", "--name-only"]
+    # No rename pairing: a capture redone under a new name with only a small change (a hint line) is an added file, not a rename.
+    cmd = ["diff", "--name-only", "--no-renames"]
     if diff_filter:
         cmd.append(f"--diff-filter={diff_filter}")
     out = git(*cmd, f"{since}..HEAD", "--", "assets").splitlines()
