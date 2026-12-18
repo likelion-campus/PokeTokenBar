@@ -740,7 +740,7 @@ extension L {
     var plazaDrawToolClear: String { "모두 지우기" }
     var plazaDrawWord: String { "제시어" }
     func plazaDrawColorName(_ index: Int) -> String {
-        ["", "검정", "빨강", "주황", "노랑", "초록", "파랑", "보라", "갈색"][min(max(index, 0), 8)]
+        ["", "검정", "빨강", "주황", "노랑", "초록", "파랑", "보라", "갈색", "회색", "분홍", "살구", "흰색", "연두", "하늘", "남색", "청록"][min(max(index, 0), 16)]
     }
     // The drawing quiz while it runs. Every line is read on its own by a first-time player, so each says what to do or what happened.
     /// The board's head line. The drawer's own board names no drawer (it is me).
