@@ -171,7 +171,7 @@ final class PlazaDrawPanelTests: XCTestCase {
         XCTAssertEqual(r.strokes.value, [[10, 10], [10, 10, 20, 10], [20, 10, 20, 20]], "the up on the cell the pointer is on adds nothing")
         // the eraser is five wide and paper
         r.strokes.value = []
-        r.model.color = 0
+        r.model.tool = .eraser
         _ = r.mouse(.down, r.point(cellX: 15, y: 10))
         _ = r.mouse(.up, r.point(cellX: 15, y: 10))
         XCTAssertEqual(r.model.canvas[15, 10], 0)
@@ -201,7 +201,7 @@ final class PlazaDrawPanelTests: XCTestCase {
 
     func testLeavingTheCanvasEndsTheStrokeAndComingBackStartsANewOne() async {
         let r = Rig(viewport: wide, scale: 2, board: board())
-        r.model.width = 1
+        r.model.penWidth = 1
         _ = r.mouse(.down, r.point(cellX: 10, y: 10))
         _ = r.mouse(.moved, r.point(cellX: 20, y: 10))
         // a lost capture on Windows reports a point that is outside every frame
@@ -221,35 +221,59 @@ final class PlazaDrawPanelTests: XCTestCase {
         XCTAssertEqual(r.strokes.value, [[5, 5], [80, 60]])
     }
 
-    func testToolClicksChangeTheModel() async throws {
-        let r = Rig(viewport: wide, scale: 2, board: board())
-        var cleared = 0
-        r.panel.onClear = { cleared += 1 }
-        let items = try XCTUnwrap(r.host.drawings[.drawBoard]).accessibility
-        func click(_ label: String) throws {
+    /// Clicks the accessibility item with `label` through the panel's own hit test, as the HUD would.
+    private func clicker(_ r: Rig) -> (String) throws -> Void {
+        { label in
+            let items = try XCTUnwrap(r.host.drawings[.drawBoard]).accessibility
             let item = try XCTUnwrap(items.first { $0.label == label }, label)
             let hit = try XCTUnwrap(r.panel.hit(CGPoint(x: item.frame.midX, y: item.frame.midY)), label)
             XCTAssertEqual(hit, item.action, label)
             r.panel.clicked(hit)
         }
-        let l = L(.ko)
+    }
+
+    func testToolClicksChangeTheModel() async throws {
+        let r = Rig(viewport: wide, scale: 2, board: board())
+        var cleared = 0
+        r.panel.onClear = { cleared += 1 }
+        let click = clicker(r), l = L(.ko)
+        XCTAssertEqual(r.model.tool, .pen)
         try click(l.plazaDrawColorName(5))
         XCTAssertEqual(r.model.color, 5)
-        try click(l.plazaDrawToolThinPen)
-        XCTAssertEqual(r.model.width, 1)
-        try click(l.plazaDrawToolThickPen)
-        XCTAssertEqual(r.model.width, 3)
+        try click(l.plazaDrawSizeSmall)
+        XCTAssertEqual(r.model.penWidth, 1)
+        try click(l.plazaDrawSizeLarge)
+        XCTAssertEqual(r.model.penWidth, 5)
+        XCTAssertEqual(r.model.eraserWidth, 5, "a size click changes only the current tool's width")
         try click(l.plazaDrawToolEraser)
-        XCTAssertEqual(r.model.color, 0)
-        try click(l.plazaDrawToolThinPen)
-        XCTAssertEqual(r.model.color, 5, "a pen again: back to the colour it had")
-        XCTAssertEqual(r.model.width, 1)
+        XCTAssertEqual(r.model.tool, .eraser)
+        try click(l.plazaDrawSizeLarge)
+        XCTAssertEqual(r.model.eraserWidth, 9)
+        try click(l.plazaDrawSizeSmall)
+        XCTAssertEqual(r.model.eraserWidth, 3)
+        XCTAssertEqual(r.model.penWidth, 5)
+        try click(l.plazaDrawColorName(6))
+        XCTAssertEqual(r.model.tool, .pen, "a colour click turns the eraser back into the pen")
+        XCTAssertEqual(r.model.color, 6)
+        XCTAssertEqual(r.model.penWidth, 5, "the pen's width is remembered")
+        XCTAssertEqual(r.model.eraserWidth, 3, "and the eraser's")
+        try click(l.plazaDrawToolFill)
+        XCTAssertEqual(r.model.tool, .fill)
+        try click(l.plazaDrawColorName(9))
+        XCTAssertEqual(r.model.tool, .fill, "a colour click keeps the fill")
+        XCTAssertEqual(r.model.color, 9)
+        try click(l.plazaDrawSizeSmall)
+        XCTAssertEqual(r.model.penWidth, 5, "a size click while filling changes nothing")
+        XCTAssertEqual(r.model.eraserWidth, 3)
+        try click(l.plazaDrawToolPen)
+        XCTAssertEqual(r.model.tool, .pen)
         XCTAssertEqual(cleared, 0)
         r.model.canvas.stroke(points: [3, 3, 9, 9], color: 2, width: 3)
         try click(l.plazaDrawToolClear)
         XCTAssertEqual(r.model.canvas, PlazaDrawCanvas())
         XCTAssertEqual(cleared, 1)
-        XCTAssertEqual(items.filter { $0.role == .button }.count, 12, "eight colours and four tools")
+        let items = try XCTUnwrap(r.host.drawings[.drawBoard]).accessibility
+        XCTAssertEqual(items.filter { $0.role == .button }.count, 16 + 3 + 3 + 1, "sixteen colours, three tools, three sizes and the clear button")
         // a click through the HUD (a press and a release on the same hit) reaches the panel's click handler
         var actions: [PlazaPanelHit] = []
         r.hud.onAction = { _, hit in actions.append(hit) }
@@ -258,6 +282,105 @@ final class PlazaDrawPanelTests: XCTestCase {
         _ = r.mouse(.down, at)
         _ = r.mouse(.up, at)
         XCTAssertEqual(actions, [PlazaPanelHit(action: "color", index: 3)])
+    }
+
+    func testTheSelectedMarksFollowTheToolAndTheSizes() async throws {
+        let r = Rig(viewport: wide, scale: 2, board: board())
+        func selected() -> [String] { r.panel.layout(in: wide, scale: 2, text: PlatformPlaza.graphics.text).buttons.filter(\.selected).map(\.label) }
+        let l = L(.ko), click = clicker(r)
+        XCTAssertEqual(Set(selected()), [l.plazaDrawToolPen, l.plazaDrawSizeMedium])
+        try click(l.plazaDrawToolEraser)
+        XCTAssertEqual(Set(selected()), [l.plazaDrawToolEraser, l.plazaDrawSizeMedium], "the eraser's own width: 5 is the middle one")
+        try click(l.plazaDrawSizeLarge)
+        XCTAssertEqual(Set(selected()), [l.plazaDrawToolEraser, l.plazaDrawSizeLarge])
+        try click(l.plazaDrawToolFill)
+        XCTAssertEqual(selected(), [l.plazaDrawToolFill], "no size is marked while filling")
+        let sizes = r.panel.layout(in: wide, scale: 2, text: PlatformPlaza.graphics.text).buttons.filter(\.dimmed).map(\.label)
+        XCTAssertEqual(Set(sizes), [l.plazaDrawSizeSmall, l.plazaDrawSizeMedium, l.plazaDrawSizeLarge])
+    }
+
+    func testTheEraserDrawsPaperAtItsOwnWidth() async {
+        let r = Rig(viewport: wide, scale: 2, board: board())
+        r.model.canvas.fill(x: 0, y: 0, color: 3)
+        r.model.tool = .eraser
+        r.model.eraserWidth = 9
+        _ = r.mouse(.down, r.point(cellX: 40, y: 30))
+        _ = r.mouse(.up, r.point(cellX: 40, y: 30))
+        var cleared = 0
+        for y in 0..<PlazaDrawCanvas.height { for x in 0..<PlazaDrawCanvas.width where r.model.canvas[x, y] == 0 { cleared += 1 } }
+        XCTAssertEqual(cleared, 81, "a 9x9 block")
+        XCTAssertEqual(r.model.canvas[36, 26], 0)
+        XCTAssertEqual(r.model.canvas[44, 34], 0)
+        XCTAssertEqual(r.model.canvas[45, 30], 3)
+    }
+
+    func testAFillPressFillsOnceAndReports() async {
+        let r = Rig(viewport: wide, scale: 2, board: board())
+        var fills = 0
+        r.panel.onFill = { fills += 1 }
+        r.model.tool = .fill
+        r.model.color = 7
+        XCTAssertTrue(r.mouse(.down, r.point(cellX: 10, y: 10)))
+        XCTAssertEqual(fills, 1)
+        XCTAssertEqual(r.model.canvas, { var c = PlazaDrawCanvas(); c.fill(x: 0, y: 0, color: 7); return c }())
+        XCTAssertEqual(r.model.canvas[95, 63], 7)
+        _ = r.mouse(.moved, r.point(cellX: 30, y: 30))
+        _ = r.mouse(.up, r.point(cellX: 30, y: 30))
+        XCTAssertEqual(fills, 1, "a drag and the release add nothing")
+        XCTAssertEqual(r.strokes.value, [], "and no stroke goes out")
+        _ = r.mouse(.down, r.point(cellX: 50, y: 50))
+        XCTAssertEqual(fills, 1, "the same region in the same colour changes nothing")
+        r.model.color = 8
+        _ = r.mouse(.down, r.point(cellX: 50, y: 50))
+        XCTAssertEqual(fills, 2)
+        XCTAssertEqual(r.model.canvas[0, 0], 8)
+    }
+
+    func testAFillPressDoesNothingWhenTheBoardDoesNotLetMeDraw() async {
+        for b in [board(canDraw: false), board(cover: "민수님이 제시어를 정하고 있어요")] {
+            let r = Rig(viewport: wide, scale: 2, board: b)
+            var fills = 0
+            r.panel.onFill = { fills += 1 }
+            r.model.tool = .fill
+            _ = r.mouse(.down, r.point(cellX: 10, y: 10))
+            XCTAssertEqual(fills, 0)
+            XCTAssertEqual(r.model.canvas, PlazaDrawCanvas())
+        }
+    }
+
+    func testTheSixteenSwatchesSitInTwoColumnsRightOfTheCanvas() async throws {
+        for (viewport, scale) in [(narrow, CGFloat(1)), (narrow, 2), (wide, 2)] {
+            let r = Rig(viewport: viewport, scale: scale, board: board())
+            let l = L(.ko), tag = "\(viewport) @\(scale)"
+            let items = try XCTUnwrap(r.host.drawings[.drawBoard]).accessibility
+            let swatches = (1...16).map { i in (i, items.first { $0.label == l.plazaDrawColorName(i) }) }
+            XCTAssertEqual(swatches.compactMap(\.1).count, 16, tag)
+            let canvas = r.canvasFrame
+            for (i, item) in swatches {
+                let f = try XCTUnwrap(item, tag).frame
+                XCTAssertGreaterThanOrEqual(f.minX, canvas.maxX, "\(tag): \(i) right of the canvas")
+                XCTAssertGreaterThan(f.width, 0, tag)
+                let col = (i - 1) / 8, row = (i - 1) % 8
+                let first = try XCTUnwrap(swatches[0].1, tag).frame
+                XCTAssertEqual(f.minX, first.minX + CGFloat(col) * (first.width + PlazaDrawPanel.swatchGap), accuracy: 0.001, "\(tag): column of \(i)")
+                XCTAssertEqual(f.minY, first.minY + CGFloat(row) * (first.height + PlazaDrawPanel.swatchGap), accuracy: 0.001, "\(tag): row of \(i)")
+                let at = CGPoint(x: r.frame.minX + f.midX, y: r.frame.minY + f.midY)
+                var hits: [PlazaPanelHit] = []
+                r.hud.onAction = { _, hit in hits.append(hit) }
+                _ = r.mouse(.down, at); _ = r.mouse(.up, at)
+                XCTAssertEqual(hits, [PlazaPanelHit(action: "color", index: i)], "\(tag): click \(i)")
+            }
+            XCTAssertEqual(try XCTUnwrap(swatches[0].1, tag).frame.minY, canvas.minY, accuracy: 0.001, "\(tag): top-aligned with the canvas")
+            XCTAssertLessThanOrEqual(try XCTUnwrap(swatches[7].1, tag).frame.maxY, canvas.maxY + 0.001, tag)
+        }
+    }
+
+    func testAGuessersPanelIsAsWideAsTheDrawers() async {
+        for viewport in [narrow, wide] {
+            let drawer = Rig(viewport: viewport, scale: 2, board: board())
+            let guesser = Rig(viewport: viewport, scale: 2, board: board(foot: .lines(["민수님이 그리는 중"])))
+            XCTAssertEqual(drawer.frame.width, guesser.frame.width, "\(viewport)")
+        }
     }
 
     func testToolsDoNothingWhenTheBoardDoesNotLetMeDraw() async {
@@ -343,9 +466,9 @@ final class PlazaDrawPanelTests: XCTestCase {
                 for id in [PlazaPanelID.chatLog, .minimap, .clock, .shortcuts, .backgroundToggle, .nameColorPicker, .pills] {
                     XCTAssertFalse(PlazaTestGeometry.overlaps(mine, try XCTUnwrap(frames[id], "\(tag) \(id)")), "\(tag): \(id) is clear \(mine) \(frames[id]!)")
                 }
-                // every tool and the canvas are inside the panel, and no tool is under 14 points tall
+                // every tool and the canvas are inside the panel, and no tool button is under 14 points tall (the swatches shrink with the canvas)
                 let items = try XCTUnwrap(r.host.drawings[.drawBoard], tag).accessibility
-                for item in items where item.role == .button { XCTAssertGreaterThanOrEqual(item.frame.height, 14, tag) }
+                for item in items where item.role == .button && item.action?.action != "color" { XCTAssertGreaterThanOrEqual(item.frame.height, 14, tag) }
                 for item in items { XCTAssertTrue(PlazaTestGeometry.inside(item.frame, CGRect(origin: .zero, size: mine.size)), "\(tag): \(item.label) inside the panel") }
             }
         }

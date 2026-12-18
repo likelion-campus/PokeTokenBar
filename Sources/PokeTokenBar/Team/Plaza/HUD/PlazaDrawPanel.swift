@@ -24,10 +24,14 @@ struct PlazaDrawBoard: Equatable {
     /// nil hides the panel.
     var board: PlazaDrawBoard?
     var canvas = PlazaDrawCanvas()
-    /// 1...8, or 0 for the eraser.
+    enum Tool: Equatable { case pen, eraser, fill }
+    var tool: Tool = .pen
+    /// 1...16: always a pen colour; the eraser draws paper whatever it is. The fill pours it.
     var color = 1
-    /// 1 or 3; the eraser draws 5 wide.
-    var width = 3
+    /// One of `PlazaDrawCanvas.penWidths`.
+    var penWidth = 3
+    /// One of `PlazaDrawCanvas.eraserWidths`.
+    var eraserWidth = 5
 }
 
 /// The drawing quiz's panel: a head line (turn, drawer, time), the canvas, and under it the drawer's tools or a guesser's lines. It sits under the
@@ -42,6 +46,8 @@ struct PlazaDrawBoard: Equatable {
     /// A stroke the user just drew on this machine, already applied to `model.canvas`: canvas points, colour, width.
     var onStroke: ((_ points: [Int], _ color: Int, _ width: Int) -> Void)?
     var onClear: (() -> Void)?
+    /// A fill the user just made on this machine, already applied to `model.canvas` (called only when it changed a cell).
+    var onFill: (() -> Void)?
     /// A stroke ended (the button came up, the board stopped taking strokes, or `cancelStroke`): what was held back can go out.
     /// The pen leaving the canvas does not call it (the held points go at the next flush or when the stroke ends).
     var onStrokeEnd: (() -> Void)?
@@ -67,14 +73,14 @@ struct PlazaDrawBoard: Equatable {
     init(model: PlazaDrawModel, neighbours: @escaping (CGSize, CGFloat) -> [PlazaPanelID: CGRect]) {
         self.model = model
         neighbourFrames = neighbours
-        observer = PlazaChangeObserver(track: { _ = model.board; _ = model.canvas; _ = model.color; _ = model.width },
+        observer = PlazaChangeObserver(track: { _ = model.board; _ = model.canvas; _ = model.tool; _ = model.color; _ = model.penWidth; _ = model.eraserWidth },
                                        changed: { [weak self] in self?.modelChanged() })
     }
 
     // MARK: change reports
 
-    private struct Look: Equatable { let board: PlazaDrawBoard?, color: Int, width: Int }
-    private var look: Look { Look(board: model.board, color: model.color, width: model.width) }
+    private struct Look: Equatable { let board: PlazaDrawBoard?, tool: PlazaDrawModel.Tool, color: Int, penWidth: Int, eraserWidth: Int }
+    private var look: Look { Look(board: model.board, tool: model.tool, color: model.color, penWidth: model.penWidth, eraserWidth: model.eraserWidth) }
     private var reported: Look?
     private var lastReport: ContinuousClock.Instant?
     private var trailing: Task<Void, Never>?
@@ -127,6 +133,8 @@ struct PlazaDrawBoard: Equatable {
         let line: PlazaTextLine
         let frame: CGRect
         let selected: Bool
+        /// Drawn at the disabled alpha and does nothing (a size button while the fill tool is chosen).
+        let dimmed: Bool
     }
 
     struct Placed {
@@ -150,14 +158,15 @@ struct PlazaDrawBoard: Equatable {
         let lines: [(line: PlazaTextLine, text: String, frame: CGRect)]
     }
 
-    private struct Key: Equatable { let viewport: CGSize, scale: CGFloat, board: PlazaDrawBoard?, color: Int, width: Int, engine: String, around: [PlazaPanelID: CGRect] }
+    private struct Key: Equatable { let viewport: CGSize, scale: CGFloat, board: PlazaDrawBoard?, tool: PlazaDrawModel.Tool, color: Int, penWidth: Int, eraserWidth: Int, engine: String, around: [PlazaPanelID: CGRect] }
     private var laidOut: (key: Key, placed: Placed)?
     /// The layout of the last `size` or `render`: what `hit` and `cell(at:)` read.
     private var placed: Placed? { laidOut?.placed }
 
     func layout(in viewport: CGSize, scale: CGFloat, text: any PlazaTextEngine) -> Placed {
         let around = neighbourFrames(viewport, scale)
-        let key = Key(viewport: viewport, scale: scale, board: model.board, color: model.color, width: model.width,
+        let key = Key(viewport: viewport, scale: scale, board: model.board, tool: model.tool, color: model.color,
+                      penWidth: model.penWidth, eraserWidth: model.eraserWidth,
                       engine: String(describing: type(of: text)), around: around)
         if let laidOut, laidOut.key == key { return laidOut.placed }
         let made = build(viewport: viewport, scale: scale, text: text, around: around)
@@ -180,26 +189,29 @@ struct PlazaDrawBoard: Equatable {
         let time = text.line(board.time, font: font)
         let buttonH = lineH + 2 * Self.buttonPadding.height
 
+        struct B { let hit: PlazaPanelHit; let label: String; let line: PlazaTextLine; let selected: Bool; let dimmed: Bool }
+        func b(_ action: String, _ index: Int?, _ label: String, selected: Bool = false, dimmed: Bool = false) -> B {
+            B(hit: PlazaPanelHit(action: action, index: index), label: label, line: text.line(label, font: font), selected: selected, dimmed: dimmed)
+        }
+        let tool = model.tool
+        let currentWidth = tool == .eraser ? model.eraserWidth : model.penWidth
+        let currentWidths = tool == .eraser ? PlazaDrawCanvas.eraserWidths : PlazaDrawCanvas.penWidths
+        let sizeLabels = [l.plazaDrawSizeSmall, l.plazaDrawSizeMedium, l.plazaDrawSizeLarge]
+        let tools = [b("pen", nil, l.plazaDrawToolPen, selected: tool == .pen), b("erase", nil, l.plazaDrawToolEraser, selected: tool == .eraser),
+                     b("fill", nil, l.plazaDrawToolFill, selected: tool == .fill)]
+        let sizes = sizeLabels.indices.map { b("size", $0, sizeLabels[$0], selected: tool != .fill && currentWidths[$0] == currentWidth, dimmed: tool == .fill) }
+        let clearButton = [b("clear", nil, l.plazaDrawToolClear)]
+        func buttonWidth(_ x: B) -> CGFloat { PlazaPanelStyle.pixelUp(x.line.width, scale: scale) + 2 * Self.buttonPadding.width }
+        func rowWidth(_ items: [B]) -> CGFloat { items.map(buttonWidth).reduce(0, +) + CGFloat(max(0, items.count - 1)) * Self.buttonGap }
+
         var word: (PlazaTextLine, String)?
-        var toolButtons: [(hit: PlazaPanelHit, label: String, line: PlazaTextLine, selected: Bool)] = []
-        let swatchesWidth = CGFloat(PlazaDraw.palette.count - 1) * Self.swatch + CGFloat(PlazaDraw.palette.count - 2) * Self.swatchGap
         if case .tools(let w) = board.foot {
             let shown = "\(l.plazaDrawWord) \(w)"
             word = (text.line(shown, font: font), shown)
-            let pen = model.color != 0
-            toolButtons = [
-                (PlazaPanelHit(action: "width", index: 1), l.plazaDrawToolThinPen, text.line(l.plazaDrawToolThinPen, font: font), pen && model.width == 1),
-                (PlazaPanelHit(action: "width", index: 3), l.plazaDrawToolThickPen, text.line(l.plazaDrawToolThickPen, font: font), pen && model.width == 3),
-                (PlazaPanelHit(action: "erase", index: nil), l.plazaDrawToolEraser, text.line(l.plazaDrawToolEraser, font: font), !pen),
-                (PlazaPanelHit(action: "clear", index: nil), l.plazaDrawToolClear, text.line(l.plazaDrawToolClear, font: font), false),
-            ]
         }
-        let buttonWidths = toolButtons.map { PlazaPanelStyle.pixelUp($0.line.width, scale: scale) + 2 * Self.buttonPadding.width }
-        let buttonsRow = buttonWidths.reduce(0, +) + CGFloat(max(0, buttonWidths.count - 1)) * Self.buttonGap
-        // The panel is as wide for a guesser as for the drawer (the tools' row), so it does not change shape between turns.
-        let labels = [l.plazaDrawToolThinPen, l.plazaDrawToolThickPen, l.plazaDrawToolEraser, l.plazaDrawToolClear]
-        let toolsRow = labels.map { PlazaPanelStyle.pixelUp(text.line($0, font: font).width, scale: scale) + 2 * Self.buttonPadding.width }.reduce(0, +)
-            + CGFloat(labels.count - 1) * Self.buttonGap
+        // The panel is as wide for a guesser as for the drawer (the tools' rows), so it does not change shape between turns.
+        let wordRef = width(text.line("\(l.plazaDrawWord) \(l.plazaDrawWordSample)", font: font))
+        let colors = PlazaDraw.palette.count - 1, rows = colors / 2
 
         /// The board's texts break at spaces only (`PlazaTableArt.wordLines`): the engines' own `wrappedLines` also break between a
         /// number and the Korean after it ("… 20" and then "초" alone), which the stub engine of the tests does not do.
@@ -210,14 +222,23 @@ struct PlazaDrawBoard: Equatable {
             guard case .lines(let strings) = board.foot else { return [] }
             return strings.flatMap { s in wordLines(s, inner).map { ($0, s) } }
         }
-        /// The tools: the word and the swatches in one row, the buttons in the next; the guesser's lines otherwise.
-        func footHeight(_ inner: CGFloat) -> CGFloat {
-            if word != nil { return max(lineH, Self.swatch) + gap + buttonH }
-            let n = footLines(inner).count
-            return n == 0 ? 0 : CGFloat(n) * lineH + CGFloat(n - 1) * 2
-        }
         func canvasSize(_ n: Int) -> CGSize { CGSize(width: CGFloat(PlazaDrawCanvas.width * n) / scale, height: CGFloat(PlazaDrawCanvas.height * n) / scale) }
-        func innerWidth(_ n: Int) -> CGFloat { max(canvasSize(n).width, toolsRow) }
+        /// The colour strip: two columns of eight beside the canvas, no taller than it.
+        func swatchSide(_ n: Int) -> CGFloat {
+            min(Self.swatch, ((canvasSize(n).height - CGFloat(rows - 1) * Self.swatchGap) * scale / CGFloat(rows)).rounded(.down) / scale)
+        }
+        func bodyWidth(_ n: Int) -> CGFloat { canvasSize(n).width + clear + 2 * swatchSide(n) + Self.swatchGap }
+        func innerWidth(_ n: Int) -> CGFloat {
+            max(bodyWidth(n), wordRef + 2 * clear + rowWidth(sizes), rowWidth(tools) + 2 * clear + rowWidth(clearButton))
+        }
+        /// The drawer's: two rows of buttons (the word and the sizes, the tools and the clear button). A guesser's lines take at least as much, so
+        /// the panel and its canvas keep their size from one turn to the next.
+        let toolsFoot = 2 * buttonH + gap
+        func footHeight(_ inner: CGFloat) -> CGFloat {
+            if word != nil { return toolsFoot }
+            let n = footLines(inner).count
+            return n == 0 ? 0 : max(toolsFoot, CGFloat(n) * lineH + CGFloat(n - 1) * 2)
+        }
         func panelSize(_ n: Int) -> CGSize {
             let inner = innerWidth(n), foot = footHeight(inner)
             return CGSize(width: PlazaPanelStyle.pixelUp(2 * pad + inner, scale: scale),
@@ -268,7 +289,7 @@ struct PlazaDrawBoard: Equatable {
         y += lineH + gap
         // On whole device pixels in the window, so the cells are even.
         let canvasY = PlazaPanelStyle.pixel(at.y + y, scale: scale) - at.y
-        let canvas = CGRect(x: PlazaPanelStyle.pixel(at.x + centered(canvasW.width, in: inner), scale: scale) - at.x, y: canvasY, width: canvasW.width, height: canvasW.height)
+        let canvas = CGRect(x: PlazaPanelStyle.pixel(at.x + centered(bodyWidth(n), in: inner), scale: scale) - at.x, y: canvasY, width: canvasW.width, height: canvasW.height)
         y = canvas.maxY + gap
 
         var cover: [(PlazaTextLine, String, CGRect)] = []
@@ -287,24 +308,29 @@ struct PlazaDrawBoard: Equatable {
         var swatches: [(Int, CGRect)] = []
         var buttons: [Button] = []
         var lines: [(PlazaTextLine, String, CGRect)] = []
-        if let word {
-            // The word at the left (cut short of the swatches when it is long), the swatches at the right.
-            let rowH = max(lineH, Self.swatch)
-            var wordLine = word.0
-            let wordRoom = inner - swatchesWidth - 2 * clear
-            if width(wordLine) > wordRoom { wordLine = text.truncated(wordLine, width: max(0, wordRoom), ellipsis: text.line("…", font: font)) ?? wordLine }
-            wordPlaced = (wordLine, word.1, CGRect(x: pad, y: y + (rowH - lineH) / 2, width: width(wordLine), height: lineH))
-            var x = pad + inner - swatchesWidth
-            for i in 1..<PlazaDraw.palette.count {
-                swatches.append((i, CGRect(x: x, y: y + (rowH - Self.swatch) / 2, width: Self.swatch, height: Self.swatch)))
-                x += Self.swatch + Self.swatchGap
-            }
-            y += rowH + gap
-            var bx = centered(buttonsRow, in: inner)
-            for (b, w) in zip(toolButtons, buttonWidths) {
-                buttons.append(Button(hit: b.hit, label: b.label, line: b.line, frame: CGRect(x: bx, y: y, width: w, height: buttonH), selected: b.selected))
+        func lay(_ items: [B], x: CGFloat, y: CGFloat) {
+            var bx = x
+            for it in items {
+                let w = buttonWidth(it)
+                buttons.append(Button(hit: it.hit, label: it.label, line: it.line, frame: CGRect(x: bx, y: y, width: w, height: buttonH), selected: it.selected, dimmed: it.dimmed))
                 bx += w + Self.buttonGap
             }
+        }
+        if let word {
+            let side = swatchSide(n), sx = canvas.maxX + clear
+            for i in 1...colors {
+                let col = (i - 1) / rows, row = (i - 1) % rows
+                swatches.append((i, CGRect(x: sx + CGFloat(col) * (side + Self.swatchGap), y: canvas.minY + CGFloat(row) * (side + Self.swatchGap), width: side, height: side)))
+            }
+            // Row 1: the word at the left (cut short of the sizes), the sizes at the right. Row 2: the tools at the left, the clear button at the right.
+            var wordLine = word.0
+            let wordRoom = inner - rowWidth(sizes) - 2 * clear
+            if width(wordLine) > wordRoom { wordLine = text.truncated(wordLine, width: max(0, wordRoom), ellipsis: text.line("…", font: font)) ?? wordLine }
+            wordPlaced = (wordLine, word.1, CGRect(x: pad, y: y + (buttonH - lineH) / 2, width: width(wordLine), height: lineH))
+            lay(sizes, x: pad + inner - rowWidth(sizes), y: y)
+            y += buttonH + gap
+            lay(tools, x: pad, y: y)
+            lay(clearButton, x: pad + inner - rowWidth(clearButton), y: y)
         } else {
             for (line, s) in footLines(inner) {
                 let w = width(line)
@@ -335,7 +361,7 @@ struct PlazaDrawBoard: Equatable {
         let l = L(.ko)
 
         // The plate and everything on it but the canvas changes with the board and the tools only, not with every stroke.
-        let key = "\(p.size) \(scale) \(String(describing: type(of: text))) \(board) \(model.color) \(model.width) \(p.canvas) \(p.buttons.map(\.frame))"
+        let key = "\(p.size) \(scale) \(String(describing: type(of: text))) \(board) \(model.tool) \(model.color) \(model.penWidth) \(model.eraserWidth) \(p.canvas) \(p.buttons.map(\.frame))"
         if plate.key != key {
             plate = (key, space.image(scale: scale, graphics: graphics) { canvas in
                 let all = space.canvas(CGRect(origin: .zero, size: p.size))
@@ -358,7 +384,7 @@ struct PlazaDrawBoard: Equatable {
                 for s in p.swatches {
                     let c = PlazaDraw.palette[s.index]
                     let r = space.canvas(s.frame)
-                    if model.color == s.index {
+                    if model.color == s.index, model.tool != .eraser {
                         canvas.setFillColor(.white)
                         canvas.fill(r.insetBy(dx: -2, dy: -2))
                     }
@@ -368,6 +394,9 @@ struct PlazaDrawBoard: Equatable {
                     canvas.fill(r)
                 }
                 for b in p.buttons {
+                    canvas.saveState()
+                    if b.dimmed { canvas.setAlpha(0.45) }
+                    defer { canvas.restoreState() }
                     let r = space.canvas(b.frame)
                     canvas.setFillColor(b.selected ? PlazaColor(hex: 0x2D7F87) : PlazaColor(hex: 0x14393D))
                     canvas.fillRoundedRect(r, radius: 5)
@@ -401,7 +430,7 @@ struct PlazaDrawBoard: Equatable {
             items.append(PlazaAccessibilityItem(frame: s.frame, role: .button, label: l.plazaDrawColorName(s.index),
                                                 action: PlazaPanelHit(action: "color", index: s.index), isEnabled: board.canDraw))
         }
-        for b in p.buttons { items.append(PlazaAccessibilityItem(frame: b.frame, role: .button, label: b.label, action: b.hit, isEnabled: board.canDraw)) }
+        for b in p.buttons { items.append(PlazaAccessibilityItem(frame: b.frame, role: .button, label: b.label, action: b.hit, isEnabled: board.canDraw && !b.dimmed)) }
         for line in p.lines { items.append(PlazaAccessibilityItem(frame: line.frame, role: .staticText, label: line.text)) }
         return PlazaPanelDrawing(layers: layers, accessibility: items)
     }
@@ -420,21 +449,23 @@ struct PlazaDrawBoard: Equatable {
 
     /// A click the HUD reported on this panel (`PlazaWindowController.panelClicked` passes every `.drawBoard` hit here). The tools act only while the
     /// board lets me draw.
-    private var penColor = 1
     func clicked(_ hit: PlazaPanelHit) {
         guard model.board?.canDraw == true else { return }
         switch hit.action {
         case "color":
             guard let i = hit.index, (1..<PlazaDrawCanvas.colorCount).contains(i) else { return }
             model.color = i
-            penColor = i
-        case "width":
-            guard let i = hit.index, i == 1 || i == 3 else { return }
-            if model.color == 0 { model.color = penColor }
-            model.width = i
-        case "erase":
-            if model.color != 0 { penColor = model.color }
-            model.color = 0
+            if model.tool == .eraser { model.tool = .pen }
+        case "pen": model.tool = .pen
+        case "erase": model.tool = .eraser
+        case "fill": model.tool = .fill
+        case "size":
+            guard let i = hit.index, (0..<3).contains(i) else { return }
+            switch model.tool {
+            case .pen: model.penWidth = PlazaDrawCanvas.penWidths[i]
+            case .eraser: model.eraserWidth = PlazaDrawCanvas.eraserWidths[i]
+            case .fill: break
+            }
         case "clear":
             model.canvas.clear()
             onClear?()
@@ -475,6 +506,11 @@ struct PlazaDrawBoard: Equatable {
     func scrollerMouse(_ phase: PlazaScrollerPhase, at point: CGPoint) {
         // Without the right to draw, or under a cover, nothing is drawn and no stroke goes on.
         guard let board = model.board, board.canDraw, board.cover == nil else { endStroke(); return }
+        if model.tool == .fill {
+            // A fill is one press: drags and the release draw nothing.
+            if phase == .down, let c = cell(at: point), model.canvas.fill(x: c.x, y: c.y, color: model.color) { onFill?() }
+            return
+        }
         switch phase {
         case .down:
             isPressed = true
@@ -494,7 +530,12 @@ struct PlazaDrawBoard: Equatable {
         if let last, last == cell { return }
         let points = last.map { [$0.x, $0.y, cell.x, cell.y] } ?? [cell.x, cell.y]
         last = cell
-        let color = model.color, width = color == 0 ? 5 : model.width
+        let color: Int, width: Int
+        switch model.tool {
+        case .pen: (color, width) = (model.color, model.penWidth)
+        case .eraser: (color, width) = (0, model.eraserWidth)
+        case .fill: return
+        }
         guard model.canvas.stroke(points: points, color: color, width: width) else { return }
         onStroke?(points, color, width)
     }

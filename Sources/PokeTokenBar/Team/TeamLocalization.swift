@@ -734,11 +734,16 @@ extension L {
     var plazaGameButtonLeave: String { "N 빠지기" }
     var plazaGameButtonStart: String { "M 바로 시작" }
     // The drawing quiz panel: its tool buttons, the word's label and the pen colours' names (VoiceOver reads them).
-    var plazaDrawToolThinPen: String { "가는 펜" }
-    var plazaDrawToolThickPen: String { "굵은 펜" }
+    var plazaDrawToolPen: String { "펜" }
     var plazaDrawToolEraser: String { "지우개" }
+    var plazaDrawToolFill: String { "채우기" }
     var plazaDrawToolClear: String { "모두 지우기" }
+    var plazaDrawSizeSmall: String { "작게" }
+    var plazaDrawSizeMedium: String { "중간" }
+    var plazaDrawSizeLarge: String { "크게" }
     var plazaDrawWord: String { "제시어" }
+    /// A word of typical length: the panel is as wide for a guesser as for the drawer, who sees "제시어 <word>".
+    var plazaDrawWordSample: String { "가나다라" }
     func plazaDrawColorName(_ index: Int) -> String {
         ["", "검정", "빨강", "주황", "노랑", "초록", "파랑", "보라", "갈색", "회색", "분홍", "살구", "흰색", "연두", "하늘", "남색", "청록"][min(max(index, 0), 16)]
     }

@@ -3504,8 +3504,10 @@ extension PlazaWindowController {
     /// A new turn (or no quiz at all): a blank canvas, the tools as a turn starts (black, thick), nothing held, both counters at 0.
     private func resetDrawCanvas(to key: DrawQuiz.Key?, now: Date) {
         if drawModel.canvas != PlazaDrawCanvas() { drawModel.canvas = PlazaDrawCanvas() }
+        if drawModel.tool != .pen { drawModel.tool = .pen }
         if drawModel.color != 1 { drawModel.color = 1 }
-        if drawModel.width != 3 { drawModel.width = 3 }
+        if drawModel.penWidth != 3 { drawModel.penWidth = 3 }
+        if drawModel.eraserWidth != 5 { drawModel.eraserWidth = 5 }
         quiz.canvasKey = key
         quiz.receivedSeq = 0
         quiz.sentSeq = 0

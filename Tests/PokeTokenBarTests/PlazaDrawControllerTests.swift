@@ -698,14 +698,18 @@ final class PlazaDrawControllerTests: XCTestCase {
         let w = await world()
         await myDrawing(w)
         w.c.drawModel.canvas.stroke(points: [5, 5, 40, 5], color: 4, width: 3)
+        w.c.drawModel.tool = .fill
         w.c.drawModel.color = 4
-        w.c.drawModel.width = 1
+        w.c.drawModel.penWidth = 1
+        w.c.drawModel.eraserWidth = 9
         w.c.showChat(memberID: w.b.id, text: word)
         await sync(w)
         XCTAssertEqual(w.c.gameState?.draw?.turn, 1)
         XCTAssertEqual(w.c.drawCanvas, PlazaDrawCanvas())
         XCTAssertEqual(w.c.drawModel.color, 1)
-        XCTAssertEqual(w.c.drawModel.width, 3)
+        XCTAssertEqual(w.c.drawModel.tool, .pen)
+        XCTAssertEqual(w.c.drawModel.penWidth, 3)
+        XCTAssertEqual(w.c.drawModel.eraserWidth, 5)
     }
 
     // MARK: - Strokes in
@@ -999,6 +1003,8 @@ final class PlazaDrawControllerTests: XCTestCase {
     func testWhenTheOthersLeaveTheGameEndsAndTheBoardAndTheRoomGoAway() async {
         let w = await world()
         await attachHUD(w, size: CGSize(width: 600, height: 372))
+        // The drawer's panel is narrow enough now to clear the guide and the minimap on its own: it takes a full chat log to need the room.
+        for i in 0..<8 { w.c.overlayBindings.chatLog.append(time: Date(), name: "지은", text: "추측 \(i)", color: PlazaColor(hex: 0xFF8A80)) }
         await lock(w, first: w.me.id)
         await beginTurn(w)
         await settle()

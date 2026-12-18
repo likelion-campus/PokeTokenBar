@@ -65,6 +65,20 @@ import XCTest
         }
     }
 
+    /// Today's cells at the smallest window with the drawer's board (spec 5): the new tools take no canvas away.
+    func testTheSmallestWindowKeepsTodaysCell() async throws {
+        for (scale, cell) in [(CGFloat(1), 2), (1.25, 2), (1.5, 3), (2, 4)] {
+            let o = open(narrow, scale: scale)
+            await settle()
+            o.c.drawModel.board = board
+            await settle()
+            let placed = o.panel.layout(in: narrow, scale: scale, text: o.c.hud.graphics.text)
+            XCTAssertEqual(placed.cell, cell, "600x372 @\(scale)")
+            XCTAssertEqual(o.c.chatLogVisibleCount, 3, "600x372 @\(scale): the 8-line log is reduced to 3")
+            o.c.handleClose()
+        }
+    }
+
     func testABigWindowReducesNothingAndTheBoardIsCentred() async throws {
         let o = open(wide, scale: 2)
         await settle()
