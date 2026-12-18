@@ -30,7 +30,8 @@
 2. A second fill click on a region already that colour changes nothing and sends nothing (Task 3 and Task 4 tests).
 3. A fill press while the board does not let me draw, or under a cover, fills nothing and reports nothing (Task 3 test).
 4. A guesser's panel is exactly as wide as the drawer's in the same window, at 600×372 and 960×640 (Task 3 test).
-5. In the smallest window at 2x and at 1.25x the drawer's cell stays roomy (≥ 2 points), as today (Task 3 test).
+5. In the smallest window the drawer's cell is exactly today's at every scale: 2 px at 1x, 2 px at 1.25x, 3 px at 1.5x, 4 px at 2x (measured on main 3a49fd74 and on the candidate-2 spike; Task 3 test).
+6. An older app (v2.5.655 or older, which does not know `draw2`) relays the ended quiz without its payload before the drawer's own copy arrives: the ranking card must still show, with the scores, once the full copy arrives (Task 2 test).
 
 ---
 
@@ -63,7 +64,7 @@
 - Modify: `Sources/PokeTokenBar/Team/Plaza/PlazaGame.swift`
 - Modify: `Sources/PokeTokenBar/Team/TeamLocalization.swift` (`plazaGameName(ofKind:)`)
 - Modify: `Sources/PokeTokenBar/Team/Plaza/PlazaGameView.swift` (the host-outdated note condition)
-- Test: `Tests/PokeTokenBarTests/PlazaDrawTests.swift`, and the tests that build a quiz state with the literal kind `"draw"` (`PlazaDrawTests.swift:114`, `PlazaGameTests.swift:700`, `PlazaGamePanelTests.swift:96`) → use `PlazaGameKind.draw.rawValue`.
+- Test: `Tests/PokeTokenBarTests/PlazaDrawTests.swift`, `Tests/PokeTokenBarTests/PlazaDrawControllerTests.swift`, and the tests that build a quiz state with the literal kind `"draw"` (`PlazaDrawTests.swift:114`, `PlazaGameTests.swift:700`, `PlazaGamePanelTests.swift:96`) → use `PlazaGameKind.draw.rawValue`.
 
 **Interfaces:**
 - Produces: `PlazaGameKind.draw.rawValue == "draw2"`; `static let legacyDraw = "draw"`; `PlazaGameState.legacyDraw: PlazaDrawState?` encoded under `"draw"` while `draw` is encoded under `"draw2"`.
@@ -75,6 +76,7 @@ Mirror every `legacyChip` touch point (read `git show cd14cc02 -- Sources/PokeTo
   - `testAnOlderHostsQuizCannotBeJoinedAndSaysSo`: an invitation of kind `"draw"` → `joinableKind` nil, the card line is `plazaGameHostOutdatedNote`, `plazaGameName(ofKind: "draw")` is the quiz's name.
   - `testAnOlderHostsRunningQuizIsCarriedWhole`: JSON an older app sends (kind `"draw"`, payload under `"draw"`) decodes into `legacyDraw`, survives `PlazaGame.accepted`, and re-encodes with kind `"draw"` and the same payload under `"draw"`; an engine that learns it keeps it; a later step of it wins the merge over an earlier one.
   - `testAStrayOrBrokenLegacyPayloadDropsTheState`: a `legacyDraw` on a kind-`draw2` game → `accepted` nil; a `legacyDraw` that fails `PlazaDraw.accepted` → nil; a recruiting state carrying one → nil.
+  - In `Tests/PokeTokenBarTests/PlazaDrawControllerTests.swift`, `testAnEndRelayedWithoutItsPayloadStillShowsTheRanking` (defect-log 2026-12-15 "옛 앱이 `flags` 없이 넘긴 판의 끝…" class; an app that does not know `draw2` re-encodes the game without the `draw2` key): as a guesser in a running quiz, first hear the ended game with `draw == nil` (relayed by a third member), then the drawer's ended copy with the scores → the ranking card shows the scores (as `testTheRankingCardClosesWithNAndStaysClosed` reads it). Write it first; if it already passes, keep it as the pin; if it fails, fix it the way the flags/race fix did (wait for the full copy, capped) and log the finding in `docs/reference/defect-log.md`.
 - [ ] **Step 2: Run** `swift test --filter 'PlazaDrawTests|PlazaGameTests|PlazaChipTests'` → the new tests fail.
 - [ ] **Step 3: Implement** the touch points above.
 - [ ] **Step 4: Run** the plaza filter (Global Constraints) → pass. Fix any test that relied on the literal kind `"draw"`.
@@ -108,7 +110,7 @@ The layout cache key, the plate key and the `Look`/observer tracking must includ
   - `testAFillPressDoesNothingWhenTheBoardDoesNotLetMeDraw`: `canDraw: false` and, separately, a cover → canvas unchanged, no `onFill`.
   - `testTheSixteenSwatchesSitInTwoColumnsRightOfTheCanvas`: 16 swatch accessibility items with the colour names; column 0 holds 1–8 top to bottom, column 1 holds 9–16; all to the right of the canvas frame, the first row's top equal to the canvas's top; a click in each swatch's centre selects that colour.
   - `testAGuessersPanelIsAsWideAsTheDrawers`: at 600×372@2 and 960×640@2, the drawer's and a guesser's panel widths are equal.
-  - `testTheSmallestWindowKeepsARoomyCell`: drawer at 600×372, scale 2 and 1.25, with the HUD in its made-room state (as the render test's `full: true, chatLines: 3, guideFolded: true`) → the canvas cell is ≥ 2 points (`canvasFrame.width / 96 >= 2`).
+  - In `Tests/PokeTokenBarTests/PlazaDrawRoomTests.swift`, `testTheSmallestWindowKeepsTodaysCell`: with the real controller as `testASmallWindowMakesRoomWhileTheBoardShowsAndGivesItBack` builds it (8 chat lines, the drawer's board), at 600×372 the panel's `layout(in:scale:text:).cell` is 2 at scale 1, 2 at 1.25, 3 at 1.5 and 4 at 2 — today's values. If a scale comes out smaller, stop and report BLOCKED (the owner decides what gives way; spec §5).
   - Keep the existing tests passing (`testOnlyTheDrawerSeesTools`, `testNoLayoutIsCoveredByThePanelsAboveIt`, `testThePanelIsCentredUnderThePills`, …); update their button labels.
 - [ ] **Step 2: Run** `swift test --filter 'PlazaDrawPanelTests'` → the new tests fail.
 - [ ] **Step 3: Implement** the model, clicks, fill press, layout and drawing.
