@@ -34,7 +34,7 @@ settings-team-create-ko.png | ui-settings | settings-ko-100-team-nocode.png
 plaza-shortcuts-menu.png | windows-app | plaza-panels-member-menu.png
 plaza-blossom-throw.png | windows-app | plaza-blossom-throw.png
 plaza-ui-hidden.png | windows-app | plaza-ui-hidden.png
-plaza-draw-quiz.png | windows-app | plaza-draw-quiz.png
+plaza-draw-quiz-tools.png | windows-app | plaza-draw-quiz.png
 plaza-draw-quiz-word.png | windows-app | plaza-draw-quiz-word.png
 plaza-berry-five.png | windows-app | plaza-berry-five.png
 plaza-chip-pass.png | windows-app | plaza-chip-pass.png
