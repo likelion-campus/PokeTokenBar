@@ -1223,4 +1223,38 @@ final class PlazaDrawControllerTests: XCTestCase {
         XCTAssertNil(w.c.gameCard)
         XCTAssertNotNil(w.c.gameState?.endedAt, "the ended game is kept for its minute")
     }
+
+    /// An app that does not know `draw2` re-encodes the ended game without its payload (the defect-log 2026-12-15 `flags` class). The
+    /// copy reaches me through a third member before the drawer's own copy; the ranking card must still show with the scores.
+    func testAnEndRelayedWithoutItsPayloadStillShowsTheRanking() async {
+        let w = await world()
+        await lock(w, first: w.b.id)
+        await beginTurn(w)
+        await teammateIsDrawing(w, w.b)
+        var full = try! XCTUnwrap(w.b.engine.state)
+        var d = try! XCTUnwrap(full.draw)
+        d.scores = [w.me.id: 10, w.b.id: 5, w.d.id: 0]
+        d.turn = d.order.count
+        d.step += 1
+        full.draw = d
+        full.endedAt = now.timeIntervalSince1970
+        full.winner = w.me.id
+        var stripped = full
+        stripped.draw = nil
+        // The drawer stands by (its own copy has not come yet); the third member relays the stripped end.
+        w.b.older = true
+        w.d.older = true
+        _ = w.d.engine.learn(stripped, now: now)
+        w.d.tell()
+        await sync(w)
+        XCTAssertNotNil(w.c.gameState?.endedAt, "test precondition: the resultless end won the merge")
+        XCTAssertNil(w.c.gameState?.draw, "test precondition: it carries no payload")
+        XCTAssertNotEqual(w.c.gameCard?.title, L(.ko).plazaDrawRankingTitle, "no scores to show yet")
+        _ = w.b.engine.learn(full, now: now)
+        w.b.tell()
+        await sync(w)
+        XCTAssertEqual(w.c.gameCard?.title, L(.ko).plazaDrawRankingTitle)
+        let first = L(.ko).plazaDrawRankLine(rank: 1, name: "나", score: 10, tied: false)
+        XCTAssertTrue(w.c.gameCard?.lines.contains(first) == true, "\(w.c.gameCard?.lines ?? [])")
+    }
 }

@@ -669,7 +669,7 @@ extension L {
     var plazaGameUnknownName: String { "새 미니게임" }
     /// A game's name by its kind on the wire: an older host's chip pass is still chip pass, a kind this version does not know is a new game.
     func plazaGameName(ofKind raw: String) -> String {
-        PlazaGameKind(rawValue: raw).map(plazaGameName) ?? (raw == PlazaGameKind.legacyChip ? plazaChipGameName : raw == PlazaGameKind.legacyRace ? plazaRaceGameName : plazaGameUnknownName)
+        PlazaGameKind(rawValue: raw).map(plazaGameName) ?? (raw == PlazaGameKind.legacyDraw ? plazaGameName(.draw) : raw == PlazaGameKind.legacyChip ? plazaChipGameName : raw == PlazaGameKind.legacyRace ? plazaRaceGameName : plazaGameUnknownName)
     }
     func plazaGameRules(_ kind: PlazaGameKind) -> [String] {
         switch kind {

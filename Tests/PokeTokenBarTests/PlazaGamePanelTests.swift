@@ -93,7 +93,7 @@ final class PlazaGamePanelTests: XCTestCase {
     func testTheRankingCardStartsWithTheLastTurnsResult() async {
         let now = Date(timeIntervalSince1970: 1_800_000_100)
         func card(last: PlazaDrawState.Result) -> PlazaGameView.Card? {
-            var s = PlazaGameState(id: "a@1", kind: "draw", host: "a", opensAt: 1_800_000_000)
+            var s = PlazaGameState(id: "a@1", kind: PlazaGameKind.draw.rawValue, host: "a", opensAt: 1_800_000_000)
             s.startsAt = 1_800_000_030
             s.players = ["a", "b"]
             s.endedAt = 1_800_000_090
