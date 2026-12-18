@@ -375,6 +375,15 @@ final class PlazaDrawPanelTests: XCTestCase {
         }
     }
 
+    func testAGuessersCanvasIsCentredInThePanel() async {
+        for viewport in [narrow, wide] {
+            let r = Rig(viewport: viewport, scale: 2, board: board(foot: .lines(["민수님이 그리는 중"])))
+            let c = r.canvasFrame, inner = r.frame.width - 2 * PlazaDrawPanel.padding
+            let left = c.minX - PlazaDrawPanel.padding, right = inner - left - c.width
+            XCTAssertEqual(left, right, accuracy: 0.5, "\(viewport): equal margins left \(left) right \(right)")
+        }
+    }
+
     func testAGuessersPanelIsAsWideAsTheDrawers() async {
         for viewport in [narrow, wide] {
             let drawer = Rig(viewport: viewport, scale: 2, board: board())

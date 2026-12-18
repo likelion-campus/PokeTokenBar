@@ -289,7 +289,7 @@ struct PlazaDrawBoard: Equatable {
         y += lineH + gap
         // On whole device pixels in the window, so the cells are even.
         let canvasY = PlazaPanelStyle.pixel(at.y + y, scale: scale) - at.y
-        let canvas = CGRect(x: PlazaPanelStyle.pixel(at.x + centered(bodyWidth(n), in: inner), scale: scale) - at.x, y: canvasY, width: canvasW.width, height: canvasW.height)
+        let canvas = CGRect(x: PlazaPanelStyle.pixel(at.x + centered(word == nil ? canvasW.width : bodyWidth(n), in: inner), scale: scale) - at.x, y: canvasY, width: canvasW.width, height: canvasW.height)
         y = canvas.maxY + gap
 
         var cover: [(PlazaTextLine, String, CGRect)] = []
