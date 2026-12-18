@@ -650,6 +650,51 @@ final class PlazaDrawControllerTests: XCTestCase {
         XCTAssertEqual(sentDraws(w, to: w.b).map(\.seq), [1, 2, 3])
     }
 
+    func testAFillGoesOutAsASnapshotAtOnce() async throws {
+        let w = await world()
+        await myDrawing(w)
+        await attachHUD(w)
+        mouse(w, .down, x: 3, y: 3)   // a stroke still held (the button is down)
+        mouse(w, .moved, x: 4, y: 3)
+        let panel = try XCTUnwrap(w.c.hud.panels.first { $0.id == .drawBoard } as? PlazaDrawPanel)
+        XCTAssertTrue(w.c.drawModel.canvas.fill(x: 40, y: 40, color: 16))
+        panel.onFill?()
+        XCTAssertEqual(sentDraws(w, to: w.b).map(\.op), [.stroke, .snapshot], "the held stroke goes out first")
+        let sent = sentDraws(w, to: w.b)
+        XCTAssertEqual(sent[1].seq, sent[0].seq, "the snapshot carries the last stroke's seq")
+        let cells = sent[1].cells.flatMap { Data(base64Encoded: $0) }.flatMap { PlazaDrawCanvas(packed: $0) }
+        XCTAssertEqual(cells, w.c.drawModel.canvas)
+        mouse(w, .up, x: 4, y: 3)
+        mouse(w, .down, x: 8, y: 8)
+        mouse(w, .up, x: 8, y: 8)
+        XCTAssertEqual(sentDraws(w, to: w.b).last?.seq, sent[0].seq + 1, "the next stroke is one more")
+    }
+
+    func testAFillIsNotSentWhenIAmNotDrawing() async throws {
+        let w = await world()
+        await lock(w, first: w.b.id)
+        await beginTurn(w)
+        await teammateIsDrawing(w, w.b)
+        await attachHUD(w)
+        let panel = try XCTUnwrap(w.c.hud.panels.first { $0.id == .drawBoard } as? PlazaDrawPanel)
+        let before = w.me.transport.sent.count
+        panel.onFill?()
+        XCTAssertEqual(w.me.transport.sent.count, before, "a guesser's fill sends nothing")
+    }
+
+    func testATeammatesSnapshotWithTheNewColoursReplacesMyCanvas() async {
+        let w = await world()
+        await lock(w, first: w.b.id)
+        await beginTurn(w)
+        await teammateIsDrawing(w, w.b)
+        var theirs = PlazaDrawCanvas()
+        XCTAssertTrue(theirs.fill(x: 10, y: 10, color: 16))
+        let id = w.c.gameState!.id
+        w.c.showDraw(from: w.b.id, TeamDraw(game: id, turn: 0, seq: 1, op: .snapshot, cells: theirs.packed().base64EncodedString()))
+        XCTAssertEqual(w.c.drawCanvas, theirs)
+        XCTAssertEqual(w.c.drawCanvas[10, 10], 16)
+    }
+
     func testAnOverlayOpenedMidStrokeEndsTheStroke() async {
         let w = await world()
         await myDrawing(w)
