@@ -14,8 +14,8 @@ import XCTest
         var panel: PlazaDrawPanel { c.hud.panels.first { $0.id == .drawBoard } as! PlazaDrawPanel }
     }
 
-    private func open(_ viewport: CGSize, scale: CGFloat, guideFolded: Bool = false, lines: Int = 8) -> Open {
-        let prefs = PlazaPreferences(defaults: TestDefaults.make(suite: "plaza.drawroom.\(UUID())"))
+    private func open(_ viewport: CGSize, scale: CGFloat, guideFolded: Bool = false, lines: Int = 8, suite: String = "plaza.drawroom.\(UUID())") -> Open {
+        let prefs = PlazaPreferences(defaults: TestDefaults.make(suite: suite))
         prefs.areShortcutsFolded = guideFolded
         let shell = RecordingPlazaShell()
         let c = PlazaWindowController(preferences: prefs, loader: PlazaCharacterLoader(fetcher: PlazaStubSpriteFetcher(log: { _ in })),
@@ -65,17 +65,47 @@ import XCTest
         }
     }
 
-    /// Today's cells at the smallest window with the drawer's board (spec 5): the new tools take no canvas away.
-    func testTheSmallestWindowKeepsTodaysCell() async throws {
-        for (scale, cell) in [(CGFloat(1), 2), (1.25, 2), (1.5, 3), (2, 4)] {
-            let o = open(narrow, scale: scale)
-            await settle()
-            o.c.drawModel.board = board
-            await settle()
-            let placed = o.panel.layout(in: narrow, scale: scale, text: o.c.hud.graphics.text)
-            XCTAssertEqual(placed.cell, cell, "600x372 @\(scale)")
-            XCTAssertEqual(o.c.chatLogVisibleCount, 3, "600x372 @\(scale): the 8-line log is reduced to 3")
-            o.c.handleClose()
+    /// The cell the panel takes for `board` in the real controller, with `lines` chat lines in the log (the room it makes is part of the result).
+    private func cell(_ board: PlazaDrawBoard, _ viewport: CGSize, _ scale: CGFloat, lines: Int) async -> Int {
+        let o = open(viewport, scale: scale, lines: lines, suite: "plaza.drawroom.matrix")   // one suite: 70 controllers would wedge cfprefsd
+        await settle()
+        o.c.drawModel.board = board
+        await settle()
+        let cell = o.panel.layout(in: viewport, scale: scale, text: o.c.hud.graphics.text).cell
+        o.c.handleClose()
+        return cell
+    }
+
+    /// Spec 5: a guesser's cell is never under what main gave (main 3a49fd74), a drawer's never under the owner-accepted values, in every window,
+    /// at every scale and with every chat-log length. Main's and the accepted values are floors: a larger cell is fine.
+    func testNoStateGivesASmallerCellThanTheSpecPins() async {
+        let l = L(.ko), lineCounts = [0, 1, 2, 3, 8]
+        let one = PlazaDrawBoard(head: l.plazaDrawHead(turn: 3, of: 6, drawer: "민수"), time: "⏱ 52", cover: nil,
+                                 foot: .lines([l.plazaDrawHintLater(seconds: 30)]), canDraw: false)
+        let two = PlazaDrawBoard(head: l.plazaDrawHead(turn: 3, of: 6, drawer: "민수"), time: "⏱ 12", cover: nil,
+                                 foot: .lines([l.plazaDrawHintLetters(2), l.plazaDrawHintInitials("ㅅㄱ")]), canDraw: false)
+        let guesserOne: [(CGSize, CGFloat, [Int])] = [(narrow, 1, [3, 3, 2, 2, 2]), (narrow, 1.25, [3, 3, 3, 3, 3]), (narrow, 1.5, [4, 4, 4, 3, 3]),
+                                                       (narrow, 2, [6, 6, 5, 4, 4]), (wide, 1, [6, 6, 6, 6, 5]), (wide, 2, [12, 12, 12, 12, 11])]
+        let guesserTwo: [(CGFloat, [Int])] = [(1, [3, 2]), (1.25, [3, 2]), (1.5, [4, 3]), (2, [6, 4])]
+        let drawer: [(CGSize, CGFloat, [Int])] = [(narrow, 1, [2, 2, 2, 2, 2]), (narrow, 1.25, [3, 3, 2, 2, 2]), (narrow, 1.5, [3, 3, 3, 3, 3]),
+                                                   (narrow, 2, [4, 4, 4, 4, 4]), (wide, 1, [5, 5, 5, 5, 5]), (wide, 2, [11, 11, 11, 11, 10])]
+        for (viewport, scale, cells) in guesserOne {
+            for (lines, expected) in zip(lineCounts, cells) {
+                let got = await cell(one, viewport, scale, lines: lines)
+                XCTAssertGreaterThanOrEqual(got, expected, "guesser, 1 hint line, \(Int(viewport.width)) @\(scale), \(lines) chat lines")
+            }
+        }
+        for (scale, cells) in guesserTwo {
+            for (lines, expected) in zip([0, 8], cells) {
+                let got = await cell(two, narrow, scale, lines: lines)
+                XCTAssertGreaterThanOrEqual(got, expected, "guesser, 2 hint lines, 600 @\(scale), \(lines) chat lines")
+            }
+        }
+        for (viewport, scale, cells) in drawer {
+            for (lines, expected) in zip(lineCounts, cells) {
+                let got = await cell(board, viewport, scale, lines: lines)
+                XCTAssertGreaterThanOrEqual(got, expected, "drawer, \(Int(viewport.width)) @\(scale), \(lines) chat lines")
+            }
         }
     }
 

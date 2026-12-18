@@ -384,11 +384,14 @@ final class PlazaDrawPanelTests: XCTestCase {
         }
     }
 
-    func testAGuessersPanelIsAsWideAsTheDrawers() async {
-        for viewport in [narrow, wide] {
-            let drawer = Rig(viewport: viewport, scale: 2, board: board())
-            let guesser = Rig(viewport: viewport, scale: 2, board: board(foot: .lines(["민수님이 그리는 중"])))
-            XCTAssertEqual(drawer.frame.width, guesser.frame.width, "\(viewport)")
+    /// The guesser's head line shows a three-syllable drawer's name in full, next to the time, in the smallest window.
+    func testAGuessersHeadIsNotCutShort() async throws {
+        let l = L(.ko), head = l.plazaDrawHead(turn: 3, of: 6, drawer: "민수야")
+        for scale in [CGFloat(1), 1.25, 1.5, 2] {
+            let r = Rig(viewport: narrow, scale: scale, board: PlazaDrawBoard(head: head, time: "⏱ 52", cover: nil, foot: .lines(["a"]), canDraw: false))
+            let shown = try XCTUnwrap(r.host.drawings[.drawBoard]).accessibility.first { $0.label == head }
+            let full = PlatformPlaza.graphics.text.line(head, font: PlazaFont.plaza(.body)).width
+            XCTAssertGreaterThanOrEqual(try XCTUnwrap(shown).frame.width, full - 0.001, "@\(scale): the head is not truncated")
         }
     }
 

@@ -744,6 +744,8 @@ extension L {
     var plazaDrawWord: String { "제시어" }
     /// A word of typical length: the panel is as wide for a guesser as for the drawer, who sees "제시어 <word>".
     var plazaDrawWordSample: String { "가나다라" }
+    /// A three-syllable name: the guesser's head line is kept wide enough for it.
+    var plazaDrawNameSample: String { "가나다" }
     func plazaDrawColorName(_ index: Int) -> String {
         ["", "검정", "빨강", "주황", "노랑", "초록", "파랑", "보라", "갈색", "회색", "분홍", "살구", "흰색", "연두", "하늘", "남색", "청록"][min(max(index, 0), 16)]
     }

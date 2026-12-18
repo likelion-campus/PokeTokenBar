@@ -209,7 +209,8 @@ struct PlazaDrawBoard: Equatable {
             let shown = "\(l.plazaDrawWord) \(w)"
             word = (text.line(shown, font: font), shown)
         }
-        // The panel is as wide for a guesser as for the drawer (the tools' rows), so it does not change shape between turns.
+        // A guesser's head line (a three-syllable drawer's name and the time) is never cut short.
+        let headRef = width(text.line(l.plazaDrawHead(turn: 3, of: 6, drawer: l.plazaDrawNameSample), font: font)) + width(time) + 2 * clear
         let wordRef = width(text.line("\(l.plazaDrawWord) \(l.plazaDrawWordSample)", font: font))
         let colors = PlazaDraw.palette.count - 1, rows = colors / 2
 
@@ -228,16 +229,18 @@ struct PlazaDrawBoard: Equatable {
             min(Self.swatch, ((canvasSize(n).height - CGFloat(rows - 1) * Self.swatchGap) * scale / CGFloat(rows)).rounded(.down) / scale)
         }
         func bodyWidth(_ n: Int) -> CGFloat { canvasSize(n).width + clear + 2 * swatchSide(n) + Self.swatchGap }
+        /// The drawer's two foot rows: the word and the sizes, the tools and the clear button.
+        let footRows = max(wordRef + 2 * clear + rowWidth(sizes), rowWidth(tools) + 2 * clear + rowWidth(clearButton))
+        /// The drawer's panel holds the canvas with its colour strip; a guesser's has no strip and is as it was before the tools (the canvas, the
+        /// drawer's foot rows and the head line, whichever is widest).
         func innerWidth(_ n: Int) -> CGFloat {
-            max(bodyWidth(n), wordRef + 2 * clear + rowWidth(sizes), rowWidth(tools) + 2 * clear + rowWidth(clearButton))
+            word != nil ? max(bodyWidth(n), footRows) : max(canvasSize(n).width, footRows, headRef)
         }
-        /// The drawer's: two rows of buttons (the word and the sizes, the tools and the clear button). A guesser's lines take at least as much, so
-        /// the panel and its canvas keep their size from one turn to the next.
-        let toolsFoot = 2 * buttonH + gap
+        /// The drawer's: two rows of buttons. A guesser's: its hint lines only.
         func footHeight(_ inner: CGFloat) -> CGFloat {
-            if word != nil { return toolsFoot }
+            if word != nil { return 2 * buttonH + gap }
             let n = footLines(inner).count
-            return n == 0 ? 0 : max(toolsFoot, CGFloat(n) * lineH + CGFloat(n - 1) * 2)
+            return n == 0 ? 0 : CGFloat(n) * lineH + CGFloat(n - 1) * 2
         }
         func panelSize(_ n: Int) -> CGSize {
             let inner = innerWidth(n), foot = footHeight(inner)
