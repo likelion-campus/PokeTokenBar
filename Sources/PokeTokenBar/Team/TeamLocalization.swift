@@ -669,7 +669,7 @@ extension L {
     var plazaGameUnknownName: String { "새 미니게임" }
     /// A game's name by its kind on the wire: an older host's chip pass is still chip pass, a kind this version does not know is a new game.
     func plazaGameName(ofKind raw: String) -> String {
-        PlazaGameKind(rawValue: raw).map(plazaGameName) ?? (raw == PlazaGameKind.legacyChip ? plazaChipGameName : raw == PlazaGameKind.legacyRace ? plazaRaceGameName : plazaGameUnknownName)
+        PlazaGameKind(rawValue: raw).map(plazaGameName) ?? (raw == PlazaGameKind.legacyDraw ? plazaGameName(.draw) : raw == PlazaGameKind.legacyChip ? plazaChipGameName : raw == PlazaGameKind.legacyRace ? plazaRaceGameName : plazaGameUnknownName)
     }
     func plazaGameRules(_ kind: PlazaGameKind) -> [String] {
         switch kind {
@@ -734,13 +734,20 @@ extension L {
     var plazaGameButtonLeave: String { "N 빠지기" }
     var plazaGameButtonStart: String { "M 바로 시작" }
     // The drawing quiz panel: its tool buttons, the word's label and the pen colours' names (VoiceOver reads them).
-    var plazaDrawToolThinPen: String { "가는 펜" }
-    var plazaDrawToolThickPen: String { "굵은 펜" }
+    var plazaDrawToolPen: String { "펜" }
     var plazaDrawToolEraser: String { "지우개" }
+    var plazaDrawToolFill: String { "채우기" }
     var plazaDrawToolClear: String { "모두 지우기" }
+    var plazaDrawSizeSmall: String { "작게" }
+    var plazaDrawSizeMedium: String { "중간" }
+    var plazaDrawSizeLarge: String { "크게" }
     var plazaDrawWord: String { "제시어" }
+    /// A word of typical length: the panel is as wide for a guesser as for the drawer, who sees "제시어 <word>".
+    var plazaDrawWordSample: String { "가나다라" }
+    /// A three-syllable name: the guesser's head line is kept wide enough for it.
+    var plazaDrawNameSample: String { "가나다" }
     func plazaDrawColorName(_ index: Int) -> String {
-        ["", "검정", "빨강", "주황", "노랑", "초록", "파랑", "보라", "갈색"][min(max(index, 0), 8)]
+        ["", "검정", "빨강", "주황", "노랑", "초록", "파랑", "보라", "갈색", "회색", "분홍", "살구", "흰색", "연두", "하늘", "남색", "청록"][min(max(index, 0), 16)]
     }
     // The drawing quiz while it runs. Every line is read on its own by a first-time player, so each says what to do or what happened.
     /// The board's head line. The drawer's own board names no drawer (it is me).

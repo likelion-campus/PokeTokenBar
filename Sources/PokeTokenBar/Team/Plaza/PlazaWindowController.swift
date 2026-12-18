@@ -457,6 +457,7 @@ import Observation
         drawPanel.onStroke = { [weak self] points, color, width in self?.drewStroke(points, color: color, width: width) }
         drawPanel.onStrokeEnd = { [weak self] in self?.endedStroke() }
         drawPanel.onClear = { [weak self] in self?.clearedCanvas() }
+        drawPanel.onFill = { [weak self] in self?.filledCanvas() }
         drawBoardObserver = PlazaChangeObserver(track: { [drawModel] in _ = drawModel.board },
                                                 changed: { [weak self] in if self?.drawModel.board == nil { self?.giveBackDrawRoom() } })
         minimapPanel.update(date: clock())   // the map is lit for the right minute from its first drawing
@@ -3504,8 +3505,10 @@ extension PlazaWindowController {
     /// A new turn (or no quiz at all): a blank canvas, the tools as a turn starts (black, thick), nothing held, both counters at 0.
     private func resetDrawCanvas(to key: DrawQuiz.Key?, now: Date) {
         if drawModel.canvas != PlazaDrawCanvas() { drawModel.canvas = PlazaDrawCanvas() }
+        if drawModel.tool != .pen { drawModel.tool = .pen }
         if drawModel.color != 1 { drawModel.color = 1 }
-        if drawModel.width != 3 { drawModel.width = 3 }
+        if drawModel.penWidth != 3 { drawModel.penWidth = 3 }
+        if drawModel.eraserWidth != 5 { drawModel.eraserWidth = 5 }
         quiz.canvasKey = key
         quiz.receivedSeq = 0
         quiz.sentSeq = 0
@@ -3560,6 +3563,12 @@ extension PlazaWindowController {
         sendHeldStroke(now: clock(), all: true)
         quiz.changedSinceSnapshot = true
         send(.clear)
+    }
+
+    /// A fill changes many cells at once: it goes out as a snapshot (which flushes what is held first and carries the last stroke's seq).
+    fileprivate func filledCanvas() {
+        guard isDrawing else { return }
+        sendSnapshot(now: clock())
     }
 
     /// Sends what is held in messages of at most 64 points. `all`: whatever is held (the stroke ended); else only when 64 points are held or

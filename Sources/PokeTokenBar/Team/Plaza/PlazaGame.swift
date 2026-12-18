@@ -9,10 +9,16 @@ enum PlazaGameKind: String, CaseIterable, Sendable {
     /// The obstacle race is "race2" since the rework (one long round, new items; rework spec §8): v2.5.651 reads "race" and would be
     /// handed a course and items it cannot play, so it must not join. To it "race2" is a kind it does not know, and its own "race" games
     /// are `legacyRace` here.
-    case bomb, draw, berry, chip = "chip2", auction, race = "race2", flags
+    /// The drawing quiz is "draw2" since the drawer's tools (16 colours, a fill, a third width; v2.5.656): v2.5.655 and older reject
+    /// strokes with colours 9...16 or width 9, so they must not join one. To them "draw2" is a kind they do not know, and their own
+    /// "draw" games are `legacyDraw` here.
+    case bomb, draw = "draw2", berry, chip = "chip2", auction, race = "race2", flags
 
     /// Chip pass as v2.5.649 and older open it, without hidden cards. Never played or joined by this version: kept and passed on whole.
     static let legacyChip = "chip"
+
+    /// The drawing quiz as v2.5.655 and older open it (nine colours, two widths). Never played or joined by this version: kept and passed on whole.
+    static let legacyDraw = "draw"
 
     /// The obstacle race as v2.5.651 opens it (three rounds, the old items). Never played or joined by this version: kept and passed on whole.
     static let legacyRace = "race"
@@ -65,10 +71,12 @@ struct PlazaGameState: Codable, Hashable, Sendable {
     var legacyChip: PlazaChipState?
     /// The payload of a `PlazaGameKind.legacyRace` game, under the key v2.5.651 reads. Only carried, like `legacyChip`.
     var legacyRace: PlazaRaceState?
+    /// The payload of a `PlazaGameKind.legacyDraw` game, under the key v2.5.655 reads. Only carried, like `legacyChip`.
+    var legacyDraw: PlazaDrawState?
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, host, opensAt, startsAt, players, seed, endedAt, winner, bomb, draw, berry, auction, flags
-        case chip = "chip2", legacyChip = "chip", race = "race2", legacyRace = "race"
+        case id, kind, host, opensAt, startsAt, players, seed, endedAt, winner, bomb, berry, auction, flags
+        case draw = "draw2", legacyDraw = "draw", chip = "chip2", legacyChip = "chip", race = "race2", legacyRace = "race"
     }
 }
 
@@ -151,7 +159,7 @@ enum PlazaGame {
             guard starts.isFinite, starts >= s.opensAt, starts <= s.opensAt + recruitSeconds + hostGrace + countdownSeconds,
                   s.players.count >= minPlayers else { return nil }
         } else {
-            guard s.players.isEmpty, s.bomb == nil, s.draw == nil, s.berry == nil, s.chip == nil, s.auction == nil, s.race == nil, s.flags == nil, s.legacyChip == nil, s.legacyRace == nil else { return nil }
+            guard s.players.isEmpty, s.bomb == nil, s.draw == nil, s.berry == nil, s.chip == nil, s.auction == nil, s.race == nil, s.flags == nil, s.legacyChip == nil, s.legacyRace == nil, s.legacyDraw == nil else { return nil }
         }
         if s.kind == PlazaGameKind.draw.rawValue {
             guard s.bomb == nil else { return nil }   // the count is already held to the kind's cap above
@@ -180,6 +188,16 @@ enum PlazaGame {
         } else {
             // Same reason: `precedes` reads the chip keys of every kind.
             guard s.chip == nil else { return nil }
+        }
+        if s.kind == PlazaGameKind.legacyDraw {
+            if let d = s.legacyDraw {
+                // The same bounds: the older quiz's payload has the same shape and `PlazaDraw.accepted` is unchanged.
+                guard let kept = PlazaDraw.accepted(d, players: s.players) else { return nil }
+                s.legacyDraw = kept
+            }
+        } else {
+            // Same reason: `precedes` reads these keys of every kind.
+            guard s.legacyDraw == nil else { return nil }
         }
         if s.kind == PlazaGameKind.legacyChip {
             if let c = s.legacyChip {
@@ -278,6 +296,8 @@ enum PlazaGame {
         for (p, q) in zip(legacyA, legacyB) where p != q { return p < q }
         let legacyRaceA = PlazaRace.keys(a.legacyRace), legacyRaceB = PlazaRace.keys(b.legacyRace)
         for (p, q) in zip(legacyRaceA, legacyRaceB) where p != q { return p < q }
+        let legacyDrawA = PlazaDraw.keys(a.legacyDraw), legacyDrawB = PlazaDraw.keys(b.legacyDraw)
+        for (p, q) in zip(legacyDrawA, legacyDrawB) where p != q { return p < q }
         let x = a.bomb, y = b.bomb
         let keysA: [Double] = [Double(x?.out.count ?? -1), Double(x?.pass ?? -1), x?.roundStartsAt ?? 0, a.endedAt ?? 0, a.startsAt ?? 0]
         let keysB: [Double] = [Double(y?.out.count ?? -1), Double(y?.pass ?? -1), y?.roundStartsAt ?? 0, b.endedAt ?? 0, b.startsAt ?? 0]
@@ -285,7 +305,7 @@ enum PlazaGame {
         let tieA = [x?.holder ?? "", a.winner ?? "", a.players.joined(separator: ","), String(a.seed)]
         let tieB = [y?.holder ?? "", b.winner ?? "", b.players.joined(separator: ","), String(b.seed)]
         for (p, q) in zip(tieA, tieB) where p != q { return p > q }   // the smaller ID keeps the bomb
-        if a.berry == b.berry && a.chip == b.chip && a.auction == b.auction && a.race == b.race && a.flags == b.flags && a.legacyChip == b.legacyChip && a.legacyRace == b.legacyRace { return false }   // equal payloads: no need to encode them
+        if a.berry == b.berry && a.chip == b.chip && a.auction == b.auction && a.race == b.race && a.flags == b.flags && a.legacyChip == b.legacyChip && a.legacyRace == b.legacyRace && a.legacyDraw == b.legacyDraw { return false }   // equal payloads: no need to encode them
         let berryTieA = PlazaBerry.tie(a.berry), berryTieB = PlazaBerry.tie(b.berry)
         if berryTieA != berryTieB { return berryTieA < berryTieB }
         let chipTieA = PlazaChip.tie(a.chip), chipTieB = PlazaChip.tie(b.chip)
@@ -893,7 +913,7 @@ extension PlazaGameEngine {
     /// and remember its id; nothing shared is written. Players who are out do not count, mine or theirs: a bomb player who
     /// left keeps their yes, and two of them would hold a dead game up for each other.
     fileprivate mutating func dropAbandoned(now: Date, joins: Set<String>, hearing: Bool) -> Bool {
-        guard let s = state, s.startsAt != nil, s.endedAt == nil, s.bomb != nil || s.draw != nil || s.berry != nil || s.chip != nil || s.auction != nil || s.race != nil || s.flags != nil || s.legacyChip != nil || s.legacyRace != nil,
+        guard let s = state, s.startsAt != nil, s.endedAt == nil, s.bomb != nil || s.draw != nil || s.berry != nil || s.chip != nil || s.auction != nil || s.race != nil || s.flags != nil || s.legacyChip != nil || s.legacyRace != nil || s.legacyDraw != nil,
               case let alive = PlazaBomb.alive(s), !(joined == s.id && alive.contains(me)), hearing, joins.isDisjoint(with: alive) else {
             abandonedSince = nil
             return false

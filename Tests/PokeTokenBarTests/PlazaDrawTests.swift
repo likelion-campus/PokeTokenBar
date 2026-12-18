@@ -111,7 +111,7 @@ final class PlazaDrawTests: XCTestCase {
 
     private func game(order: [String] = ["a", "b", "c"], turn: Int = 0, players: [String] = ["a", "b", "c"],
                       scores: [String: Int] = [:]) -> PlazaGameState {
-        var s = PlazaGameState(id: "a@1", kind: "draw", host: "a", opensAt: 1_800_000_000)
+        var s = PlazaGameState(id: "a@1", kind: PlazaGameKind.draw.rawValue, host: "a", opensAt: 1_800_000_000)
         s.startsAt = 1_800_000_030
         s.players = players
         s.draw = PlazaDrawState(order: order, turn: turn, step: 0, scores: scores)
@@ -301,5 +301,92 @@ final class PlazaDrawTests: XCTestCase {
         for roll in [0, 1, 7, UInt64.max] { XCTAssertEqual(PlazaDraw.pickWord(excluding: allButOne, roll: roll), words.last) }
         XCTAssertEqual(PlazaDraw.pickWord(excluding: Set(words), roll: 5), words[5], "every word used: any of them again")
         XCTAssertEqual(PlazaDraw.pickWord(excluding: ["not in the list"], roll: 2), words[2])
+    }
+
+    // MARK: - Older versions (the quiz before the tools is kind "draw"; this version's is "draw2")
+
+    private func invitation(rawKind: String? = nil) -> (guest: PlazaGameEngine, now: Date) {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var host = PlazaGameEngine(me: "a"), guest = PlazaGameEngine(me: "b")
+        XCTAssertTrue(host.open(.draw, now: now))
+        var sent = host.state
+        if let rawKind { sent?.kind = rawKind }
+        guest.learn(sent, from: "a", now: now)
+        return (guest, now)
+    }
+
+    /// v2.5.655 and older reject strokes with colours 9...16 or width 9, so this version opens the quiz under a kind they do not know.
+    func testTheQuizIsKindDraw2WithItsPayloadUnderDraw2() throws {
+        XCTAssertEqual(PlazaGameKind.draw.rawValue, "draw2")
+        XCTAssertNil(PlazaGameKind(rawValue: PlazaGameKind.legacyDraw), "the older kind is not one this version plays")
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(game())) as? [String: Any]
+        XCTAssertEqual(json?["kind"] as? String, "draw2")
+        XCTAssertNotNil(json?["draw2"], "the payload is under the new key")
+        XCTAssertNil(json?["draw"], "nothing under the key an older version reads")
+    }
+
+    func testAnOlderHostsQuizCannotBeJoinedAndSaysSo() {
+        var (guest, now) = invitation(rawKind: PlazaGameKind.legacyDraw)
+        XCTAssertNotNil(guest.state, "test precondition: the invitation arrived")
+        XCTAssertNil(guest.joinableKind(PlazaGameKind.legacyDraw))
+        guest.answer(join: true, now: now)
+        XCTAssertNil(guest.joined, "a yes is refused")
+        let view = PlazaGameView.make(engine: guest, now: now, joinedCount: 1, canPlay: true, flash: nil, name: { $0 })
+        XCTAssertEqual(view.card?.title, L(.ko).plazaGameCardTitle(host: "a", game: L(.ko).plazaGameName(.draw)))
+        XCTAssertEqual(view.card?.lines, [L(.ko).plazaGameHostOutdatedNote])
+        XCTAssertEqual(L(.ko).plazaGameName(ofKind: PlazaGameKind.legacyDraw), L(.ko).plazaGameName(.draw))
+        XCTAssertEqual(L(.ko).plazaGameName(ofKind: PlazaGameKind.draw.rawValue), L(.ko).plazaGameName(.draw))
+    }
+
+    func testAnOlderHostsRunningQuizIsCarriedWhole() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_031)
+        let payload = PlazaDrawState(order: ["a", "b", "c"], turn: 1, step: 5, scores: ["a": 15])
+        let old: [String: Any] = ["id": "a@1", "kind": "draw", "host": "a", "opensAt": 1_800_000_000.0, "startsAt": 1_800_000_030.0,
+                                  "players": ["a", "b", "c"], "seed": 7,
+                                  "draw": try JSONSerialization.jsonObject(with: JSONEncoder().encode(payload))]
+        let received = try JSONDecoder().decode(PlazaGameState.self, from: JSONSerialization.data(withJSONObject: old))
+        XCTAssertNil(received.draw, "never this version's quiz")
+        XCTAssertEqual(received.legacyDraw, payload)
+        let kept = try XCTUnwrap(PlazaGame.accepted(received, now: now))
+        XCTAssertEqual(kept.legacyDraw, payload)
+        let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(kept)) as? [String: Any]
+        XCTAssertEqual(sent?["kind"] as? String, "draw")
+        XCTAssertNil(sent?["draw2"])
+        XCTAssertEqual(try JSONDecoder().decode(PlazaDrawState.self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(sent?["draw"]))), payload,
+                       "the payload goes out under the key it came in")
+        var engine = PlazaGameEngine(me: "bystander")
+        XCTAssertTrue(engine.learn(received, from: "a", now: now))
+        XCTAssertEqual(engine.state?.legacyDraw, payload)
+        XCTAssertFalse(engine.isPlayer)
+        var later = kept, stripped = kept
+        later.legacyDraw?.step = 6
+        stripped.legacyDraw = nil
+        XCTAssertTrue(PlazaGame.precedes(kept, later), "a later step wins the merge")
+        XCTAssertFalse(PlazaGame.precedes(later, kept))
+        XCTAssertTrue(PlazaGame.precedes(stripped, kept), "a copy without the payload loses to one with it")
+        // An abandoned older quiz is forgotten like any other game.
+        let after = now.addingTimeInterval(PlazaDraw.abandonedAfter + 0.1)
+        _ = engine.tick(now: now, present: ["a"], joins: [], heard: ["a"])
+        XCTAssertTrue(engine.tick(now: after, present: ["a"], joins: [], heard: ["a"]), "the abandoned older quiz is dropped")
+        XCTAssertNil(engine.state)
+    }
+
+    func testAStrayOrBrokenLegacyPayloadDropsTheState() {
+        let now = Date(timeIntervalSince1970: 1_800_000_031)
+        var misplaced = game()
+        misplaced.legacyDraw = misplaced.draw
+        XCTAssertNil(PlazaGame.accepted(misplaced, now: now), "this version's kind never carries the older payload")
+        var old = game()
+        old.kind = PlazaGameKind.legacyDraw
+        old.legacyDraw = old.draw
+        old.draw = nil
+        XCTAssertNotNil(PlazaGame.accepted(old, now: now), "test precondition")
+        var broken = old
+        broken.legacyDraw?.order = ["a", "zz"]
+        XCTAssertNil(PlazaGame.accepted(broken, now: now))
+        var recruiting = PlazaGameState(id: "a@1", kind: PlazaGameKind.legacyDraw, host: "a", opensAt: 1_800_000_000)
+        XCTAssertNotNil(PlazaGame.accepted(recruiting, now: now))
+        recruiting.legacyDraw = PlazaDrawState(order: ["a"], turn: 0, step: 0, scores: [:])
+        XCTAssertNil(PlazaGame.accepted(recruiting, now: now), "a recruiting game has no payload")
     }
 }

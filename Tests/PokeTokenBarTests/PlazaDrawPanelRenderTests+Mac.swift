@@ -23,6 +23,10 @@ import CoreText
         for (dx, dy) in [(-7, 0), (7, 0), (0, -7), (0, 7)] { c.stroke(points: [78, 10, 78 + dx, 10 + dy], color: 4, width: 1) }
         c.stroke(points: [70, 52, 70, 38], color: 8, width: 3)                                   // the tree
         c.stroke(points: [64, 38, 70, 28, 76, 38, 64, 38], color: 5, width: 3)
+        c.stroke(points: [8, 9, 18, 9], color: 12, width: 5)                                     // a white cloud
+        c.stroke(points: [12, 6, 16, 6], color: 12, width: 3)
+        // the fill tool: the sky, the door, the roof's shadow, the lawn and the ground
+        for (x, y, color) in [(3, 3, 14), (25, 40, 11), (34, 47, 15), (70, 35, 13), (5, 60, 5)] { c.fill(x: x, y: y, color: color) }
         return c
     }
 

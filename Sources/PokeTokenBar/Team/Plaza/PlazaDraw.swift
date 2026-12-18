@@ -31,8 +31,8 @@ struct PlazaDrawState: Codable, Hashable, Sendable {
 /// The rules of the drawing quiz that every Mac computes the same way from the shared state. Pure functions on values.
 enum PlazaDraw {
     static let maxPlayers = 8, maxTurns = 8
-    /// The canvas's nine colours, by canvas value: the paper, then the eight pens (black, red, orange, yellow, green, blue, purple, brown).
-    static let palette: [PlazaRGBA] = [0xF6F1E3, 0x2B2233, 0xD2453B, 0xE8862E, 0xF2C14E, 0x3F9D4B, 0x3B7BD1, 0x7D4FC2, 0x8A5A36].map {
+    /// The canvas's 17 colours, by canvas value: the paper, then the sixteen pens (black, red, orange, yellow, green, blue, purple, brown, gray, pink, apricot, white, light green, sky, navy, teal).
+    static let palette: [PlazaRGBA] = [0xF6F1E3, 0x2B2233, 0xD2453B, 0xE8862E, 0xF2C14E, 0x3F9D4B, 0x3B7BD1, 0x7D4FC2, 0x8A5A36, 0x8B8794, 0xF28DB2, 0xF6C49B, 0xFFFFFF, 0x9CD65B, 0x86CDEB, 0x2D3C7A, 0x2BA59B].map {
         PlazaRGBA(r: UInt8($0 >> 16), g: UInt8(($0 >> 8) & 0xFF), b: UInt8($0 & 0xFF), a: 255)
     }
     static let wordSeconds: TimeInterval = 20, drawSeconds: TimeInterval = 60, revealSeconds: TimeInterval = 6

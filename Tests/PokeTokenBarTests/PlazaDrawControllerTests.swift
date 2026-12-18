@@ -650,6 +650,51 @@ final class PlazaDrawControllerTests: XCTestCase {
         XCTAssertEqual(sentDraws(w, to: w.b).map(\.seq), [1, 2, 3])
     }
 
+    func testAFillGoesOutAsASnapshotAtOnce() async throws {
+        let w = await world()
+        await myDrawing(w)
+        await attachHUD(w)
+        mouse(w, .down, x: 3, y: 3)   // a stroke still held (the button is down)
+        mouse(w, .moved, x: 4, y: 3)
+        let panel = try XCTUnwrap(w.c.hud.panels.first { $0.id == .drawBoard } as? PlazaDrawPanel)
+        XCTAssertTrue(w.c.drawModel.canvas.fill(x: 40, y: 40, color: 16))
+        panel.onFill?()
+        XCTAssertEqual(sentDraws(w, to: w.b).map(\.op), [.stroke, .snapshot], "the held stroke goes out first")
+        let sent = sentDraws(w, to: w.b)
+        XCTAssertEqual(sent[1].seq, sent[0].seq, "the snapshot carries the last stroke's seq")
+        let cells = sent[1].cells.flatMap { Data(base64Encoded: $0) }.flatMap { PlazaDrawCanvas(packed: $0) }
+        XCTAssertEqual(cells, w.c.drawModel.canvas)
+        mouse(w, .up, x: 4, y: 3)
+        mouse(w, .down, x: 8, y: 8)
+        mouse(w, .up, x: 8, y: 8)
+        XCTAssertEqual(sentDraws(w, to: w.b).last?.seq, sent[0].seq + 1, "the next stroke is one more")
+    }
+
+    func testAFillIsNotSentWhenIAmNotDrawing() async throws {
+        let w = await world()
+        await lock(w, first: w.b.id)
+        await beginTurn(w)
+        await teammateIsDrawing(w, w.b)
+        await attachHUD(w)
+        let panel = try XCTUnwrap(w.c.hud.panels.first { $0.id == .drawBoard } as? PlazaDrawPanel)
+        let before = w.me.transport.sent.count
+        panel.onFill?()
+        XCTAssertEqual(w.me.transport.sent.count, before, "a guesser's fill sends nothing")
+    }
+
+    func testATeammatesSnapshotWithTheNewColoursReplacesMyCanvas() async {
+        let w = await world()
+        await lock(w, first: w.b.id)
+        await beginTurn(w)
+        await teammateIsDrawing(w, w.b)
+        var theirs = PlazaDrawCanvas()
+        XCTAssertTrue(theirs.fill(x: 10, y: 10, color: 16))
+        let id = w.c.gameState!.id
+        w.c.showDraw(from: w.b.id, TeamDraw(game: id, turn: 0, seq: 1, op: .snapshot, cells: theirs.packed().base64EncodedString()))
+        XCTAssertEqual(w.c.drawCanvas, theirs)
+        XCTAssertEqual(w.c.drawCanvas[10, 10], 16)
+    }
+
     func testAnOverlayOpenedMidStrokeEndsTheStroke() async {
         let w = await world()
         await myDrawing(w)
@@ -698,14 +743,18 @@ final class PlazaDrawControllerTests: XCTestCase {
         let w = await world()
         await myDrawing(w)
         w.c.drawModel.canvas.stroke(points: [5, 5, 40, 5], color: 4, width: 3)
+        w.c.drawModel.tool = .fill
         w.c.drawModel.color = 4
-        w.c.drawModel.width = 1
+        w.c.drawModel.penWidth = 1
+        w.c.drawModel.eraserWidth = 9
         w.c.showChat(memberID: w.b.id, text: word)
         await sync(w)
         XCTAssertEqual(w.c.gameState?.draw?.turn, 1)
         XCTAssertEqual(w.c.drawCanvas, PlazaDrawCanvas())
         XCTAssertEqual(w.c.drawModel.color, 1)
-        XCTAssertEqual(w.c.drawModel.width, 3)
+        XCTAssertEqual(w.c.drawModel.tool, .pen)
+        XCTAssertEqual(w.c.drawModel.penWidth, 3)
+        XCTAssertEqual(w.c.drawModel.eraserWidth, 5)
     }
 
     // MARK: - Strokes in
@@ -999,6 +1048,8 @@ final class PlazaDrawControllerTests: XCTestCase {
     func testWhenTheOthersLeaveTheGameEndsAndTheBoardAndTheRoomGoAway() async {
         let w = await world()
         await attachHUD(w, size: CGSize(width: 600, height: 372))
+        // The drawer's panel is narrow enough now to clear the guide and the minimap on its own: it takes a full chat log to need the room.
+        for i in 0..<8 { w.c.overlayBindings.chatLog.append(time: Date(), name: "지은", text: "추측 \(i)", color: PlazaColor(hex: 0xFF8A80)) }
         await lock(w, first: w.me.id)
         await beginTurn(w)
         await settle()
@@ -1222,5 +1273,39 @@ final class PlazaDrawControllerTests: XCTestCase {
         await sync(w)
         XCTAssertNil(w.c.gameCard)
         XCTAssertNotNil(w.c.gameState?.endedAt, "the ended game is kept for its minute")
+    }
+
+    /// An app that does not know `draw2` re-encodes the ended game without its payload (the defect-log 2026-12-15 `flags` class). The
+    /// copy reaches me through a third member before the drawer's own copy; the ranking card must still show with the scores.
+    func testAnEndRelayedWithoutItsPayloadStillShowsTheRanking() async {
+        let w = await world()
+        await lock(w, first: w.b.id)
+        await beginTurn(w)
+        await teammateIsDrawing(w, w.b)
+        var full = try! XCTUnwrap(w.b.engine.state)
+        var d = try! XCTUnwrap(full.draw)
+        d.scores = [w.me.id: 10, w.b.id: 5, w.d.id: 0]
+        d.turn = d.order.count
+        d.step += 1
+        full.draw = d
+        full.endedAt = now.timeIntervalSince1970
+        full.winner = w.me.id
+        var stripped = full
+        stripped.draw = nil
+        // The drawer stands by (its own copy has not come yet); the third member relays the stripped end.
+        w.b.older = true
+        w.d.older = true
+        _ = w.d.engine.learn(stripped, now: now)
+        w.d.tell()
+        await sync(w)
+        XCTAssertNotNil(w.c.gameState?.endedAt, "test precondition: the resultless end won the merge")
+        XCTAssertNil(w.c.gameState?.draw, "test precondition: it carries no payload")
+        XCTAssertNotEqual(w.c.gameCard?.title, L(.ko).plazaDrawRankingTitle, "no scores to show yet")
+        _ = w.b.engine.learn(full, now: now)
+        w.b.tell()
+        await sync(w)
+        XCTAssertEqual(w.c.gameCard?.title, L(.ko).plazaDrawRankingTitle)
+        let first = L(.ko).plazaDrawRankLine(rank: 1, name: "나", score: 10, tied: false)
+        XCTAssertTrue(w.c.gameCard?.lines.contains(first) == true, "\(w.c.gameCard?.lines ?? [])")
     }
 }

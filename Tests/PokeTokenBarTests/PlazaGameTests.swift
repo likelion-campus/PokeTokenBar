@@ -697,7 +697,7 @@ extension PlazaGameTests {
     // MARK: - Drawing quiz payload
 
     private func drawState(turn: Int, step: Int, word: String? = nil) -> PlazaGameState {
-        var s = PlazaGameState(id: "a@1", kind: "draw", host: "a", opensAt: 1_800_000_000)
+        var s = PlazaGameState(id: "a@1", kind: PlazaGameKind.draw.rawValue, host: "a", opensAt: 1_800_000_000)
         s.startsAt = 1_800_000_030
         s.players = ["a", "b"]
         var d = PlazaDrawState(order: ["a", "b", "a", "b"], turn: turn, step: step, scores: [:])

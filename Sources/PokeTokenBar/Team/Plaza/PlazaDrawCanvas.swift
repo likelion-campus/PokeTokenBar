@@ -3,8 +3,10 @@ import Foundation
 /// The quiz canvas: one palette index per cell, row 0 on top. Integer drawing only, so both systems draw the same cells.
 struct PlazaDrawCanvas: Equatable, Sendable {
     static let width = 96, height = 64
-    static let colorCount = 9                    // 0 is the paper, 1...8 the pens
-    static let widths: Set<Int> = [1, 3, 5]      // thin pen, thick pen, eraser
+    static let colorCount = 17                   // 0 is the paper, 1...16 the pens
+    static let penWidths = [1, 3, 5]             // small, medium, large
+    static let eraserWidths = [3, 5, 9]          // small, medium, large
+    static let widths: Set<Int> = Set(penWidths).union(eraserWidths)
     private(set) var cells: [UInt8]              // width * height
 
     init() {
@@ -51,6 +53,26 @@ struct PlazaDrawCanvas: Equatable, Sendable {
         for y in max(0, cy - r)...min(Self.height - 1, cy + r) {
             for x in max(0, cx - r)...min(Self.width - 1, cx + r) { cells[y * Self.width + x] = value }
         }
+    }
+
+    /// Floods the 4-connected region of cells equal to the start cell with `color`. False, and nothing changes, when
+    /// the start is off the canvas, the colour is not 0...16, or the region already is that colour.
+    @discardableResult
+    mutating func fill(x: Int, y: Int, color: Int) -> Bool {
+        guard x >= 0, x < Self.width, y >= 0, y < Self.height, color >= 0, color < Self.colorCount else { return false }
+        let target = cells[y * Self.width + x], value = UInt8(color)
+        guard target != value else { return false }
+        var stack = [y * Self.width + x]
+        cells[stack[0]] = value
+        while let i = stack.popLast() {
+            let cx = i % Self.width, cy = i / Self.width
+            for (nx, ny) in [(cx - 1, cy), (cx + 1, cy), (cx, cy - 1), (cx, cy + 1)] {
+                guard nx >= 0, nx < Self.width, ny >= 0, ny < Self.height else { continue }
+                let n = ny * Self.width + nx
+                if cells[n] == target { cells[n] = value; stack.append(n) }
+            }
+        }
+        return true
     }
 
     mutating func clear() {

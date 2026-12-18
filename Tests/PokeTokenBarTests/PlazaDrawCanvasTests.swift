@@ -70,7 +70,8 @@ final class PlazaDrawCanvasTests: XCTestCase {
             ([96, 0], 1, 1),
             ([0, -1], 1, 1),
             ([5, 5, 6, 64], 1, 1),
-            ([5, 5], 9, 1),
+            ([5, 5], 17, 1),
+            ([5, 5], 1, 7),
             ([5, 5], 1, 2),
             ([5, 5], -1, 1),
             ([5, 5], 1, -1),
@@ -107,8 +108,10 @@ final class PlazaDrawCanvasTests: XCTestCase {
         XCTAssertNil(PlazaDrawCanvas(packed: Data()), "empty data")
         let tooLong = Data([UInt8](repeating: 1, count: 2 * PlazaDrawCanvas.width * PlazaDrawCanvas.height + 2))
         XCTAssertNil(PlazaDrawCanvas(packed: tooLong), "longer than any valid run list")
-        var badColour = empty; badColour[1] = 9
-        XCTAssertNil(PlazaDrawCanvas(packed: Data(badColour)), "colour 9")
+        var badColour = empty; badColour[1] = 17
+        XCTAssertNil(PlazaDrawCanvas(packed: Data(badColour)), "colour 17")
+        var topColour = empty; topColour[1] = 16
+        XCTAssertNotNil(PlazaDrawCanvas(packed: Data(topColour)), "colour 16 is the last pen")
     }
 
     func testTheSameStrokesMakeTheSameCanvasOnEverySystem() {
@@ -121,12 +124,63 @@ final class PlazaDrawCanvasTests: XCTestCase {
         XCTAssertEqual(hash, 4530018231119120435, "FNV-1a 64 of the cells; the Windows run must produce the same")
     }
 
+    // MARK: - Fill and the wider tool set
+
+    func testAFillChangesTheRegionUpToItsBorderAndNotAcrossDiagonals() {
+        var c = PlazaDrawCanvas()
+        c.stroke(points: [10, 10, 20, 10, 20, 20, 10, 20, 10, 10], color: 1, width: 1)
+        XCTAssertTrue(c.fill(x: 15, y: 15, color: 14))
+        XCTAssertEqual(c[15, 15], 14)
+        XCTAssertEqual(c[11, 11], 14)
+        XCTAssertEqual(c[5, 5], 0)
+        for (x, y) in [(10, 10), (20, 10), (20, 20), (10, 20), (15, 10), (10, 15)] { XCTAssertEqual(c[x, y], 1, "border (\(x), \(y))") }
+        // A closed box whose 2x2 inside is cut by a diagonal wall: the two cells touching only at a corner stay apart.
+        var d = PlazaDrawCanvas()
+        d.stroke(points: [39, 39, 42, 39, 42, 42, 39, 42, 39, 39], color: 1, width: 1)
+        d.stroke(points: [40, 40, 41, 41], color: 1, width: 1)
+        XCTAssertTrue(d.fill(x: 40, y: 41, color: 3))
+        XCTAssertEqual(d[40, 41], 3)
+        XCTAssertEqual(d[41, 40], 0, "the fill did not cross the diagonal")
+    }
+
+    func testAFillOnAnEmptyCanvasCoversEveryCell() {
+        var c = PlazaDrawCanvas()
+        XCTAssertTrue(c.fill(x: 0, y: 0, color: 16))
+        XCTAssertTrue(c.cells.allSatisfy { $0 == 16 })
+    }
+
+    func testAFillThatChangesNothingOrIsOutOfBoundsReturnsFalse() {
+        var c = PlazaDrawCanvas()
+        XCTAssertTrue(c.fill(x: 3, y: 3, color: 5))
+        XCTAssertFalse(c.fill(x: 3, y: 3, color: 5))
+        let before = c
+        XCTAssertFalse(c.fill(x: -1, y: 0, color: 2))
+        XCTAssertFalse(c.fill(x: 96, y: 0, color: 2))
+        XCTAssertFalse(c.fill(x: 0, y: 64, color: 2))
+        XCTAssertFalse(c.fill(x: 0, y: -1, color: 2))
+        XCTAssertFalse(c.fill(x: 0, y: 0, color: 17))
+        XCTAssertFalse(c.fill(x: 0, y: 0, color: -1))
+        XCTAssertEqual(c, before)
+    }
+
+    func testTheNewWidthsAndColoursAreAccepted() {
+        var c = PlazaDrawCanvas()
+        XCTAssertTrue(c.stroke(points: [20, 20, 30, 20], color: 16, width: 9))
+        XCTAssertFalse(c.stroke(points: [5, 5], color: 1, width: 7))
+        XCTAssertFalse(c.stroke(points: [5, 5], color: 17, width: 1))
+        XCTAssertEqual(PlazaDrawCanvas.penWidths, [1, 3, 5])
+        XCTAssertEqual(PlazaDrawCanvas.eraserWidths, [3, 5, 9])
+        XCTAssertEqual(PlazaDrawCanvas.widths, [1, 3, 5, 9])
+        XCTAssertEqual(PlazaDrawCanvas.colorCount, 17)
+        XCTAssertEqual(PlazaDrawCanvas(packed: c.packed()), c, "colour 16 round-trips")
+    }
+
     func testTheBitmapUsesThePaletteCellByCell() {
         var c = PlazaDrawCanvas()
         c.stroke(points: [3, 3, 60, 3], color: 6, width: 1)
         var palette: [PlazaRGBA] = []
         for i in 0..<PlazaDrawCanvas.colorCount {
-            palette.append(PlazaRGBA(r: UInt8(i * 20), g: UInt8(i * 10 + 1), b: UInt8(255 - i), a: 255))
+            palette.append(PlazaRGBA(r: UInt8(i * 15), g: UInt8(i * 10 + 1), b: UInt8(255 - i), a: 255))
         }
         let bm = c.bitmap(palette: palette)
         XCTAssertEqual(bm.width, 96)
