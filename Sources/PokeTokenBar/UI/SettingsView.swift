@@ -392,6 +392,8 @@ struct SettingsView: View {
                     Toggle(l.floatingPetAgentActivityLabel, isOn: $store.floatingPetAgentActivity)
                         .labelsHidden().toggleStyle(.switch).controlSize(.small)
                 }
+                Divider()
+                groupRow { MeetingSettingsRow(store: store, l: l) }
             }
         }
     }

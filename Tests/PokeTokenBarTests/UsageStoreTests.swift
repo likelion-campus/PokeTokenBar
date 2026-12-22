@@ -399,6 +399,14 @@ final class UsageStoreTests: XCTestCase {
         XCTAssertTrue(makeStore(providers: [claude]).alwaysFacesBack, "persists across restarts")
     }
 
+    func testMeetingRecordingDefaultsOffAndPersists() async {
+        let claude = FakeUsageProvider(id: "claude_code", displayName: "Claude Code", daily: todayDaily(1_000))
+        let store = makeStore(providers: [claude])
+        XCTAssertFalse(store.meetingRecordingEnabled)
+        store.meetingRecordingEnabled = true
+        XCTAssertTrue(makeStore(providers: [claude]).meetingRecordingEnabled, "persists across restarts")
+    }
+
     /// Bubble picker is pure: critical beats warn; within a tier higher utilization wins (stable choice).
     func testBubbleAlertPicksHighestSeverityThenUtilization() async {
         let warnLow = UsageStore.LimitAlert(key: "a", window: "A", isCritical: false, utilization: 81)

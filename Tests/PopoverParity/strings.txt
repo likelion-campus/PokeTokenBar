@@ -194,6 +194,7 @@ limitsAccount | P21
 limitsOfficial | P15
 limitsTapToLoad | P19
 loadingPokemonDetails | D7
+meetingBubble | F2 | n/a: meeting recording is Mac only (docs/reference/windows-differences.md)
 menuBarSectionTitle | G10
 menuLimitColor | G10
 menuLimitColorHint | G10

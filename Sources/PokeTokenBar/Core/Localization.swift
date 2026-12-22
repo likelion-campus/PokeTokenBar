@@ -452,6 +452,86 @@ struct L {
     var floatingPetBubbleAlertsLabel: String {
         t("말풍선으로 알림 받기", "Show notifications as bubbles", "通知を吹き出しで表示", "Mostrar notificaciones como globos", "Afficher les notifications en bulles", "Mostrar notificações em balões", "Benachrichtigungen als Sprechblasen anzeigen", "Показывать уведомления в облачке")
     }
+    // MARK: Meeting recording (Mac only)
+    var meetingStart: String {
+        t("회의 녹음 시작", "Start recording meeting", "会議の録音を開始", "Grabar reunión", "Enregistrer la réunion", "Gravar reunião", "Besprechung aufnehmen", "Начать запись встречи")
+    }
+    var meetingStarting: String {
+        t("녹음을 시작하는 중…", "Starting the recording…", "録音を開始しています…", "Iniciando la grabación…", "Démarrage de l’enregistrement…", "Iniciando a gravação…", "Aufnahme wird gestartet…", "Запись запускается…")
+    }
+    func meetingStop(minutes: Int) -> String {
+        t("회의 녹음 종료 · \(minutes)분째", "Stop recording · \(minutes) min", "録音を終了 · \(minutes)分経過", "Detener grabación · \(minutes) min", "Arrêter l’enregistrement · \(minutes) min", "Parar gravação · \(minutes) min", "Aufnahme beenden · \(minutes) Min.", "Остановить запись · \(minutes) мин")
+    }
+    var meetingOpenFolder: String {
+        t("회의 녹음 폴더 열기", "Open recordings folder", "録音フォルダを開く", "Abrir carpeta de grabaciones", "Ouvrir le dossier des enregistrements", "Abrir pasta de gravações", "Aufnahmeordner öffnen", "Открыть папку записей")
+    }
+    var meetingBadgeRecording: String {
+        t("녹음 중", "Recording", "録音中", "Grabando", "Enreg.", "Gravando", "Aufnahme", "Запись")
+    }
+    var meetingBadgeTranscribing: String {
+        t("받아쓰는 중", "Transcribing", "文字起こし中", "Transcribiendo", "Transcription", "Transcrevendo", "Transkription", "Расшифровка")
+    }
+    var meetingBadgeSaved: String {
+        t("저장됨", "Saved", "保存済み", "Guardado", "Enregistré", "Salvo", "Gesichert", "Сохранено")
+    }
+    var meetingSavedTitle: String {
+        t("회의 녹음을 저장했어요", "Meeting recording saved", "会議の録音を保存しました", "Grabación de la reunión guardada", "Enregistrement de la réunion sauvegardé", "Gravação da reunião salva", "Besprechungsaufnahme gesichert", "Запись встречи сохранена")
+    }
+    var meetingSavedBody: String {
+        t("회의 이름을 적어 주세요. 비워 두면 날짜와 시간으로 저장돼요.", "Name this meeting, or leave it empty to keep the date and time.", "会議名を入力してください。空欄の場合は日時で保存されます。", "Escribe un nombre o déjalo vacío para usar la fecha y la hora.", "Donnez un nom à la réunion ou laissez vide pour garder la date et l’heure.", "Dê um nome à reunião ou deixe em branco para usar a data e a hora.", "Gib der Besprechung einen Namen oder lass das Feld für Datum und Uhrzeit leer.", "Введите название встречи или оставьте поле пустым, чтобы сохранить дату и время.")
+    }
+    var meetingNamePlaceholder: String {
+        t("회의 이름", "Meeting name", "会議名", "Nombre de la reunión", "Nom de la réunion", "Nome da reunião", "Name der Besprechung", "Название встречи")
+    }
+    var meetingNameDone: String {
+        t("완료", "Done", "完了", "Listo", "OK", "Concluir", "Fertig", "Готово")
+    }
+    var meetingOpenPrivacySettings: String {
+        t("마이크 설정 열기…", "Open microphone settings…", "マイクの設定を開く…", "Abrir ajustes del micrófono…", "Ouvrir les réglages du micro…", "Abrir ajustes do microfone…", "Mikrofoneinstellungen öffnen…", "Открыть настройки микрофона…")
+    }
+    var meetingSettingLabel: String {
+        t("펫으로 회의 녹음", "Record meetings with the pet", "ペットで会議を録音", "Grabar reuniones con la mascota", "Enregistrer les réunions avec le compagnon", "Gravar reuniões com o mascote", "Besprechungen mit dem Pokémon aufnehmen", "Записывать встречи через питомца")
+    }
+    var meetingSettingHint: String {
+        t("펫을 오른쪽 클릭해 시작해요. 녹음은 이 맥에만 저장되고, macOS 26부터 한국어 글로도 옮겨요.", "Right-click the pet to start. Recordings stay on this Mac; macOS 26 or later also transcribes Korean speech.", "ペットを右クリックして開始します。録音はこのMacにのみ保存され、macOS 26以降では韓国語の文字起こしもします。", "Haz clic derecho en la mascota para empezar. Las grabaciones se quedan en este Mac; desde macOS 26 también se transcribe el coreano.", "Clic droit sur le compagnon pour commencer. Les enregistrements restent sur ce Mac ; macOS 26 ou version ultérieure transcrit aussi le coréen.", "Clique com o botão direito no mascote para começar. As gravações ficam neste Mac; no macOS 26 ou posterior a fala em coreano também é transcrita.", "Zum Starten mit der rechten Maustaste auf das Pokémon klicken. Aufnahmen bleiben auf diesem Mac; ab macOS 26 wird Koreanisch auch transkribiert.", "Щёлкните питомца правой кнопкой, чтобы начать. Записи остаются на этом Mac; в macOS 26 и новее корейская речь также расшифровывается.")
+    }
+    var meetingMicrophoneDeniedTitle: String {
+        t("마이크를 쓸 수 없어요", "No microphone access", "マイクを使えません", "Sin acceso al micrófono", "Micro non autorisé", "Sem acesso ao microfone", "Kein Mikrofonzugriff", "Нет доступа к микрофону")
+    }
+    var meetingMicrophoneDeniedBody: String {
+        t("펫을 오른쪽 클릭해 마이크 설정을 열어 주세요.", "Right-click me to open the setting.", "右クリックで設定を開けます。", "Haz clic derecho para abrir el ajuste.", "Clic droit pour ouvrir le réglage.", "Clique com o direito para abrir o ajuste.", "Rechtsklick öffnet die Einstellung.", "Правый клик откроет настройку.")
+    }
+    var meetingDiskFullTitle: String {
+        t("저장 공간이 부족해요", "Not enough disk space", "空き容量が不足しています", "Falta espacio en disco", "Espace disque insuffisant", "Pouco espaço em disco", "Zu wenig Speicherplatz", "Мало места на диске")
+    }
+    var meetingDiskFullBody: String {
+        t("공간을 비우고 다시 녹음해 주세요.", "Free some space, then record again.", "空きを作って録音し直してください。", "Libera espacio y graba de nuevo.", "Libérez de la place et réessayez.", "Libere espaço e grave de novo.", "Gib Speicher frei und starte neu.", "Освободите место и повторите.")
+    }
+    var meetingCannotRecordTitle: String {
+        t("녹음을 시작하지 못했어요", "Recording did not start", "録音を開始できません", "No se pudo grabar", "Échec de l’enregistrement", "A gravação não começou", "Aufnahme nicht gestartet", "Запись не началась")
+    }
+    var meetingCannotRecordBody: String {
+        t("마이크를 확인하고 다시 시도해 주세요.", "Check the microphone and try again.", "マイクを確認してもう一度お試しください。", "Revisa el micrófono y reinténtalo.", "Vérifiez le micro et réessayez.", "Verifique o microfone e tente de novo.", "Prüfe das Mikrofon und versuche es neu.", "Проверьте микрофон и повторите.")
+    }
+    var meetingInterruptedTitle: String {
+        t("녹음이 중간에 멈췄어요", "Recording stopped early", "録音が途中で止まりました", "La grabación se cortó", "Enregistrement interrompu", "A gravação foi interrompida", "Aufnahme abgebrochen", "Запись прервалась")
+    }
+    var meetingInterruptedBody: String {
+        t("멈추기 전까지는 저장했어요.", "Everything until then is saved.", "それまでの分は保存しました。", "Lo anterior está guardado.", "Le début est sauvegardé.", "O que veio antes foi salvo.", "Alles bis dahin ist gesichert.", "Записанное сохранено.")
+    }
+    var meetingNotTranscribedTitle: String {
+        t("글로 옮기지 못했어요", "Not transcribed", "文字起こしできませんでした", "No se pudo transcribir", "Transcription impossible", "Não foi transcrita", "Nicht transkribiert", "Не удалось расшифровать")
+    }
+    var meetingNotTranscribedBody: String {
+        t("녹음은 저장했어요. 앱을 다시 켜면 또 시도해요.", "The audio is saved. I retry at next launch.", "録音は保存済み。次回起動時に再試行します。", "El audio está guardado. Reintento al abrir.", "L’audio est sauvegardé. Nouvel essai au lancement.", "O áudio foi salvo. Tento de novo ao abrir.", "Audio gesichert. Neuer Versuch beim Start.", "Аудио сохранено. Повтор при запуске.")
+    }
+    var meetingNoSpeechTitle: String {
+        t("말소리를 찾지 못했어요", "No speech found", "音声が見つかりません", "No se detectó voz", "Aucune parole détectée", "Nenhuma fala encontrada", "Keine Sprache erkannt", "Речь не найдена")
+    }
+    var meetingNoSpeechBody: String {
+        t("녹음 파일은 저장했어요.", "The audio is saved.", "録音ファイルは保存しました。", "El audio está guardado.", "L’audio est sauvegardé.", "O áudio foi salvo.", "Die Aufnahme ist gesichert.", "Аудиофайл сохранён.")
+    }
+
     var floatingPetMenuOpen: String { t("토큰 바 열기", "Open Token Bar", "トークンバーを開く", "Abrir Token Bar", "Ouvrir Token Bar", "Abrir o Token Bar", "Token Bar öffnen", "Открыть Token Bar") }
     var floatingPetMenuHide: String {
         t("플로팅 펫 끄기", "Turn off floating pet", "フローティングペットをオフ", "Desactivar mascota flotante", "Désactiver le compagnon flottant", "Desativar mascote flutuante", "Schwebendes Pokémon ausschalten", "Выключить питомца на экране")

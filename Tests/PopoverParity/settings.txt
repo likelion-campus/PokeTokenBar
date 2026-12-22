@@ -17,6 +17,7 @@
 "growthDifficulty" | G9
 "limitDisplayMode" | G5
 "limitNotifications" | G14
+"meetingRecordingEnabled" | G12 | n/a: meeting recording is Mac only (docs/reference/windows-differences.md)
 "menuLimitColorMode" | G10
 "refreshInterval" | G3
 "shopDifficulty" | G9

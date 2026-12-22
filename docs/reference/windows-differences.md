@@ -117,6 +117,7 @@ and agent reactions, the `poketokenbar:` link and the plaza obstacle race and th
 
 | Difference | Reason |
 |---|---|
+| No meeting recording: the pet's and the tray's menus have no recording rows and Settings has no switch | it uses Apple's recorder and on-device speech model; Windows needs its own of both |
 | A saved place whose monitor is gone shows the pet in the default corner and is kept; the pet returns when the monitor does (the Mac saves the corner) | user ruling 2026-11-18: a monitor away for a moment (a dock, a projector) must not lose the place |
 | A move onto a monitor of another scale keeps the pet's size until the drag ends, then takes the new size; otherwise it goes where Windows suggests | Windows only: per-monitor DPI (the Mac's points are the same on every screen); growing in place at a mixed-DPI edge could flip sizes without end |
 | With the popover open, a press on the pet closes it when the press ends (a click, or the drop of a drag); the Mac closes it when the press starts | Win32: closing the active popover while the button is down moves the foreground away and ends the pet's mouse capture, so the prayer or the drag would be lost |

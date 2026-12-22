@@ -55,6 +55,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSLocalNetworkUsageDescription</key><string>같은 와이파이의 팀원과 포켓몬 소식을 주고받기 위해 필요해요.</string>
+    <key>NSMicrophoneUsageDescription</key><string>회의 녹음을 시작하면 마이크 소리를 이 맥에만 저장해요.</string>
     <key>NSBonjourServices</key>
     <array>
         <string>_ptbteam._tcp</string>

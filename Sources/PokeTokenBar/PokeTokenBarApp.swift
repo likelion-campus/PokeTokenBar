@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var usageReporter: UsageReporter?
     private var updater: UpdateChecker!
     private var floatingPet: FloatingPetController!
+    private var meeting: MeetingRecorder!
     private let navigation = PopoverNavigation()
     private var plaza: PlazaWindowController!
     private var teamNotificationDelegate: TeamNotificationDelegate?
@@ -65,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var needsSpriteLayout = true
 
     func applicationWillTerminate(_ notification: Notification) {
+        meeting?.stopForQuit()   // closes the audio file
         plaza?.persistState()
         teamRuntime?.flush()
         companion?.flush()   // update() skips unchanged saves; quit writes whatever is current
@@ -122,8 +124,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         updater = UpdateChecker()
         store.localizationLanguage = companion.language   // 알림 현지화용 미러 시드
         store.onRefresh = { [weak self] in self?.onStoreRefreshed() }   // 한도 로드 후 companion·사탕 지급
+        meeting = MeetingRecorder(language: { [companion] in companion!.language })
+        if store.meetingRecordingEnabled { Task { await meeting.finishLeftovers() } }
         floatingPet = FloatingPetController(
-            store: store, companion: companion,
+            store: store, companion: companion, meeting: meeting,
             onOpenPopover: { [weak self] in self?.openPopover() },
             onHide: { [weak self] in self?.store.floatingPetEnabled = false }
         )   // 데스크톱 플로팅 펫(옵트인)
@@ -746,6 +750,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // Attaching the menu only for this click keeps left click on the popover. performClick
         // tracks the menu synchronously, with the button highlighted like any other status menu.
         statusItem.menu = StatusItemMenu.build(entries, target: self, selector: #selector(handleStatusMenu(_:)))
+        statusItem.menu?.insertOnTop(meeting.statusMenuItems())
         button.performClick(nil)
         statusItem.menu = nil
     }

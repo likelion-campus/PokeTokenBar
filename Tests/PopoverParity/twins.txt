@@ -221,13 +221,13 @@ UI/FloatingPetPanel.swift#FloatingPetController.panelDidMove | Popover/FloatingP
 UI/FloatingPetPanel.swift#FloatingPetController.sync | Popover/FloatingPetRules.swift#FloatingPetModel.make | pin 6b0c8ceeb5edf0c3
 UI/FloatingPetPanel.swift#FloatingPetController.show | Popover/FloatingPetRules.swift#FloatingPetModel.make | pin 541b8522521e3056
 UI/FloatingPetPanel.swift#FloatingPetController.hide | Platform/Windows/Popover/WinFloatingPet.swift#WinFloatingPet.hideWindow | pin 2f930c862fda182a
-UI/FloatingPetPanel.swift#FloatingPetView.body | Popover/FloatingPetRules.swift#FloatingPetModel.make | pin 6e9fff91ba13ca7f
+UI/FloatingPetPanel.swift#FloatingPetView.body | Popover/FloatingPetRules.swift#FloatingPetModel.make | pin 5d971c44fb25e30c
 UI/FloatingPetPanel.swift#FloatingPetController.petClicked | Popover/FloatingPetRules.swift#FloatingPetActions.petClicked | pin 929a45e970deca62
-UI/FloatingPetPanel.swift#FloatingPetController.makeHostingView | Popover/FloatingPetRules.swift#FloatingPetActions.perform | pin d7261108d473d337
+UI/FloatingPetPanel.swift#FloatingPetController.makeHostingView | Popover/FloatingPetRules.swift#FloatingPetActions.perform | pin 468b23d58a227d52
 UI/FloatingPetPanel.swift#PetHostingView.mouseDown | Popover/FloatingPetRules.swift#FloatingPetPointer.down | pin ad1e017bd5a3c8de
 UI/FloatingPetPanel.swift#PetHostingView.mouseDragged | Popover/FloatingPetRules.swift#FloatingPetPointer.drag | pin d01ab5cd927117e2
 UI/FloatingPetPanel.swift#PetHostingView.mouseUp | Popover/FloatingPetRules.swift#FloatingPetPointer.up | pin 1943758499896f6c
-UI/FloatingPetPanel.swift#PetHostingView.showContextMenu | Popover/FloatingPetRules.swift#FloatingPetMenu.entries | pin cc6ef9f2f042b145
+UI/FloatingPetPanel.swift#PetHostingView.showContextMenu | Popover/FloatingPetRules.swift#FloatingPetMenu.entries | pin 58f4d29f5bdfcc4c
 PokeTokenBarApp.swift#AppDelegate.openPopover | Platform/Windows/Popover/WinFloatingPet.swift#WinFloatingPet.openPopover | pin c75042de6088a90a
 # --- stage 7 Task 22 (end) ---
 # --- stage 7 Task 23: the pet's bubbles, hearts, prayers, hover and agent activity (begin) ---
@@ -265,7 +265,7 @@ UI/FloatingPetPanel.swift#AgentBob | Popover/FloatingPetExtras.swift#FloatingPet
 UI/FloatingPetPanel.swift#PrayerBurst | Popover/FloatingPetExtras.swift#FloatingPetPrayerArt | pin c8d4b0618b27f845
 UI/FloatingPetPanel.swift#PrayerEmojiFrame | Popover/FloatingPetExtras.swift#FloatingPetPrayerArt.particle | pin 44f17c08a0496a7d
 UI/FloatingPetPanel.swift#HeartBubbleArt | Popover/FloatingPetExtras.swift#FloatingPetHeartArt | pin 3fd7c5cef17a45d0
-UI/FloatingPetPanel.swift#FloatingPetView.body | Popover/FloatingPetExtras.swift#FloatingPetPrayerArt.wobbleAngle | pin 6e9fff91ba13ca7f
+UI/FloatingPetPanel.swift#FloatingPetView.body | Popover/FloatingPetExtras.swift#FloatingPetPrayerArt.wobbleAngle | pin 5d971c44fb25e30c
 # The hearts' anchor over a bitmap instead of an NSImage (the scan over the same pixels; the equivalence test) and the one
 # anchor for an animation; the hearts' cells. The bubble's and the hearts' entrance (FloatingPetPopIn, SwiftUI's spring)
 # are the view body's transitions: the body's pin above guards them.
