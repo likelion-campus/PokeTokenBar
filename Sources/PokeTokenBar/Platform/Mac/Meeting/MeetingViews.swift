@@ -1,6 +1,7 @@
 import SwiftUI
 
 /// "● Recording" on the pet. It only tells; the menu starts and stops.
+@MainActor
 struct MeetingBadgeView: View {
     let recorder: MeetingRecorder
 
@@ -29,6 +30,7 @@ struct MeetingBadgeView: View {
 }
 
 /// The switch in Settings, under the floating pet.
+@MainActor
 struct MeetingSettingsRow: View {
     @Bindable var store: UsageStore
     let l: L
