@@ -3,7 +3,7 @@ import Observation
 
 /// Records a meeting from the pet's right-click menu and writes its transcript and summary next to the audio. The
 /// recording runs in `folder`, the app's own; the finished files go to `library`, which macOS may refuse. Only the
-/// transcript leaves this Mac, and only for the summary the user chose. No text or file name is logged.
+/// transcript leaves this Mac, and only for the summary selected in Settings (Claude unless changed). No text or file name is logged.
 @MainActor
 @Observable
 final class MeetingRecorder: NSObject {

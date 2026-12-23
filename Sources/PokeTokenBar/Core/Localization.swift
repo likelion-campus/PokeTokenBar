@@ -538,7 +538,7 @@ struct L {
         t("회의 요약", "Meeting summary", "会議の要約", "Resumen de la reunión", "Résumé de réunion", "Resumo da reunião", "Zusammenfassung", "Сводка встречи")
     }
     var meetingSummaryHint: String {
-        t("요약을 고르면 받아쓰기 글이 그 회사 서버로 보내집니다.", "Choosing one sends the transcript to that company’s servers.", "選ぶと、文字起こしがその会社のサーバーに送信されます。", "Al elegir una, la transcripción se envía a los servidores de esa empresa.", "Si vous en choisissez une, la transcription est envoyée aux serveurs de cette société.", "Ao escolher uma, a transcrição é enviada aos servidores dessa empresa.", "Bei einer Auswahl wird das Transkript an die Server dieser Firma gesendet.", "При выборе расшифровка отправляется на серверы этой компании.")
+        t("받아쓰기 글이 고른 AI의 회사 서버로 보내집니다. 요약 안 함을 고르면 보내지 않아요.", "The transcript is sent to the servers of the AI selected here. No summary sends nothing.", "文字起こしは、ここで選択中のAIの会社のサーバーに送信されます。「要約しない」なら送信しません。", "La transcripción se envía a los servidores de la IA seleccionada. Con «Sin resumen» no se envía nada.", "La transcription est envoyée aux serveurs de l’IA sélectionnée. « Pas de résumé » n’envoie rien.", "A transcrição é enviada aos servidores da IA selecionada. “Sem resumo” não envia nada.", "Das Transkript geht an die Server der ausgewählten KI. „Keine“ sendet nichts.", "Расшифровка отправляется на серверы выбранного ИИ. «Без сводки» — ничего не отправляется.")
     }
     var meetingSummaryClaude: String {
         t("본인 Claude (기본)", "My Claude (default)", "自分のClaude（標準）", "Mi Claude (predet.)", "Mon Claude (défaut)", "Meu Claude (padrão)", "Mein Claude (Standard)", "Мой Claude (по умолч.)")
