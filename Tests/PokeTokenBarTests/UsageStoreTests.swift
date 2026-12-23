@@ -405,6 +405,11 @@ final class UsageStoreTests: XCTestCase {
         XCTAssertFalse(store.meetingRecordingEnabled)
         store.meetingRecordingEnabled = true
         XCTAssertTrue(makeStore(providers: [claude]).meetingRecordingEnabled, "persists across restarts")
+        XCTAssertEqual(store.meetingSummaryProvider, .claude)
+        for choice in UsageStore.MeetingSummaryProvider.allCases {
+            store.meetingSummaryProvider = choice
+            XCTAssertEqual(makeStore(providers: [claude]).meetingSummaryProvider, choice)
+        }
     }
 
     /// Bubble picker is pure: critical beats warn; within a tier higher utilization wins (stable choice).

@@ -16,6 +16,9 @@ final class MeetingRecorderTests: XCTestCase {
         var free: Int64? = 10_000_000_000
         var packError: Error?
         var fail: (@MainActor () -> Void)?
+        var summary: Result<String, Error> = .success("minutes")
+        var summarized: [(text: String, provider: UsageStore.MeetingSummaryProvider)] = []
+        var duringSummary: (() -> Void)?
 
         @MainActor var backend: MeetingRecorder.Backend {
             .init(requestMicrophone: { self.allowed },
@@ -37,6 +40,11 @@ final class MeetingRecorderTests: XCTestCase {
                       self.transcribed.append(file)
                       return try self.transcript.get()
                   },
+                  summarize: { text, provider in
+                      self.summarized.append((text, provider))
+                      self.duringSummary?()
+                      return try self.summary.get()
+                  },
                   askName: { _ in self.name })
         }
     }
@@ -50,7 +58,7 @@ final class MeetingRecorderTests: XCTestCase {
     }
 
     private func files(_ folder: URL) -> [String] {
-        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).sorted()
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []).filter { !$0.hasPrefix(".") }.sorted()
     }
 
     func testRecordNameAndTranscribe() async throws {
@@ -212,6 +220,119 @@ final class MeetingRecorderTests: XCTestCase {
         XCTAssertEqual(fake.transcribed.count, 1)
     }
 
+    // MARK: summary
+
+    private func recorder(_ fake: Fake, _ folder: URL, library: URL? = nil,
+                          _ provider: UsageStore.MeetingSummaryProvider = .claude) -> MeetingRecorder {
+        MeetingRecorder(folder: folder, library: library, backend: fake.backend, summaryProvider: { provider }, language: { .en })
+    }
+
+    func testTheChosenAISummarizesTheTranscriptNextToIt() async throws {
+        let fake = Fake(), folder = folder()
+        let recorder = recorder(fake, folder, .codex)
+        var badge: MeetingRecorder.Badge?
+        fake.duringSummary = { badge = recorder.badge }
+        await recorder.start()
+        await recorder.stop()?.value
+        XCTAssertEqual(fake.summarized.map(\.text), ["hello"])
+        XCTAssertEqual(fake.summarized.map(\.provider), [.codex])
+        XCTAssertEqual(badge, .summarizing)
+        XCTAssertEqual(recorder.badge, .saved)
+        let summary = try XCTUnwrap(files(folder).first { $0.hasSuffix(".md") })
+        XCTAssertTrue(summary.precomposedStringWithCanonicalMapping.hasSuffix(" 요약.md"))
+        XCTAssertEqual(try String(contentsOf: folder.appendingPathComponent(summary), encoding: .utf8), "minutes")
+    }
+
+    func testAFailedSummaryKeepsTheRecordingAndTheTranscript() async {
+        for (error, notice) in [(MeetingSummarizer.Failure.notSetUp as Error, MeetingRecorder.Problem.summaryNotSetUp),
+                                (MeetingSummarizer.Failure.failed, .notSummarized), (Boom(), .notSummarized)] {
+            let fake = Fake(), folder = folder()
+            fake.summary = .failure(error)
+            let recorder = recorder(fake, folder)
+            await recorder.start()
+            await recorder.stop()?.value
+            XCTAssertEqual(recorder.notice, notice)
+            XCTAssertNil(recorder.badge)
+            XCTAssertEqual(files(folder).map { ($0 as NSString).pathExtension }, ["m4a", "txt"])
+            await recorder.finishLeftovers()
+            XCTAssertEqual(fake.summarized.count, 1, "a failed summary is not sent again by itself")
+        }
+    }
+
+    func testNothingIsSentWithoutAChoiceOrWithoutSpeech() async {
+        let fake = Fake(), folder = folder()
+        let off = recorder(fake, folder, .off)
+        await off.start()
+        await off.stop()?.value
+        await recorder(fake, folder).finishLeftovers()
+        XCTAssertTrue(fake.summarized.isEmpty, "a meeting that ended without a summary is not sent when one is chosen later")
+        fake.transcript = .success("")
+        let silent = recorder(fake, folder)
+        await silent.start()
+        await silent.stop()?.value
+        XCTAssertTrue(fake.summarized.isEmpty)
+        XCTAssertEqual(silent.notice, .noSpeech)
+    }
+
+    func testAQuitDuringTheSummaryIsFinishedAtTheNextLaunch() async throws {
+        let fake = Fake(), folder = folder()
+        let copy = folder.appendingPathExtension("copy")
+        addTeardownBlock { try? FileManager.default.removeItem(at: copy) }
+        fake.duringSummary = { try? FileManager.default.copyItem(at: folder, to: copy) }   // what a quit right now leaves
+        let first = recorder(fake, folder)
+        await first.start()
+        await first.stop()?.value
+        fake.duringSummary = nil
+        let list = copy.appendingPathComponent(".unfinished.json")
+        let paths = try JSONDecoder().decode([String].self, from: Data(contentsOf: list))
+        XCTAssertEqual(paths.count, 1)
+        try JSONEncoder().encode(paths.map { copy.path + "/" + ($0 as NSString).lastPathComponent }).write(to: list)
+
+        await recorder(fake, copy).finishLeftovers()
+        XCTAssertEqual(fake.summarized.count, 2)
+        XCTAssertEqual(fake.transcribed.count, 1, "the transcript was done already")
+        XCTAssertEqual(files(copy).count, 3)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: list.path))
+    }
+
+    // MARK: where the files go
+
+    func testFinishedFilesGoToTheLibraryWhoseNameIsComposed() async throws {
+        let fake = Fake(), folder = folder(), documents = self.folder()
+        try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true)
+        let library = documents.appendingPathComponent("회의록 녹음", isDirectory: true)
+        let recorder = recorder(fake, folder, library: library)
+        await recorder.start()
+        XCTAssertEqual(files(folder).count, 1, "the running recording stays in the app's folder")
+        XCTAssertEqual(files(documents), [])
+        await recorder.stop()?.value
+        XCTAssertEqual(files(folder), [])
+        XCTAssertEqual(files(library).count, 3)
+        XCTAssertNil(recorder.notice)
+        let stored = try XCTUnwrap(files(documents).first)
+        XCTAssertEqual(Array(stored.utf8), Array("회의록 녹음".precomposedStringWithCanonicalMapping.utf8))
+        let open = await recorder.folderToOpen()
+        XCTAssertEqual(open, library)
+
+        let again = self.recorder(fake, folder, library: library)
+        await again.start()
+        await again.stop()?.value
+        XCTAssertEqual(files(library).count, 6, "a meeting in the same minute replaces nothing")
+    }
+
+    func testARefusedDocumentsFolderKeepsEverythingInTheAppsFolder() async throws {
+        let fake = Fake(), folder = folder(), documents = self.folder()
+        try FileManager.default.createDirectory(at: documents, withIntermediateDirectories: true,
+                                                attributes: [.posixPermissions: 0o500])
+        let recorder = recorder(fake, folder, library: documents.appendingPathComponent("회의록 녹음", isDirectory: true))
+        await recorder.start()
+        await recorder.stop()?.value
+        XCTAssertEqual(recorder.notice, .documentsDenied)
+        XCTAssertEqual(files(folder).count, 3)
+        let open = await recorder.folderToOpen()
+        XCTAssertEqual(open, folder)
+    }
+
     // MARK: names
 
     func testAnUnnamedRecordingKeepsItsDateAndNeverReplacesAnother() throws {
@@ -232,9 +353,8 @@ final class MeetingRecorderTests: XCTestCase {
 
     /// The bubble shows two lines of body and one of title; a longer text would be cut.
     func testEveryNoticeFitsTheBubbleInEveryLanguage() {
-        let all: [MeetingRecorder.Problem] = [.microphoneDenied, .diskFull, .cannotRecord, .interrupted, .notTranscribed, .noSpeech]
         for language in AppLanguage.allCases {
-            for problem in all {
+            for problem in MeetingRecorder.Problem.allCases {
                 let content = L(language).meetingBubble(problem)
                 let layout = FloatingPetController.measureSpeechBubbleLayout(title: content.title, body: content.body)
                 XCTAssertFalse(layout.wouldTruncate, "\(language) \(content.body)")

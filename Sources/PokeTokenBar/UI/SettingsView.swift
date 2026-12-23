@@ -394,6 +394,10 @@ struct SettingsView: View {
                 }
                 Divider()
                 groupRow { MeetingSettingsRow(store: store, l: l) }
+                if store.meetingRecordingEnabled {
+                    Divider()
+                    groupRow { MeetingSummaryRow(store: store, l: l) }
+                }
             }
         }
     }

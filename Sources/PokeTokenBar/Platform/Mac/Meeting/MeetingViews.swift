@@ -24,6 +24,7 @@ struct MeetingBadgeView: View {
         switch badge {
         case .recording: recorder.l.meetingBadgeRecording
         case .transcribing: recorder.l.meetingBadgeTranscribing
+        case .summarizing: recorder.l.meetingBadgeSummarizing
         case .saved: recorder.l.meetingBadgeSaved
         }
     }
@@ -45,6 +46,31 @@ struct MeetingSettingsRow: View {
             Spacer()
             Toggle(l.meetingSettingLabel, isOn: $store.meetingRecordingEnabled)
                 .labelsHidden().toggleStyle(.switch).controlSize(.small)
+        }
+    }
+}
+
+/// Who summarizes, under that switch while it is on.
+@MainActor
+struct MeetingSummaryRow: View {
+    @Bindable var store: UsageStore
+    let l: L
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(l.meetingSummaryLabel)
+                Text(l.meetingSummaryHint).font(.caption2).foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer()
+            Picker(l.meetingSummaryLabel, selection: $store.meetingSummaryProvider) {
+                Text(l.meetingSummaryClaude).tag(UsageStore.MeetingSummaryProvider.claude)
+                Text(verbatim: "Codex").tag(UsageStore.MeetingSummaryProvider.codex)
+                Text(verbatim: "Kiro").tag(UsageStore.MeetingSummaryProvider.kiro)
+                Text(l.meetingSummaryOff).tag(UsageStore.MeetingSummaryProvider.off)
+            }
+            .labelsHidden().pickerStyle(.menu).fixedSize()
         }
     }
 }

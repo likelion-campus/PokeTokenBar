@@ -493,7 +493,7 @@ struct L {
         t("펫으로 회의 녹음", "Record meetings with the pet", "ペットで会議を録音", "Grabar reuniones con la mascota", "Enregistrer les réunions avec le compagnon", "Gravar reuniões com o mascote", "Besprechungen mit dem Pokémon aufnehmen", "Записывать встречи через питомца")
     }
     var meetingSettingHint: String {
-        t("펫을 오른쪽 클릭해 시작해요. 녹음은 이 맥에만 저장되고, macOS 26부터 한국어 글로도 옮겨요.", "Right-click the pet to start. Recordings stay on this Mac; macOS 26 or later also transcribes Korean speech.", "ペットを右クリックして開始します。録音はこのMacにのみ保存され、macOS 26以降では韓国語の文字起こしもします。", "Haz clic derecho en la mascota para empezar. Las grabaciones se quedan en este Mac; desde macOS 26 también se transcribe el coreano.", "Clic droit sur le compagnon pour commencer. Les enregistrements restent sur ce Mac ; macOS 26 ou version ultérieure transcrit aussi le coréen.", "Clique com o botão direito no mascote para começar. As gravações ficam neste Mac; no macOS 26 ou posterior a fala em coreano também é transcrita.", "Zum Starten mit der rechten Maustaste auf das Pokémon klicken. Aufnahmen bleiben auf diesem Mac; ab macOS 26 wird Koreanisch auch transkribiert.", "Щёлкните питомца правой кнопкой, чтобы начать. Записи остаются на этом Mac; в macOS 26 и новее корейская речь также расшифровывается.")
+        t("펫을 오른쪽 클릭해 시작해요. 녹음은 문서 폴더의 「회의록 녹음」에 저장되고, macOS 26부터 한국어 글로도 옮겨요.", "Right-click the pet to start. Recordings go to 회의록 녹음 in Documents; macOS 26 or later also transcribes Korean speech.", "ペットを右クリックして開始します。録音は書類フォルダの「회의록 녹음」に保存され、macOS 26以降では韓国語の文字起こしもします。", "Haz clic derecho en la mascota para empezar. Las grabaciones se guardan en Documentos, en «회의록 녹음»; desde macOS 26 también se transcribe el coreano.", "Clic droit sur le compagnon pour commencer. Les enregistrements vont dans « 회의록 녹음 », dans Documents ; macOS 26 ou version ultérieure transcrit aussi le coréen.", "Clique com o botão direito no mascote para começar. As gravações vão para “회의록 녹음”, em Documentos; no macOS 26 ou posterior a fala em coreano também é transcrita.", "Zum Starten mit der rechten Maustaste auf das Pokémon klicken. Aufnahmen landen in „회의록 녹음“ im Ordner „Dokumente“; ab macOS 26 wird Koreanisch auch transkribiert.", "Щёлкните питомца правой кнопкой, чтобы начать. Записи сохраняются в «Документы», папка «회의록 녹음»; в macOS 26 и новее корейская речь также расшифровывается.")
     }
     var meetingMicrophoneDeniedTitle: String {
         t("마이크를 쓸 수 없어요", "No microphone access", "マイクを使えません", "Sin acceso al micrófono", "Micro non autorisé", "Sem acesso ao microfone", "Kein Mikrofonzugriff", "Нет доступа к микрофону")
@@ -530,6 +530,36 @@ struct L {
     }
     var meetingNoSpeechBody: String {
         t("녹음 파일은 저장했어요.", "The audio is saved.", "録音ファイルは保存しました。", "El audio está guardado.", "L’audio est sauvegardé.", "O áudio foi salvo.", "Die Aufnahme ist gesichert.", "Аудиофайл сохранён.")
+    }
+    var meetingBadgeSummarizing: String {
+        t("요약하는 중", "Summarizing", "要約中", "Resumiendo", "Résumé…", "Resumindo", "Fasse zusammen", "Сводка…")
+    }
+    var meetingSummaryLabel: String {
+        t("회의 요약", "Meeting summary", "会議の要約", "Resumen de la reunión", "Résumé de réunion", "Resumo da reunião", "Zusammenfassung", "Сводка встречи")
+    }
+    var meetingSummaryHint: String {
+        t("요약을 고르면 받아쓰기 글이 그 회사 서버로 보내집니다.", "Choosing one sends the transcript to that company’s servers.", "選ぶと、文字起こしがその会社のサーバーに送信されます。", "Al elegir una, la transcripción se envía a los servidores de esa empresa.", "Si vous en choisissez une, la transcription est envoyée aux serveurs de cette société.", "Ao escolher uma, a transcrição é enviada aos servidores dessa empresa.", "Bei einer Auswahl wird das Transkript an die Server dieser Firma gesendet.", "При выборе расшифровка отправляется на серверы этой компании.")
+    }
+    var meetingSummaryClaude: String {
+        t("본인 Claude (기본)", "My Claude (default)", "自分のClaude（標準）", "Mi Claude (predet.)", "Mon Claude (défaut)", "Meu Claude (padrão)", "Mein Claude (Standard)", "Мой Claude (по умолч.)")
+    }
+    var meetingSummaryOff: String {
+        t("요약 안 함", "No summary", "要約しない", "Sin resumen", "Pas de résumé", "Sem resumo", "Keine", "Без сводки")
+    }
+    var meetingDocumentsDeniedTitle: String {
+        t("문서 폴더를 쓸 수 없어요", "No access to Documents", "書類フォルダを使えません", "Sin acceso a Documentos", "Documents non autorisé", "Sem acesso a Documentos", "Kein Zugriff: Dokumente", "Нет доступа к Документам")
+    }
+    var meetingDocumentsDeniedBody: String {
+        t("앱 폴더에 저장했어요. 오른쪽 클릭해 폴더를 여세요.", "Saved in the app’s folder. Right-click me to open it.", "アプリのフォルダに保存。右クリックで開けます。", "Guardado en la carpeta de la app. Clic derecho para abrir.", "Sauvegardé dans le dossier de l’app. Clic droit pour l’ouvrir.", "Salvo na pasta do app. Clique direito para abrir.", "Im App-Ordner gesichert. Rechtsklick öffnet ihn.", "Сохранено в папке приложения. Правый клик откроет.")
+    }
+    var meetingNotSummarizedTitle: String {
+        t("요약하지 못했어요", "Not summarized", "要約できませんでした", "No se pudo resumir", "Résumé impossible", "Não foi resumida", "Nicht zusammengefasst", "Не удалось сделать сводку")
+    }
+    var meetingSummaryNotSetUpBody: String {
+        t("받아쓰기는 저장했어요. 고른 AI의 설치와 로그인을 확인해 주세요.", "Transcript saved. Install the AI tool or sign in to it.", "文字起こしは保存済み。AIの導入とログインを確認してください。", "Texto guardado. Instala la IA o inicia sesión.", "Texte sauvegardé. Installez l’IA ou connectez-vous.", "A transcrição foi salva. Verifique a instalação e o login da IA.", "Text gesichert. KI installieren oder anmelden.", "Текст сохранён. Установите ИИ или войдите.")
+    }
+    var meetingNotSummarizedBody: String {
+        t("받아쓰기는 저장했어요. 고른 AI가 답하지 않았어요.", "The transcript is saved. The AI tool gave no answer.", "文字起こしは保存済み。AIが応答しませんでした。", "La transcripción está guardada. La IA no respondió.", "Transcription sauvegardée. L’IA n’a pas répondu.", "A transcrição foi salva. A IA não respondeu.", "Transkript gesichert. Die KI hat nicht geantwortet.", "Расшифровка сохранена. ИИ не ответил.")
     }
 
     var floatingPetMenuOpen: String { t("토큰 바 열기", "Open Token Bar", "トークンバーを開く", "Abrir Token Bar", "Ouvrir Token Bar", "Abrir o Token Bar", "Token Bar öffnen", "Открыть Token Bar") }

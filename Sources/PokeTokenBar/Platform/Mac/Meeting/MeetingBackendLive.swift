@@ -36,6 +36,7 @@ extension MeetingRecorder.Backend {
             guard #available(macOS 26, *) else { return nil }
             return try await MeetingTranscriber.text(of: file)
         },
+        summarize: { try await MeetingSummarizer.summary(of: $0, with: $1) },
         askName: { l in
             let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
             field.placeholderString = l.meetingNamePlaceholder
@@ -61,6 +62,9 @@ extension L {
         case .interrupted: (meetingInterruptedTitle, meetingInterruptedBody)
         case .notTranscribed: (meetingNotTranscribedTitle, meetingNotTranscribedBody)
         case .noSpeech: (meetingNoSpeechTitle, meetingNoSpeechBody)
+        case .documentsDenied: (meetingDocumentsDeniedTitle, meetingDocumentsDeniedBody)
+        case .summaryNotSetUp: (meetingNotSummarizedTitle, meetingSummaryNotSetUpBody)
+        case .notSummarized: (meetingNotSummarizedTitle, meetingNotSummarizedBody)
         }
         return .init(title: title, body: body, isCritical: false)
     }
