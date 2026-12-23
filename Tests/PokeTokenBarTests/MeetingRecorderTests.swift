@@ -295,6 +295,18 @@ final class MeetingRecorderTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: list.path))
     }
 
+    func testARecordingAQuitLeftIsFinishedWithoutASummaryWhenItIsOff() async {
+        let fake = Fake(), folder = folder()
+        let first = recorder(fake, folder)
+        await first.start()
+        first.stopForQuit()
+        await recorder(fake, folder, .off).finishLeftovers()   // what the app passes with meeting recording off
+        XCTAssertEqual(files(folder).map { ($0 as NSString).pathExtension }, ["m4a", "txt"])
+        XCTAssertTrue(fake.summarized.isEmpty)
+        await recorder(fake, folder).finishLeftovers()
+        XCTAssertTrue(fake.summarized.isEmpty, "nor later, when it is switched on again")
+    }
+
     // MARK: where the files go
 
     func testFinishedFilesGoToTheLibraryWhoseNameIsComposed() async throws {

@@ -125,9 +125,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         store.localizationLanguage = companion.language   // 알림 현지화용 미러 시드
         store.onRefresh = { [weak self] in self?.onStoreRefreshed() }   // 한도 로드 후 companion·사탕 지급
         meeting = MeetingRecorder(library: MeetingRecorder.documentsFolder,
-                                  summaryProvider: { [store] in store!.meetingSummaryProvider },
+                                  summaryProvider: { [store] in
+                                      store!.meetingRecordingEnabled ? store!.meetingSummaryProvider : .off   // off sends nothing
+                                  },
                                   language: { [companion] in companion!.language })
-        if store.meetingRecordingEnabled { Task { await meeting.finishLeftovers() } }
+        Task { await meeting.finishLeftovers() }   // with the setting off too: a recording it left is not lost
         floatingPet = FloatingPetController(
             store: store, companion: companion, meeting: meeting,
             onOpenPopover: { [weak self] in self?.openPopover() },
