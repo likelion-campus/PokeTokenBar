@@ -280,7 +280,7 @@ final class MeetingRecorder: NSObject {
 
     /// Documents › 회의록 녹음; nil for a dev instance (`PTB_STATE_DIR`), which stays in its own folder.
     static var documentsFolder: URL? {
-        guard (ProcessInfo.processInfo.environment["PTB_STATE_DIR"] ?? "").isEmpty else { return nil }
+        guard AppStatePaths.override.isEmpty else { return nil }
         return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
             .appendingPathComponent("회의록 녹음", isDirectory: true)
     }

@@ -3,9 +3,13 @@ import Foundation
 /// Application Support state directory for PokeTokenBar files.
 /// `PTB_STATE_DIR` overrides the default for development/QA isolation.
 enum AppStatePaths {
+    /// The trimmed `PTB_STATE_DIR`; empty for an ordinary launch.
+    static var override: String {
+        (ProcessInfo.processInfo.environment["PTB_STATE_DIR"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func directory() -> URL {
-        let override = (ProcessInfo.processInfo.environment["PTB_STATE_DIR"] ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let override = Self.override
         let dir: URL
         if !override.isEmpty {
             dir = URL(fileURLWithPath: override, isDirectory: true)
