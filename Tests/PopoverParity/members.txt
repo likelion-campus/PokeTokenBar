@@ -220,6 +220,7 @@ UsageStore.limitsAuthExpiry | P17
 UsageStore.limitsReady | A7
 UsageStore.limitsUpdatedAt | P19
 UsageStore.localizationLanguage | G1
+UsageStore.meetingRecordingEnabled | G12 | n/a: meeting recording is Mac only (docs/reference/windows-differences.md)
 UsageStore.menuLimitColorMode | G10
 UsageStore.menuLimitColorRuns | A7
 UsageStore.menuToolTip | A7

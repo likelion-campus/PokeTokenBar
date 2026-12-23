@@ -302,14 +302,16 @@ final class FloatingPetController: NSObject, NSWindowDelegate {
         clock: clock)
 
     private let clock: () -> Date
+    private let meeting: MeetingRecorder?
 
-    init(store: UsageStore, companion: CompanionStore, defaults: UserDefaults = .standard,
+    init(store: UsageStore, companion: CompanionStore, meeting: MeetingRecorder? = nil, defaults: UserDefaults = .standard,
          clock: @escaping () -> Date = Date.init,
          onOpenPopover: (() -> Void)? = nil, onHide: (() -> Void)? = nil,
          motionOverride: Bool? = nil) {
         self.clock = clock
         self.store = store
         self.companion = companion
+        self.meeting = meeting
         self.defaults = defaults
         self.motionOverride = motionOverride
         self.onOpenPopover = onOpenPopover
@@ -347,6 +349,7 @@ final class FloatingPetController: NSObject, NSWindowDelegate {
             _ = companion.state.eggPrayers   // hover text shows the prayer count
             _ = companion.latestEvent        // hover text shows the latest hatch / evolution line
             _ = companion.representativeSubject
+            _ = meeting?.notice              // its bubble needs the taller panel
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self else { return }
@@ -597,20 +600,29 @@ final class FloatingPetController: NSObject, NSWindowDelegate {
 
     private var showingBubble: Bool {
         Self.isShowingBubble(alertActive: store.currentBubbleAlert != nil, heartsShowing: hearts.isShowing,
-                             agent: tracker.summary)
+                             agent: tracker.summary) || meeting?.notice != nil
     }
 
     /// Build once per animation mode; callbacks share the controller's click and bubble routing.
     func makeHostingView(animated: Bool) -> PetHostingView {
         let hosting = PetHostingView(rootView: AnyView(
-            FloatingPetView(animated: animated, agent: agentModel, burst: prayerBurst, hearts: hearts)
+            FloatingPetView(animated: animated, agent: agentModel, burst: prayerBurst, hearts: hearts, meeting: meeting)
+                .overlay(alignment: .bottom) { if let meeting { MeetingBadgeView(recorder: meeting) } }
                 .environment(store).environment(companion)))
         hosting.onOpenPopover = { [weak self] in self?.openPopover() }
-        hosting.onClick = { [weak self] in self?.petClicked() }
+        hosting.onClick = { [weak self] in
+            self?.meeting?.dismissNotice()
+            self?.petClicked()
+        }
         hosting.onStroke = { [weak self] in self?.petWasStroked() }
         hosting.onHide = onHide
         hosting.onToggleBackView = { [weak self] in self?.store.alwaysFacesBack.toggle() }
         hosting.isBackViewOn = { [weak self] in self?.store.alwaysFacesBack ?? false }
+        hosting.extraMenuItems = { [weak self] in
+            guard let self, let meeting = self.meeting else { return [] }
+            meeting.dismissNotice()
+            return meeting.menuItems(enabled: self.store.meetingRecordingEnabled)
+        }
         hosting.languageProvider = { [weak self] in self?.companion.language ?? .systemDefault }
         hosting.onHoverChange = { [weak self] hovering in
             self?.isHovering = hovering
@@ -903,6 +915,8 @@ final class PetHostingView: NSHostingView<AnyView> {
     var onHide: (() -> Void)?
     var onToggleBackView: (() -> Void)?
     var isBackViewOn: () -> Bool = { false }
+    /// Rows other features put on top of the menu.
+    var extraMenuItems: () -> [NSMenuItem] = { [] }
     var onHoverChange: ((Bool) -> Void)?
     var languageProvider: () -> AppLanguage = { .systemDefault }
 
@@ -1000,6 +1014,7 @@ final class PetHostingView: NSHostingView<AnyView> {
         backView.target = self
         backView.isEnabled = true
         backView.state = isBackViewOn() ? .on : .off
+        menu.insertOnTop(extraMenuItems())
         NSMenu.popUpContextMenu(menu, with: event, for: self)
     }
 
@@ -1025,6 +1040,8 @@ struct FloatingPetView: View {
     var burst = PrayerBurst()
     /// Heart bubble shown after a stroke. Limit and agent speech take precedence.
     var hearts = PetHeartState()
+    /// Its notices use the speech bubble when no limit or agent bubble does.
+    var meeting: MeetingRecorder?
     @Environment(UsageStore.self) private var store
     @Environment(CompanionStore.self) private var companion
 
@@ -1037,6 +1054,8 @@ struct FloatingPetView: View {
                 SpeechBubbleView(content: FloatingPetController.bubbleContent(bubble, l: L(companion.language)))
                     .transition(.scale(scale: 0.8, anchor: .bottom).combined(with: .opacity))
                     .zIndex(1)
+            } else if let notice = meeting?.notice {
+                SpeechBubbleView(content: L(companion.language).meetingBubble(notice)).zIndex(1)
             }
 
             SpriteView(speciesID: subject.speciesID, size: size, animated: animated,
@@ -1060,7 +1079,7 @@ struct FloatingPetView: View {
                 // instant, because the panel shrinks at the same moment and a fading bubble would be
                 // drawn lower, over the pet.
                 .overlayPreferenceValue(SpriteVisibleTopKey.self, alignment: .top) { visibleTop in
-                    if hearts.isShowing, bubble == nil {
+                    if hearts.isShowing, bubble == nil, meeting?.notice == nil {
                         HeartBubbleView(l: L(companion.language))
                             .offset(y: SpriteVisibleTop.bubbleTopOffset(
                                 visibleTop: visibleTop ?? 0,

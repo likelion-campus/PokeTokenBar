@@ -20,7 +20,7 @@ enum RunnerError: Error, CustomStringConvertible {
 }
 
 /// Process 실행 지점은 이 파일 하나로 제한한다.
-/// 용도: Codex app-server rate-limit read(JSON-RPC), 그리고 `/usr/bin/security` 한 번 실행(`runCapturingStdout`) — usage 집계는 로컬 로그 직파싱.
+/// 용도: Codex app-server rate-limit read(JSON-RPC), 그리고 `/usr/bin/security`·회의 요약 CLI 한 번 실행(`runCapturingStdout`) — usage 집계는 로컬 로그 직파싱.
 enum ProcessRunner {
     /// newline-delimited JSON-RPC 서버에 요청을 보내고 특정 id의 `result` JSON만 반환.
     /// Codex app-server가 stdout에 로그/notification을 섞어 내보낼 수 있어 line 단위로 필터링한다.
@@ -116,13 +116,17 @@ enum ProcessRunner {
     }
 
     /// 한 번 실행하고 stdout 을 받는다(상태 코드는 던지지 않고 돌려준다). 시간이 넘으면 종료하고
-    /// `RunnerError.timeout`. 환경은 부모 것 그대로 — 호출부는 PATH 가 필요 없는 절대 경로 도구만 쓴다.
+    /// `RunnerError.timeout`. `environment` 를 안 주면 부모 것 그대로 — 그때는 PATH 가 필요 없는 절대 경로 도구만 쓴다.
+    /// stderr 는 버린다: CLI 가 받은 입력(회의 글)을 그대로 되찍기도 해서 로그에 남기지 않는다.
     /// stdout 은 파이프로 받는다(자격증명이 디스크에 닿지 않게). 파이프 버퍼보다 큰 출력이 자식을 막지 않도록
     /// 실행 중에 동시에 읽고, 자식이 끝나거나 죽으면 EOF 로 읽기가 끝난다.
     static func runCapturingStdout(
         binary: String,
         arguments: [String],
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        input: FileHandle? = nil,
+        environment: [String: String]? = nil,
+        directory: URL? = nil
     ) async throws -> (status: Int32, stdout: Data) {
         guard !AppEnv.liveFetchForbidden else { throw RunnerError.forbidden }
         let process = Process()
@@ -132,7 +136,9 @@ enum ProcessRunner {
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
-        process.standardInput = FileHandle.nullDevice
+        process.standardInput = input ?? FileHandle.nullDevice
+        if let environment { process.environment = environment }
+        if let directory { process.currentDirectoryURL = directory }
         defer { if process.isRunning { PlatformCompat.terminate(process) } }
 
         try process.run()

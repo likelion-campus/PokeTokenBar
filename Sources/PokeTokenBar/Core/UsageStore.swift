@@ -194,6 +194,15 @@ final class UsageStore {
     var floatingPetAgentActivity: Bool {
         didSet { defaults.set(floatingPetAgentActivity, forKey: "floatingPetAgentActivity") }
     }
+    /// Meeting recording from the floating pet's menu (Mac only). Default off.
+    var meetingRecordingEnabled: Bool {
+        didSet { defaults.set(meetingRecordingEnabled, forKey: "meetingRecordingEnabled") }
+    }
+    /// Whose AI tool, signed in on this Mac, summarizes a transcript (Mac only).
+    enum MeetingSummaryProvider: String, CaseIterable { case claude, codex, kiro, off }
+    var meetingSummaryProvider: MeetingSummaryProvider {
+        didSet { defaults.set(meetingSummaryProvider.rawValue, forKey: "meetingSummaryProvider") }
+    }
     var disableKeychainAccess: Bool {
         didSet {
             defaults.set(disableKeychainAccess, forKey: "disableKeychainAccess")   // 저장 누락이던 기존 버그 — 재시작 후 풀렸음
@@ -988,6 +997,8 @@ final class UsageStore {
         floatingPetSize = d.object(forKey: "floatingPetSize") as? Double ?? 96
         floatingPetBubbleAlerts = d.object(forKey: "floatingPetBubbleAlerts") as? Bool ?? true
         floatingPetAgentActivity = d.object(forKey: "floatingPetAgentActivity") as? Bool ?? true
+        meetingRecordingEnabled = d.object(forKey: "meetingRecordingEnabled") as? Bool ?? false
+        meetingSummaryProvider = MeetingSummaryProvider(rawValue: d.string(forKey: "meetingSummaryProvider") ?? "") ?? .claude
         // 기본 powerSaver — 이 설정이 생기기 전의 고정 캡(0.4s)과 같은 프레임 레이트라, 기존
         // 사용자의 배터리 프로파일은 그대로다. 더 부드러운 쪽은 opt-in(실측 idle CPU 1.8%/5.1%).
         animationQuality = AnimationQuality(rawValue: d.string(forKey: "animationQuality") ?? "") ?? .powerSaver
