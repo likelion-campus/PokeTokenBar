@@ -317,7 +317,7 @@ final class MeetingRecorderTests: XCTestCase {
         let again = self.recorder(fake, folder, library: library)
         await again.start()
         await again.stop()?.value
-        XCTAssertEqual(files(library).count, 6, "a meeting in the same minute replaces nothing")
+        XCTAssertEqual(files(library).count, 6, "a second meeting replaces nothing")
     }
 
     func testARefusedDocumentsFolderKeepsEverythingInTheAppsFolder() async throws {
@@ -338,7 +338,7 @@ final class MeetingRecorderTests: XCTestCase {
     func testAnUnnamedRecordingKeepsItsDateAndNeverReplacesAnother() throws {
         let folder = folder()
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        XCTAssertEqual(MeetingRecorder.dateName(Date(timeIntervalSince1970: 0), timeZone: .gmt), "1970-01-01 00.00")
+        XCTAssertEqual(MeetingRecorder.dateName(Date(timeIntervalSince1970: 0), timeZone: .gmt), "1970-01-01 00.00.00")
         let first = MeetingRecorder.freeURL(in: folder, base: "a")
         try Data().write(to: first)
         XCTAssertEqual(MeetingRecorder.rename(first, to: "  \n"), first)

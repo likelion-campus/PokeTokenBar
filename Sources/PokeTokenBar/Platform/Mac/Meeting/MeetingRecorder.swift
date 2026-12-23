@@ -297,7 +297,7 @@ final class MeetingRecorder: NSObject {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
-        formatter.dateFormat = "yyyy-MM-dd HH.mm"
+        formatter.dateFormat = "yyyy-MM-dd HH.mm.ss"
         return formatter.string(from: date)
     }
 
