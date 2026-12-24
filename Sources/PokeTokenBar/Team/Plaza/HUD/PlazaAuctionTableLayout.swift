@@ -38,6 +38,8 @@ struct PlazaAuctionTableLayout: Equatable {
     var stage: PlazaTableStage
     var felt: CGRect
     /// The pot's point card, the room right of it for the carried cards' note, the deck, its count under it, the bar and the two guide rows.
+    /// The one line "점수 카드 -5~+10" above the pot's card, over the peek of the carried cards (the same place carried or not).
+    var range: CGRect
     var card: CGRect, carry: CGRect, deck: CGRect, deckCount: CGRect, bar: CGRect, guide: CGRect, guideEvent: CGRect, guideLine: CGRect
     /// The result plate: it covers deck, card, carry, bar and guide.
     var result: CGRect
@@ -77,13 +79,14 @@ struct PlazaAuctionTableLayout: Equatable {
 
     /// The sizes text decides.
     private struct Metrics {
-        var lineS: CGFloat, lineB: CGFloat, number15S: CGFloat, number15B: CGFloat, plus10: CGFloat, more14: CGFloat
+        var lineS: CGFloat, lineB: CGFloat, rangeW: CGFloat, number15S: CGFloat, number15B: CGFloat, plus10: CGFloat, more14: CGFloat
         /// The widest "남은 N장" the deck's count can say (0 to 15 left), and how many rows the two-player note takes in a width (spaces only).
         var deckLeft: CGFloat, noteWidth: CGFloat, noteRows: (CGFloat) -> Int, scoreRows: (CGFloat) -> Int
         @MainActor init(_ text: any PlazaTextEngine) {
             let t = PlazaTableText(text)
             lineS = t.lineS
             lineB = t.lineB
+            rangeW = t.line(L(.ko).plazaAuctionRange(), t.small).width
             number15S = t.line("15", t.small).width
             number15B = t.line("15", t.body).width
             plus10 = t.line(PlazaAuction.label(10), t.small).width
@@ -141,6 +144,9 @@ struct PlazaAuctionTableLayout: Equatable {
         let cs = size(cardSize)
         let card = rect(CGRect(x: stage.x(50) - cs.width / 2, y: stage.y(44) - cs.height / 2, width: cs.width, height: cs.height))
         let carry = rect(CGRect(x: card.maxX + 1.4 * u, y: card.midY - (m.lineS + 1), width: 13 * u, height: 2 * m.lineS + 2))
+        // Centred over the card, above the two cards that may peek out behind it (`PlazaAuctionTablePanel.drawPot` steps 0.9u each).
+        let rangeW = ceil((m.rangeW + 2) * scale) / scale
+        let range = rect(CGRect(x: card.midX - rangeW / 2, y: card.minY - 2 * 0.9 * u - m.lineS - 2, width: rangeW, height: m.lineS))
         let ds = size(deckSize)
         let deck = rect(CGRect(x: card.minX - 2.3 * u - ds.width, y: card.midY - ds.height / 2, width: ds.width, height: ds.height))
         // The count is as wide as its whole text needs ("남은 10장"), never cut.
@@ -251,7 +257,7 @@ struct PlazaAuctionTableLayout: Equatable {
 
         return PlazaAuctionTableLayout(
             stage: stage, felt: rect(CGRect(x: stage.x(15.6), y: stage.y(16), width: 68.8 * u, height: 0.55 * stageH)),
-            card: card, carry: carry, deck: deck, deckCount: deckCount, bar: bar, guide: guide, guideEvent: guideEvent, guideLine: guideLine, result: result,
+            range: range, card: card, carry: carry, deck: deck, deckCount: deckCount, bar: bar, guide: guide, guideEvent: guideEvent, guideLine: guideLine, result: result,
             seats: [mine] + (1..<max(1, n)).map(seat), hand: hand, handRows: rows, handCard: CGSize(width: w, height: cardH), selectedCard: selected, cell: cell,
             badge: badge, corner: corner, handShrink: hf, seatShrink: fs, minCell: minCell, minHandCard: CGSize(width: minCard.width, height: 0), takenNeed: takenNeed, selectedSide: side)
     }
@@ -329,7 +335,7 @@ struct PlazaAuctionTableLayout: Equatable {
     func cornerClearsCentre(_ corner: CGRect) -> Bool { [card, carry, bar, guide].allSatisfy { Self.apart(corner, $0) } }
 
     /// The card, the carried cards, the deck, the bar and the guide: what a bubble never covers.
-    var centre: [[CGPoint]] { [card, carry, deck, bar, guide].map { PlazaTableGeometry.corners(of: $0) } }
+    var centre: [[CGPoint]] { [range, card, carry, deck, bar, guide].map { PlazaTableGeometry.corners(of: $0) } }
 
     /// Whether the given limits hold. `seatSeat`: the seat boxes are apart. `seatWindow`: every box lies in the window and holds its parts.
     /// `seatCentre` / `seatHand`: every box is apart from the middle / from my hand. `handCentre`: my hand's room is apart from the middle.

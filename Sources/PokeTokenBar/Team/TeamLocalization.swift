@@ -603,6 +603,12 @@ extension L {
     var plazaAuctionPickGuide: String { "←→ 고르기 · ↑ 내기" }
     var plazaAuctionPicking: String { "고르는 중…" }
     func plazaAuctionDeckLeft(_ n: Int) -> String { "남은 \(n)장" }
+    /// The point cards' range as the rules state it ("-5~+10"): the lowest and highest of the deck, never a typed number.
+    func plazaAuctionRangeNumbers(of cards: [Int] = PlazaAuction.pointCards) -> String {
+        "\(PlazaAuction.label(cards.min() ?? 0))~\(PlazaAuction.label(cards.max() ?? 0))"
+    }
+    /// The line above the table's point card ("점수 카드 -5~+10"): the game's whole range, not what is left of it.
+    func plazaAuctionRange(of cards: [Int] = PlazaAuction.pointCards) -> String { "점수 카드 \(plazaAuctionRangeNumbers(of: cards))" }
     /// The note beside the pot's point card while cards are carried over: their sum, as a point label.
     func plazaAuctionCarried(sum: Int) -> String { "함께 걸림 · 합 \(PlazaAuction.label(sum))" }
     func plazaAuctionMyScore(_ n: Int) -> String { "지금 \(n)점" }
@@ -676,7 +682,7 @@ extension L {
         case .draw: ["돌아가며 한 명씩 무작위 제시어를 그림으로 그려요", "나머지는 한마디(Enter)로 맞혀요 · 맞히면 +10점, 그린 사람 +5점", "그림에 글자·숫자로 정답을 쓰면 반칙! · 한 판 2~12분"]
         case .berry: ["탁자에 보이는 같은 열매가 딱 5개면 스페이스로 종을 쳐요", "가장 먼저 치면 +1점, 잘못 치면 −1점이고 1초 쉬어요", "먼저 5점을 내면 이겨요 · 한 판 1~2분"]
         case .chip: ["내 차례에 칩 1개를 올리고 넘기거나(←), 가운데 카드를 가져가요(→)", "카드는 숫자만큼 벌점, 칩은 개당 -1점 · 이어진 숫자는 가장 작은 것만 세요", "숨긴 카드 1장도 벌점(끝에 공개) · 점수가 가장 낮으면 이겨요 · 한 판 5~8분"]
-        case .auction: ["점수 카드를 걸고 모두 1~15 카드를 몰래 한 장씩 내요", "플러스는 가장 큰 수, 마이너스는 가장 작은 수가 가져가요", "같은 수끼리는 꽝 · 점수가 가장 높으면 이겨요 · 한 판 2~4분"]
+        case .auction: ["점수 카드(\(plazaAuctionRangeNumbers()))를 걸고 모두 1~15 카드를 몰래 한 장씩 내요", "플러스는 가장 큰 수, 마이너스는 가장 작은 수가 가져가요", "같은 수끼리는 꽝 · 점수가 가장 높으면 이겨요 · 한 판 2~4분"]
         case .race: ["장애물을 피해 위로 달려요 · 코스는 매번 달라요", "스페이스로 통나무를 뛰어넘고, 상자의 아이템은 Z로 써요", "한 판 2분 · 먼저 도착하면 이겨요"]
         case .flags: ["마임맨이 든 깃발 순서를 기억해요", "← 청기 · → 백기 · 순서대로 똑같이 눌러요", "틀리거나 늦으면 탈락 · 마지막 한 명이 이겨요"]
         }

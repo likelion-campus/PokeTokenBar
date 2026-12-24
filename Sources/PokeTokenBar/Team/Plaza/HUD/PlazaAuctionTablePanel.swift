@@ -138,7 +138,7 @@ struct PlazaAuctionBoard: Equatable {
             /// Where a seat's card lies: a back (empty text), a face (its number) or a word.
             case status
             case handCard
-            case deck, deckCount, pot, carry, bar, seconds
+            case deck, deckCount, pot, carry, bar, seconds, range
             case event, line
             case plateHead, plateRow
             case bubble, badge
@@ -364,6 +364,7 @@ struct PlazaAuctionBoard: Equatable {
             playing = true
             let cards = reveal?.pot ?? pot
             drawDeck(s, layout, left: deckLeft)
+            drawRange(s, layout)
             if let value = cards.last, !scene.arrived {
                 if let p = scene.fly, let winner = reveal?.winner, layout.seats.indices.contains(winner) {
                     let taken = layout.seats[winner].taken, h = taken.height, w = h * PlazaAuctionTableLayout.pieceSize.width / PlazaAuctionTableLayout.pieceSize.height
@@ -450,6 +451,15 @@ struct PlazaAuctionBoard: Equatable {
             ink.text(count.line, s.ms, x: (layout.deckCount.width - count.line.width) / 2, y: 0, color: .white, outline: true)
         }
         s.place(.deckCount, count.text, CGRect(x: layout.deckCount.midX - count.line.width / 2, y: layout.deckCount.minY, width: count.line.width, height: s.lineS), width: count.line.width)
+    }
+
+    /// The range of the point cards, in the table's gold over the pot's card: part of the table, so it stays for the whole round.
+    private func drawRange(_ s: Scene, _ layout: PlazaAuctionTableLayout) {
+        let text = s.l.plazaAuctionRange(), line = s.line(text, s.small), area = layout.range
+        s.part("range \(text)", area) { ink in ink.text(line, s.ms, x: (area.width - line.width) / 2, y: 0, color: Self.gold, outline: true) }
+        let frame = CGRect(x: area.midX - line.width / 2, y: area.minY, width: line.width, height: s.lineS)
+        s.place(.range, text, frame, width: line.width)
+        s.access.append(PlazaAccessibilityItem(frame: frame, role: .staticText, label: text))
     }
 
     /// A point card of `size` drawn into `frame` (the card with its margin for the shadow is `size` plus 3 on every side, scaled with the frame).
