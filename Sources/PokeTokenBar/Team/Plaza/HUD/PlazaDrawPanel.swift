@@ -18,12 +18,17 @@ struct PlazaDrawBoard: Equatable {
     var foot: Foot
     /// The canvas takes strokes and the tool buttons act.
     var canDraw: Bool
+    /// The reveal's result across the finished drawing (the model's `kept` canvas): one line, wrapped to the canvas. The foot then holds the
+    /// next-turn line and, only if the foot stays within two lines, the points line.
+    var band: String? = nil
 }
 
 @MainActor @Observable final class PlazaDrawModel {
     /// nil hides the panel.
     var board: PlazaDrawBoard?
     var canvas = PlazaDrawCanvas()
+    /// The finished drawing of the turn that just ended, shown under the board's band during the reveal; nil falls back to `canvas`.
+    var kept: PlazaDrawCanvas?
     enum Tool: Equatable { case pen, eraser, fill }
     var tool: Tool = .pen
     /// 1...16: always a pen colour; the eraser draws paper whatever it is. The fill pours it.
@@ -73,7 +78,7 @@ struct PlazaDrawBoard: Equatable {
     init(model: PlazaDrawModel, neighbours: @escaping (CGSize, CGFloat) -> [PlazaPanelID: CGRect]) {
         self.model = model
         neighbourFrames = neighbours
-        observer = PlazaChangeObserver(track: { _ = model.board; _ = model.canvas; _ = model.tool; _ = model.color; _ = model.penWidth; _ = model.eraserWidth },
+        observer = PlazaChangeObserver(track: { _ = model.board; _ = model.canvas; _ = model.kept; _ = model.tool; _ = model.color; _ = model.penWidth; _ = model.eraserWidth },
                                        changed: { [weak self] in self?.modelChanged() })
     }
 
@@ -156,6 +161,8 @@ struct PlazaDrawBoard: Equatable {
         let swatches: [(index: Int, frame: CGRect)]
         let buttons: [Button]
         let lines: [(line: PlazaTextLine, text: String, frame: CGRect)]
+        /// The reveal's band across the canvas: its frame and its lines.
+        let band: (frame: CGRect, lines: [(line: PlazaTextLine, frame: CGRect)])?
     }
 
     private struct Key: Equatable { let viewport: CGSize, scale: CGFloat, board: PlazaDrawBoard?, tool: PlazaDrawModel.Tool, color: Int, penWidth: Int, eraserWidth: Int, engine: String, around: [PlazaPanelID: CGRect] }
@@ -221,7 +228,14 @@ struct PlazaDrawBoard: Equatable {
         }
         func footLines(_ inner: CGFloat) -> [(PlazaTextLine, String)] {
             guard case .lines(let strings) = board.foot else { return [] }
-            return strings.flatMap { s in wordLines(s, inner).map { ($0, s) } }
+            var out: [(PlazaTextLine, String)] = []
+            for (i, s) in strings.enumerated() {
+                let ls = wordLines(s, inner).map { ($0, s) }
+                // Under a band the foot stays within the two lines it had: a later line that would make it longer is left out.
+                if board.band != nil, i > 0, out.count + ls.count > 2 { break }
+                out += ls
+            }
+            return out
         }
         func canvasSize(_ n: Int) -> CGSize { CGSize(width: CGFloat(PlazaDrawCanvas.width * n) / scale, height: CGFloat(PlazaDrawCanvas.height * n) / scale) }
         /// The colour strip: two columns of eight beside the canvas, no taller than it.
@@ -239,7 +253,9 @@ struct PlazaDrawBoard: Equatable {
         /// The drawer's: two rows of buttons. A guesser's: its hint lines only.
         func footHeight(_ inner: CGFloat) -> CGFloat {
             if word != nil { return 2 * buttonH + gap }
-            let n = footLines(inner).count
+            // Under a band the foot is always two lines tall, whatever the texts: the panel is as big as the board of the empty canvas with the
+            // result under it was, and does not change with the names.
+            let n = board.band != nil ? 2 : footLines(inner).count
             return n == 0 ? 0 : CGFloat(n) * lineH + CGFloat(n - 1) * 2
         }
         func panelSize(_ n: Int) -> CGSize {
@@ -307,6 +323,32 @@ struct PlazaDrawBoard: Equatable {
             }
         }
 
+        var bandPlaced: (CGRect, [(PlazaTextLine, CGRect)])?
+        if let text0 = board.band {
+            // As many lines as the canvas holds (the longest nickname and word wrap to more in a small window): the rest ends in "…".
+            let room = max(1, canvas.width - 2 * pad - 8), bandPad: CGFloat = 12
+            let fitting = max(1, Int(((canvas.height - bandPad) / lineH).rounded(.down)))
+            var strings = PlazaTableArt.wordLines(text0, width: room) { text.line($0, font: font).width }
+            if strings.count > fitting {
+                strings = Array(strings.prefix(fitting))
+                strings[fitting - 1] += "…"
+            }
+            let lines = strings.map { s -> PlazaTextLine in
+                let line = text.line(s, font: font)
+                return text.truncated(line, width: room, ellipsis: text.line("…", font: font)) ?? line
+            }
+            let h = min(canvas.height, CGFloat(max(2, lines.count)) * lineH + bandPad)
+            let frame = CGRect(x: canvas.minX, y: canvas.minY + PlazaPanelStyle.pixel((canvas.height - h) / 2, scale: scale), width: canvas.width, height: h)
+            var cy = frame.minY + (h - CGFloat(lines.count) * lineH) / 2
+            var placedLines: [(PlazaTextLine, CGRect)] = []
+            for line in lines {
+                let w = width(line)
+                placedLines.append((line, CGRect(x: canvas.minX + PlazaPanelStyle.pixel((canvas.width - w) / 2, scale: scale), y: cy, width: w, height: lineH)))
+                cy += lineH
+            }
+            bandPlaced = (frame, placedLines)
+        }
+
         var wordPlaced: (PlazaTextLine, String, CGRect)?
         var swatches: [(Int, CGRect)] = []
         var buttons: [Button] = []
@@ -342,7 +384,7 @@ struct PlazaDrawBoard: Equatable {
             }
         }
         return Placed(scale: scale, cell: n, origin: at, size: size, fits: fits, isRoomy: roomy, head: (head, headFrame), time: (time, timeFrame), canvas: canvas, cover: cover,
-                      word: wordPlaced, swatches: swatches, buttons: buttons, lines: lines)
+                      word: wordPlaced, swatches: swatches, buttons: buttons, lines: lines, band: bandPlaced)
     }
 
     func size(in viewport: CGSize, scale: CGFloat, text: any PlazaTextEngine) -> CGSize {
@@ -416,7 +458,23 @@ struct PlazaDrawBoard: Equatable {
         var items = [PlazaAccessibilityItem(frame: p.head.frame, role: .staticText, label: board.head),
                      PlazaAccessibilityItem(frame: p.time.frame, role: .staticText, label: board.time)]
         if board.cover == nil {
-            layers.append(.image(PlazaImage(bitmap: model.canvas.bitmap(palette: PlazaDraw.palette)), frame: p.canvas))
+            layers.append(.image(PlazaImage(bitmap: (board.band != nil ? model.kept ?? model.canvas : model.canvas).bitmap(palette: PlazaDraw.palette)), frame: p.canvas))
+            if let band = p.band {
+                if let image = PlazaPanelSpace(content: band.frame.size, room: 0).image(scale: scale, graphics: graphics, { canvas in
+                    let all = CGRect(origin: .zero, size: band.frame.size)
+                    canvas.setFillColor(PlazaColor(hex: 0x1D4F55, alpha: 0.96))
+                    canvas.fillRoundedRect(all, radius: 8)
+                    canvas.setStrokeColor(Self.line)
+                    canvas.strokeRoundedRect(all.insetBy(dx: 1, dy: 1), radius: 7, lineWidth: 2)
+                }) { layers.append(.image(image, frame: band.frame)) }
+                for t in band.lines {
+                    if let image = PlazaPanelSpace(content: t.frame.size, room: 0).image(scale: scale, graphics: graphics, { canvas in
+                        canvas.setFillColor(.white)
+                        canvas.draw(t.line, at: CGPoint(x: 0, y: t.frame.height - m.ascender))
+                    }) { layers.append(.image(image, frame: t.frame)) }
+                }
+                items.append(PlazaAccessibilityItem(frame: band.frame, role: .staticText, label: board.band ?? ""))
+            }
         } else {
             let paper = PlazaDraw.palette[0]
             layers.append(.color(PlazaColor(srgbRed: Double(paper.r) / 255, green: Double(paper.g) / 255, blue: Double(paper.b) / 255, alpha: 1), frame: p.canvas))

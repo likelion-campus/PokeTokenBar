@@ -768,6 +768,9 @@ extension L {
         "\(solver) +\(solverPoints)점 · \(drawer) +\(drawerPoints)점"
     }
     func plazaDrawResultTimeout(word: String) -> String { "정답은 \(word) · 아무도 못 맞혔어요" }
+    /// The band across the finished drawing during the reveal.
+    func plazaDrawBandSolved(word: String, drawer: String, solver: String) -> String { "정답 \(word) · 그린 사람 \(drawer) · 맞힌 사람 \(solver)" }
+    func plazaDrawBandTimeout(word: String, drawer: String) -> String { "정답 \(word) · 그린 사람 \(drawer) · 아무도 못 맞혔어요" }
     var plazaDrawResultNoPoints: String { "이번 차례는 점수가 없어요" }
     var plazaDrawResultUnknown: String { "이번 차례는 건너뛰었어요" }
     /// Over the empty canvas between turns; `nickname` nil is me.
