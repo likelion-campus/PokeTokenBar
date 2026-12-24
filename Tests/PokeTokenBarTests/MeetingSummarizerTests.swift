@@ -58,7 +58,7 @@ final class MeetingSummarizerTests: XCTestCase {
 
     /// What the team looks up in the minutes: who was there, what was decided, each project, the deadlines, who does what.
     func testThePromptAsksForTheFiveAnswersAndForWhatWasNotMentioned() {
-        for part in ["참석자:", "결정:", "프로젝트별 이야기:", "마감 기한:", "할 일:", "(담당자: 이름, 기한: 때)", "「- 언급 없음」"] {
+        for part in ["참석자:", "결정:", "프로젝트별 이야기:", "결론을 빠짐없이 쓴다", "마감 기한:", "할 일:", "(담당자: 이름, 기한: 때)", "「- 언급 없음」"] {
             XCTAssertTrue(MeetingSummarizer.prompt.contains(part), part)
         }
     }
