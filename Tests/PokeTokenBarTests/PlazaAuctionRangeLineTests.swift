@@ -13,6 +13,10 @@ final class PlazaAuctionRangeLineTests: XCTestCase {
         // `late`: the seats have taken many cards (their rows fill the box), as late in a game.
         var b = PlazaAuctionTablePanelTests.board(seats: n, kind: phase == .reveal ? "reveal" : (late ? "late" : "early"), canPlay: phase == .picking, selected: phase == .picking ? 7 : nil,
                                                   played: phase == .waiting ? [0] : [])
+        if late, phase == .reveal {
+            let full = PlazaAuctionTablePanelTests.board(seats: n, kind: "late")
+            for i in b.seats.indices { b.seats[i].taken = full.seats[i].taken }
+        }
         if case .playing(_, let left, let event, let line, let reveal) = b.center {
             let pot = carried ? [6, -3, 4] : [4]
             b.center = .playing(pot: pot, deckLeft: left, event: event, line: line, reveal: reveal.map { var r = $0; r.pot = pot; return r })
@@ -92,6 +96,7 @@ final class PlazaAuctionRangeLineTests: XCTestCase {
     }
 
     func testTheLineTouchesNothingAtAnySizeCountOrScale() async {
+        var forms: [String: [String]] = [:]
         var cells = 0, worst = (gap: CGFloat.infinity, cell: "", part: "")
         var failures: [String] = []
         for window in windows {
@@ -105,7 +110,10 @@ final class PlazaAuctionRangeLineTests: XCTestCase {
                             r.model.board = board(seats: n, phase: phase, carried: carried, late: late)
                             _ = r.panel.render(scale: scale, viewport: window, graphics: PlatformPlaza.graphics)
                             cells += 1
-                            guard let line = r.panel.placed.items.first(where: { $0.kind == .range })?.frame else { failures.append("\(cell): no line"); continue }
+                            guard let item = r.panel.placed.items.first(where: { $0.kind == .range }) else { forms["none", default: []].append(cell); continue }
+                            forms[item.text == L(.ko).plazaAuctionRange() ? "full" : "short", default: []].append(cell)
+                            XCTAssertTrue([L(.ko).plazaAuctionRange(), L(.ko).plazaAuctionRangeNumbers()].contains(item.text), cell)
+                            let line = item.frame
                             if !CGRect(origin: .zero, size: window).insetBy(dx: -0.01, dy: -0.01).contains(line) { failures.append("\(cell): outside the window \(line)") }
                             let parts = drawn(r.panel)
                             XCTAssertTrue(parts.contains { $0.0.hasPrefix("sprite") && $0.1.maxY > 0 } && parts.contains { $0.0.hasPrefix("handCard") }, "\(cell): the seats and the hand are among the parts checked")
@@ -120,6 +128,12 @@ final class PlazaAuctionRangeLineTests: XCTestCase {
             }
         }
         print("range line fit: \(cells) cells, smallest gap \(worst.gap) at \(worst.cell) against \(worst.part)")
+        for (form, list) in forms.sorted(by: { $0.key < $1.key }) { print("range line form \(form): \(list.count) cells" + (form == "full" ? "" : "\n  " + list.joined(separator: "\n  "))) }
+        // Only the smallest window late in a game gives a form up: the lone opponent's taken row sits in the line's place (none), and with five
+        // seats the top right seat's row reaches it (the short form). Every other cell shows the whole line.
+        XCTAssertTrue((forms["none"] ?? []).allSatisfy { $0.hasPrefix("2 seats 600x372") && $0.hasSuffix("late true") }, "\(forms["none"] ?? [])")
+        XCTAssertTrue((forms["short"] ?? []).allSatisfy { $0.hasPrefix("5 seats 600x372") && $0.hasSuffix("late true") }, "\(forms["short"] ?? [])")
+        XCTAssertEqual(forms["full"]?.count, cells - 36)
         XCTAssertEqual(cells, 5 * 3 * 3 * 3 * 2 * 2)
         XCTAssertEqual(failures, [])
     }
