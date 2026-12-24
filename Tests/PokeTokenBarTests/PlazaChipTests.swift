@@ -33,30 +33,86 @@ final class PlazaChipTests: XCTestCase {
 
     func testTheDeckIsThreeToThirtyFiveShuffledBySeed() {
         XCTAssertEqual(C.deck(seed: 1).sorted(), Array(3...35))
-        XCTAssertEqual(C.removed(seed: 1), Array(C.deck(seed: 1).suffix(9)).sorted())
-        XCTAssertEqual(C.removed(seed: 1).count, 9)
         XCTAssertGreaterThanOrEqual(Set((1...20).map { C.deck(seed: UInt64($0)) }).count, 2)
+    }
+
+    // MARK: - Every card but the hidden ones is played
+
+    /// The cards in play are 33 less one per seat: 31 at two players down to 26 at seven.
+    func testAllButOneCardPerSeatIsPlayed() {
+        XCTAssertEqual((2...7).map { C.cardsInPlay(players: $0) }, [31, 30, 29, 28, 27, 26])
+        XCTAssertEqual(C.legacyCardsInPlay, 24, "the older versions' count, for the payloads only carried")
+    }
+
+    /// Played and hidden cards together are exactly 3...35 for every table size and seed, and the game ends on the take of the last
+    /// played card and not one before it: the 25th card (the old limit) is dealt.
+    func testTheGameEndsAfterExactlyTheCardsInPlay() throws {
+        for players in 2...7 {
+            let playing = Set(0..<players), total = C.cardsInPlay(players: players)
+            for seed in UInt64(1)...5 {
+                var s = game(players: players, seed: seed) { $0.hidden = true }
+                s.chip?.turn = 0
+                var dealt: [Int] = []
+                for n in 0..<total {
+                    XCTAssertNil(s.endedAt, "\(players) players, seed \(seed): still running before take \(n + 1)")
+                    let card = try XCTUnwrap(C.card(s), "\(players) players: card \(n + 1) is dealt")
+                    dealt.append(card)
+                    s = try XCTUnwrap(C.took(s, seat: try XCTUnwrap(s.chip).turn, serial: n + 1, playing: playing, at: 1_800_000_100))
+                }
+                XCTAssertNotNil(s.endedAt, "\(players) players: the take of card \(total) ends the game")
+                XCTAssertEqual(s.chip?.takers.count, total)
+                XCTAssertNil(C.card(s), "no card is left")
+                let hidden = C.hiddenCards(s)
+                XCTAssertEqual(hidden.count, players)
+                XCTAssertEqual((dealt + hidden).sorted(), Array(3...35), "played and hidden are the whole deck, nothing removed")
+                XCTAssertEqual(dealt.count, 33 - players)
+                if players == 2 { XCTAssertEqual(dealt.count, 31); XCTAssertGreaterThan(dealt.count, C.legacyCardsInPlay) }
+                XCTAssertNil(C.took(s, seat: try XCTUnwrap(s.chip).turn, serial: 999, playing: playing, at: 1_800_000_101), "an ended game takes no more")
+            }
+        }
+    }
+
+    /// A received payload may hold up to 33 - players takers and not one more; a running state with every card taken is refused.
+    func testAReceivedPayloadIsBoundedByTheCardsInPlay() {
+        for players in 2...7 {
+            let total = C.cardsInPlay(players: players)
+            var fits = State(players: players), over = State(players: players)
+            fits.takers = Array(repeating: 0, count: total)
+            over.takers = Array(repeating: 0, count: total + 1)
+            XCTAssertNotNil(C.accepted(fits, players: players), "\(players) players: \(total) takers")
+            XCTAssertNil(C.accepted(over, players: players), "\(players) players: \(total + 1) takers")
+            // The whole game state: the last take must come with the end.
+            var running = game(players: players) { $0.takers = Array(repeating: 0, count: total) }
+            XCTAssertNil(PlazaGame.accepted(running, now: Date(timeIntervalSince1970: 1_800_000_031)), "running with every card taken")
+            running.endedAt = 1_800_000_100
+            XCTAssertNotNil(PlazaGame.accepted(running, now: Date(timeIntervalSince1970: 1_800_000_101)))
+        }
+        // The 25th card is a card at two players; only the older kinds stop at 24.
+        var twentyFive = State(players: 2)
+        twentyFive.takers = Array(repeating: 0, count: 25)
+        XCTAssertNotNil(C.accepted(twentyFive, players: 2))
+        XCTAssertNil(C.accepted(twentyFive, players: 2, legacy: true))
     }
 
     // MARK: - Hidden cards
 
-    /// A game that deals them gives each seat one of the nine cards left out; the rest stay out. A game without the flag has none.
-    func testEachSeatHoldsOneOfTheCardsLeftOut() {
+    /// A game that deals them gives each seat one of the cards not played, and no card is left over. A game without the flag has none.
+    func testEachSeatHoldsOneOfTheCardsNotPlayed() {
         for players in 2...7 {
             for seed in UInt64(1)...40 {
                 let s = game(players: players, seed: seed) { $0.hidden = true }
                 let hidden = C.hiddenCards(s)
                 XCTAssertEqual(hidden.count, players)
                 XCTAssertEqual(Set(hidden).count, players, "no card twice")
-                XCTAssertTrue(Set(hidden).isSubset(of: Set(C.removed(seed: seed))), "none of them is in play")
-                XCTAssertEqual(C.removed(s), C.removed(seed: seed).filter { !hidden.contains($0) })
-                XCTAssertEqual(C.removed(s).count, 9 - players)
+                let deck = C.deck(seed: seed), played = Array(deck.prefix(C.cardsInPlay(players: players)))
+                XCTAssertEqual(hidden, Array(deck.suffix(players)), "the last cards of the deck, in its order")
+                XCTAssertTrue(Set(hidden).isDisjoint(with: played), "none of them is in play")
+                XCTAssertEqual((played + hidden).sorted(), Array(3...35), "every card is played or hidden: nothing is removed")
                 XCTAssertEqual(hidden, C.hiddenCards(s), "one seed, one deal")
             }
         }
         let plain = game(players: 4, seed: 3)
         XCTAssertEqual(C.hiddenCards(plain), [])
-        XCTAssertEqual(C.removed(plain), C.removed(seed: 3))
         XCTAssertEqual(C.scored(plain), C.hands(plain))
         XCTAssertGreaterThanOrEqual(Set((1...40).map { C.hiddenCards(game(players: 3, seed: UInt64($0)) { $0.hidden = true })[0] }).count, 15,
                                     "seat 0's hidden card differs from game to game")
@@ -67,15 +123,15 @@ final class PlazaChipTests: XCTestCase {
     func testTheHiddenCardScoresWithTheHand() throws {
         // A seed whose first seat's hidden card has both neighbours in play.
         let seed = try XCTUnwrap((UInt64(1)...500).first { seed in
-            let deck = C.deck(seed: seed), h = deck[C.cardsInPlay]
-            return deck.prefix(C.cardsInPlay).contains(h - 1) && deck.prefix(C.cardsInPlay).contains(h + 1)
+            let deck = C.deck(seed: seed), h = deck[C.cardsInPlay(players: 2)]
+            return deck.prefix(C.cardsInPlay(players: 2)).contains(h - 1) && deck.prefix(C.cardsInPlay(players: 2)).contains(h + 1)
         })
-        let deck = C.deck(seed: seed), h = deck[C.cardsInPlay]
+        let deck = C.deck(seed: seed), h = deck[C.cardsInPlay(players: 2)]
         func score(taking cards: [Int], hidden: Bool = true) -> Int {
             // Seat 0 takes `cards`, seat 1 everything else that has come up so far.
             let s = game(players: 2, seed: seed) {
                 $0.hidden = hidden ? true : nil
-                $0.takers = deck.prefix(C.cardsInPlay).map { cards.contains($0) ? 0 : 1 }
+                $0.takers = deck.prefix(C.cardsInPlay(players: 2)).map { cards.contains($0) ? 0 : 1 }
             }
             XCTAssertEqual(C.hiddenCards(s).first, hidden ? h : nil)
             return C.standings(s).first { $0.seat == 0 }!.score
@@ -115,7 +171,7 @@ final class PlazaChipTests: XCTestCase {
     func testTheSameSeedDealsTheSameCardsOnEverySystem() {
         XCTAssertEqual(fnv1a64(C.deck(seed: 7)), 10005529568408983296)
         XCTAssertEqual(fnv1a64(Array(C.deck(seed: 7).prefix(5))), 15456712547112591360)
-        XCTAssertEqual(C.hiddenCards(game(players: 7, seed: 7) { $0.hidden = true }), Array(C.deck(seed: 7)[C.cardsInPlay..<C.cardsInPlay + 7]))
+        XCTAssertEqual(C.hiddenCards(game(players: 7, seed: 7) { $0.hidden = true }), Array(C.deck(seed: 7)[26..<33]))
     }
 
     /// The first turn is drawn from the seed: every seat gets it for some seed, about equally often, and a seed always gives the same seat.
@@ -152,7 +208,7 @@ final class PlazaChipTests: XCTestCase {
         XCTAssertEqual(C.hands(s)[1], [d[0], d[1]].sorted())
         XCTAssertEqual(C.hands(s)[0], [d[2]])
         XCTAssertEqual(C.hands(s)[2], [])
-        XCTAssertNil(C.card(game { $0.takers = Array(repeating: 0, count: 24) }))
+        XCTAssertNil(C.card(game { $0.takers = Array(repeating: 0, count: 30) }), "three players: 30 cards in play")
     }
 
     /// Seats without cards score minus their chips: a -1, b -8 (left), c -5.
@@ -190,9 +246,9 @@ final class PlazaChipTests: XCTestCase {
             return C.accepted(c, players: players) != nil
         }
         XCTAssertTrue(ok(7) { _ in })
-        XCTAssertTrue(ok { $0.takers = Array(repeating: 2, count: 24) })
+        XCTAssertTrue(ok { $0.takers = Array(repeating: 2, count: 30) })
         XCTAssertFalse(ok(8) { _ in })
-        XCTAssertFalse(ok { $0.takers = Array(repeating: 0, count: 25) })
+        XCTAssertFalse(ok { $0.takers = Array(repeating: 0, count: 31) })
         XCTAssertFalse(ok { $0.takers = [3] })
         XCTAssertFalse(ok { $0.takers = [-1] })
         XCTAssertFalse(ok { $0.pot = 1 })
@@ -249,11 +305,11 @@ final class PlazaChipTests: XCTestCase {
 
     func testAChipStateWithEveryCardTakenIsOnlyAcceptedOnceTheGameEnded() {
         let now = Date(timeIntervalSince1970: 1_800_000_040)
-        var running = game { $0.takers = (0..<24).map { $0 % 3 } }
-        XCTAssertNil(PlazaGame.accepted(running, now: now), "all 24 taken and still running: nobody can deal it")
+        var running = game { $0.takers = (0..<30).map { $0 % 3 } }
+        XCTAssertNil(PlazaGame.accepted(running, now: now), "all 30 taken and still running: nobody can deal it")
         running.chip!.takers.removeLast()
         XCTAssertNotNil(PlazaGame.accepted(running, now: now))
-        var over = game { $0.takers = (0..<24).map { $0 % 3 } }
+        var over = game { $0.takers = (0..<30).map { $0 % 3 } }
         over.endedAt = 1_800_000_035
         XCTAssertNotNil(PlazaGame.accepted(over, now: now))
     }
@@ -329,7 +385,7 @@ final class PlazaChipTests: XCTestCase {
     }
 
     func testTheLastTakeEndsTheGame() {
-        let s = game { $0.takers = (0..<23).map { $0 % 3 }; $0.chips = [11, 11, 8]; $0.pot = 3 }
+        let s = game { $0.takers = (0..<29).map { $0 % 3 }; $0.chips = [11, 11, 8]; $0.pot = 3 }
         let card = C.card(s)!
         let next = C.took(s, seat: 2, serial: 1, playing: [0, 2], at: 77)
         XCTAssertNil(next, "seat 2 is not on turn")
@@ -337,7 +393,7 @@ final class PlazaChipTests: XCTestCase {
         t.chip!.turn = 2
         let end = C.took(t, seat: 2, serial: 1, playing: [0, 2], at: 77)!
         XCTAssertEqual(end.endedAt, 77)
-        XCTAssertEqual(end.chip!.takers.count, 24)
+        XCTAssertEqual(end.chip!.takers.count, 30)
         XCTAssertEqual(end.chip!.step, 1, "one write")
         XCTAssertEqual(end.chip!.left, [1])
         XCTAssertEqual(end.chip!.last?.card, card)
@@ -497,24 +553,36 @@ final class PlazaChipTests: XCTestCase {
         XCTAssertNotEqual(ok.card?.lines, [L(.ko).plazaGameUpdateNote])
     }
 
-    // MARK: - Older versions (the game without hidden cards is kind "chip"; this version's is "chip2")
+    // MARK: - Older versions (no hidden cards: kind "chip"; 24 cards and hidden cards: "chip2"; this version's is "chip3")
 
-    /// This version opens chip pass as "chip2" and sends its payload under "chip2": an app that knows only "chip" reads a kind it does
-    /// not know with no payload it knows (it shows "update to join" and still holds the game as running).
-    func testThisVersionsGameIsNotTheOlderKindOnTheWire() throws {
-        XCTAssertEqual(PlazaGameKind.chip.rawValue, "chip2")
-        XCTAssertNil(PlazaGameKind(rawValue: PlazaGameKind.legacyChip), "the older kind is not one this version plays")
+    /// The older chip kinds with the state field that carries each one's payload.
+    private let olderKinds: [(raw: String, payload: WritableKeyPath<PlazaGameState, State?>)] = [
+        (PlazaGameKind.legacyChip, \.legacyChip), (PlazaGameKind.legacyChip2, \.legacyChip2)]
+
+    /// This version opens chip pass as "chip3" and sends its payload under "chip3": an app that knows only "chip" or "chip2" reads a kind it
+    /// does not know with no payload it knows (it shows "update to join" and still holds the game as running).
+    func testThisVersionsGameIsNotAnOlderKindOnTheWire() throws {
+        XCTAssertEqual(PlazaGameKind.chip.rawValue, "chip3")
+        XCTAssertEqual([PlazaGameKind.legacyChip, PlazaGameKind.legacyChip2], ["chip", "chip2"])
+        for older in olderKinds { XCTAssertNil(PlazaGameKind(rawValue: older.raw), "\(older.raw) is not one this version plays") }
         let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(game(players: 3) { $0.hidden = true })) as? [String: Any]
-        XCTAssertEqual(json?["kind"] as? String, "chip2")
-        XCTAssertNotNil(json?["chip2"], "the payload is under the new key")
+        XCTAssertEqual(json?["kind"] as? String, "chip3")
+        XCTAssertNotNil(json?["chip3"], "the payload is under the new key")
         XCTAssertNil(json?["chip"], "nothing under the key an older version reads")
+        XCTAssertNil(json?["chip2"], "nothing under the key an older version reads")
     }
 
     /// An older host's invitation: this version cannot join it, and the card names the game and says the host's app is older (not "update").
     func testAnOlderHostsGameCannotBeJoinedAndSaysWhy() {
-        var (_, guest, now) = invitation(.chip, rawKind: PlazaGameKind.legacyChip)
+        for older in olderKinds { anOlderHostsGameCannotBeJoinedAndSaysWhy(rawKind: older.raw) }
+        XCTAssertEqual(L(.ko).plazaGameName(ofKind: "future"), L(.ko).plazaGameUnknownName)
+        XCTAssertEqual(L(.ko).plazaGameName(ofKind: PlazaGameKind.chip.rawValue), L(.ko).plazaChipGameName)
+    }
+
+    private func anOlderHostsGameCannotBeJoinedAndSaysWhy(rawKind: String) {
+        var (_, guest, now) = invitation(.chip, rawKind: rawKind)
         XCTAssertNotNil(guest.state, "test precondition: the invitation arrived")
-        XCTAssertNil(guest.joinableKind(PlazaGameKind.legacyChip))
+        XCTAssertNil(guest.joinableKind(rawKind))
         guest.answer(join: true, now: now)
         XCTAssertNil(guest.joined, "a yes is refused")
         let view = PlazaGameView.make(engine: guest, now: now, joinedCount: 1, canPlay: true, flash: nil, name: { $0 })
@@ -528,40 +596,42 @@ final class PlazaChipTests: XCTestCase {
         var (_, other, now3) = invitation(.chip, rawKind: "future")
         other.answer(join: false, now: now3)
         XCTAssertNil(PlazaGameView.make(engine: other, now: now3, joinedCount: 1, canPlay: true, flash: nil, name: { $0 }).card)
-        XCTAssertEqual(L(.ko).plazaGameName(ofKind: PlazaGameKind.legacyChip), L(.ko).plazaChipGameName)
-        XCTAssertEqual(L(.ko).plazaGameName(ofKind: "future"), L(.ko).plazaGameUnknownName)
-        XCTAssertEqual(L(.ko).plazaGameName(ofKind: PlazaGameKind.chip.rawValue), L(.ko).plazaChipGameName)
+        XCTAssertEqual(L(.ko).plazaGameName(ofKind: rawKind), L(.ko).plazaChipGameName)
     }
 
     /// An older host's running game is carried whole: its payload (under "chip") survives this version's decode, check and encode, so a
     /// teammate on the older version who gets the game from me gets its table, and its step orders the copies.
     func testAnOlderHostsRunningGameIsPassedOnWhole() throws {
+        for older in olderKinds { try anOlderHostsRunningGameIsPassedOnWhole(rawKind: older.raw, field: older.payload) }
+    }
+
+    private func anOlderHostsRunningGameIsPassedOnWhole(rawKind: String, field: WritableKeyPath<PlazaGameState, State?>) throws {
         let now = Date(timeIntervalSince1970: 1_800_000_031)
-        // What an older app sends: kind "chip", the payload under "chip", no hidden flag.
+        // What an older app sends: its kind, the payload under the key of the same name.
         var payload = State(players: 3)
         payload.takers = [1, 2]
         payload.step = 5
-        let old: [String: Any] = ["id": "g", "kind": "chip", "host": "p0", "opensAt": 1_800_000_000.0, "startsAt": 1_800_000_030.0,
+        let old: [String: Any] = ["id": "g", "kind": rawKind, "host": "p0", "opensAt": 1_800_000_000.0, "startsAt": 1_800_000_030.0,
                                   "players": ["p0", "p1", "p2"], "seed": 7,
-                                  "chip": try JSONSerialization.jsonObject(with: JSONEncoder().encode(payload))]
+                                  rawKind: try JSONSerialization.jsonObject(with: JSONEncoder().encode(payload))]
         let received = try JSONDecoder().decode(PlazaGameState.self, from: JSONSerialization.data(withJSONObject: old))
         XCTAssertNil(received.chip, "never this version's table")
-        XCTAssertEqual(received.legacyChip, payload)
+        XCTAssertEqual(received[keyPath: field], payload)
         let kept = try XCTUnwrap(PlazaGame.accepted(received, now: now))
-        XCTAssertEqual(kept.legacyChip, payload)
+        XCTAssertEqual(kept[keyPath: field], payload)
         let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(kept)) as? [String: Any]
-        XCTAssertEqual(sent?["kind"] as? String, "chip")
-        XCTAssertNil(sent?["chip2"])
-        XCTAssertEqual(try JSONDecoder().decode(State.self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(sent?["chip"]))), payload,
+        XCTAssertEqual(sent?["kind"] as? String, rawKind)
+        XCTAssertNil(sent?["chip3"])
+        XCTAssertEqual(try JSONDecoder().decode(State.self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(sent?[rawKind]))), payload,
                        "the payload goes out under the key it came in")
         var engine = PlazaGameEngine(me: "bystander")
         XCTAssertTrue(engine.learn(received, from: "p0", now: now))
-        XCTAssertEqual(engine.state?.legacyChip, payload)
+        XCTAssertEqual(engine.state?[keyPath: field], payload)
         XCTAssertFalse(engine.isPlayer)
         // The step orders two copies, and a copy without the payload loses to one with it.
         var later = kept, stripped = kept
-        later.legacyChip?.step = 6
-        stripped.legacyChip = nil
+        later[keyPath: field]?.step = 6
+        stripped[keyPath: field] = nil
         XCTAssertTrue(PlazaGame.precedes(kept, later))
         XCTAssertFalse(PlazaGame.precedes(later, kept))
         XCTAssertTrue(PlazaGame.precedes(stripped, kept))
@@ -579,14 +649,21 @@ final class PlazaChipTests: XCTestCase {
         XCTAssertNotNil(watched.state, "a game someone still plays is kept")
         // Bounds as for this version's own payload; and the older payload belongs to the older kind only.
         var broken = received
-        broken.legacyChip?.chips = [99, 0, 0]
+        broken[keyPath: field]?.chips = [99, 0, 0]
         XCTAssertNil(PlazaGame.accepted(broken, now: now))
         var misplaced = game(players: 3)
-        misplaced.legacyChip = State(players: 3)
+        misplaced[keyPath: field] = State(players: 3)
         XCTAssertNil(PlazaGame.accepted(misplaced, now: now), "this version's kind never carries the older payload")
-        var recruiting = PlazaGameState(id: "g", kind: PlazaGameKind.legacyChip, host: "p0", opensAt: 1_800_000_000)
+        var otherKind = received   // the "chip" payload under "chip2" and the other way round
+        otherKind.kind = rawKind == PlazaGameKind.legacyChip ? PlazaGameKind.legacyChip2 : PlazaGameKind.legacyChip
+        XCTAssertNil(PlazaGame.accepted(otherKind, now: now), "each older kind carries its own payload only")
+        // The older versions play 24 cards whatever the table: this version's bound (33 - players) must not widen what it keeps.
+        var tooMany = received
+        tooMany[keyPath: field]?.takers = Array(repeating: 0, count: C.legacyCardsInPlay + 1)
+        XCTAssertNil(PlazaGame.accepted(tooMany, now: now), "the older games end at the 24th take")
+        var recruiting = PlazaGameState(id: "g", kind: rawKind, host: "p0", opensAt: 1_800_000_000)
         XCTAssertNotNil(PlazaGame.accepted(recruiting, now: now))
-        recruiting.legacyChip = State(players: 2)
+        recruiting[keyPath: field] = State(players: 2)
         XCTAssertNil(PlazaGame.accepted(recruiting, now: now), "a recruiting game has no payload")
     }
 
