@@ -634,15 +634,19 @@ extension WindowsSelftest {
                 r.add("plaza.drawBoard", false, "the board did not stay on screen for the capture")
             }
 
-            // plaza.drawWord: the wait before my own turn, the cover showing the word the app picked (a fixture here) over the empty sheet.
-            let waitBoard = PlazaDrawBoard(head: quizBoard.head, time: quizText.plazaDrawTime(seconds: 4),
-                                           cover: quizText.plazaDrawNextWord(word: "우산", seconds: 4), foot: .lines([]), canDraw: false)
-            if let shown = await showQuizBoard(PlazaDrawCanvas(), board: waitBoard) {
+            // plaza.drawWord: the six seconds after a turn on the machine that draws next: the finished drawing (the sample) under the band that names
+            // the word, the drawer and the guesser, the next turn with the word the app picked (a fixture here) and the points under the canvas.
+            let waitBoard = PlazaDrawBoard(head: quizBoard.head, time: quizText.plazaDrawTime(seconds: 4), cover: nil,
+                                           foot: .lines([quizText.plazaDrawNextWord(word: "우산", seconds: 4),
+                                                         quizText.plazaDrawResultPoints(solver: "지은", solverPoints: PlazaDraw.guessPoints, drawer: "민수",
+                                                                                        drawerPoints: PlazaDraw.drawerPoints)]),
+                                           canDraw: false, band: quizText.plazaDrawBandSolved(word: "오두막", drawer: "민수", solver: "지은"))
+            if let shown = await showQuizBoard(sample, board: waitBoard) {
                 let picture = shot("plaza-draw-quiz-word.png")
                 r.add("plaza.drawWord", panels.entries[.drawBoard] != nil && quizModel.board == waitBoard,
-                      "FIXTURE word on the cover; board panel \(Int(shown.frame.width))x\(Int(shown.frame.height)) points; \(picture)")
+                      "FIXTURE reveal band over the sample drawing; board panel \(Int(shown.frame.width))x\(Int(shown.frame.height)) points; \(picture)")
             } else {
-                r.add("plaza.drawWord", false, "the board with the word cover did not stay on screen for the capture")
+                r.add("plaza.drawWord", false, "the board with the reveal band did not stay on screen for the capture")
             }
         } else {
             let why = "the board did not show (panel \(quizPanel != nil), entry \(panels.entries[.drawBoard] != nil))"

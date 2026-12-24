@@ -50,6 +50,10 @@ private struct EmptyFetcher: PlazaSpriteFetching {
 
 /// The drawing quiz in the plaza: my plaza is a real controller, and the teammates are bare sessions each driving its own engine, as their own
 /// plazas would.
+private extension PlazaDrawBoard.Foot {
+    var linesValue: [String]? { if case .lines(let l) = self { return l } else { return nil } }
+}
+
 @MainActor
 final class PlazaDrawControllerTests: XCTestCase {
     private var hub: FakeTransportHub!
@@ -472,7 +476,8 @@ final class PlazaDrawControllerTests: XCTestCase {
             XCTAssertFalse(w.input.submit(), "test precondition: the line was kept open")
         }
         XCTAssertTrue(w.input.isOpen, "the turn's end does not close the line under the fingers")
-        XCTAssertEqual(w.c.drawBoard?.cover?.contains("제시어 \"\(word)\""), true, "my word is on the board while the result shows")
+        XCTAssertEqual(w.c.drawBoard?.foot, .lines([L(.ko).plazaDrawNextWord(word: word, seconds: Int(PlazaDraw.revealSeconds)), L(.ko).plazaDrawResultNoPoints]),
+                       "my word is on the board while the result shows")
         w.input.type("아깝")   // half a line typed while the result shows
         now += PlazaDraw.revealSeconds - 1
         w.c.advanceGame()
@@ -934,9 +939,56 @@ final class PlazaDrawControllerTests: XCTestCase {
         w.b.tell()
         await sync(w)
         XCTAssertEqual(w.c.gameTitle, PlazaGameView.Title(text: L(.ko).plazaDrawRight, tone: .win))
-        XCTAssertEqual(w.c.drawBoard?.foot, .lines([L(.ko).plazaDrawResultSolved(word: word, solver: "나"),
-                                                     L(.ko).plazaDrawResultPoints(solver: "나", solverPoints: 10, drawer: "가", drawerPoints: 5)]))
-        XCTAssertEqual(w.c.drawBoard?.cover?.hasPrefix("다음은"), true)
+        XCTAssertNil(w.c.drawBoard?.cover, "the drawing stays; the band says what it was")
+        XCTAssertEqual(w.c.drawBoard?.band, L(.ko).plazaDrawBandSolved(word: word, drawer: "가", solver: "나"))
+        XCTAssertEqual(w.c.drawBoard?.foot.linesValue?.first?.hasPrefix("다음은"), true)
+        XCTAssertEqual(w.c.drawBoard?.foot.linesValue?.dropFirst().first, L(.ko).plazaDrawResultPoints(solver: "나", solverPoints: 10, drawer: "가", drawerPoints: 5))
+    }
+
+    // MARK: - The reveal keeps the finished drawing
+
+    /// My turn ends with a right guess: the drawing I made stays (copied) for the reveal while the canvas is blank for the next turn.
+    private func myFinishedDrawing(_ w: World) async -> PlazaDrawCanvas {
+        await myDrawing(w)
+        w.c.drawModel.canvas.stroke(points: [5, 5, 60, 5], color: 4, width: 3)
+        let drawn = w.c.drawModel.canvas
+        w.c.showChat(memberID: w.b.id, text: word)
+        await sync(w)
+        XCTAssertEqual(w.c.gameState?.draw?.turn, 1, "test precondition: the turn ended")
+        return drawn
+    }
+
+    func testTheRevealKeepsTheFinishedDrawingAndTheCanvasIsBlank() async {
+        let w = await world()
+        let drawn = await myFinishedDrawing(w)
+        XCTAssertNotEqual(drawn, PlazaDrawCanvas(), "test precondition")
+        XCTAssertNotNil(w.c.drawBoard?.band)
+        XCTAssertEqual(w.c.drawModel.kept, drawn)
+        XCTAssertEqual(w.c.drawCanvas, PlazaDrawCanvas())
+        // a late stroke of the old turn changes neither
+        w.c.showDraw(from: w.b.id, stroke(w, seq: 9, [10, 30, 50, 30], turn: 0))
+        XCTAssertEqual(w.c.drawModel.kept, drawn)
+        XCTAssertEqual(w.c.drawCanvas, PlazaDrawCanvas())
+    }
+
+    func testTheKeptDrawingGoesWhenTheNextDrawingBegins() async {
+        let w = await world()
+        _ = await myFinishedDrawing(w)
+        XCTAssertNotNil(w.c.drawModel.kept)
+        now += PlazaDraw.revealSeconds + 1
+        await sync(w)
+        XCTAssertNotNil(w.c.drawBoard)
+        XCTAssertNil(w.c.drawBoard?.band, "the next turn is on")
+        XCTAssertNil(w.c.drawModel.kept)
+    }
+
+    func testTheKeptDrawingGoesWhenIClosePlazaDuringTheReveal() async {
+        let w = await world()
+        _ = await myFinishedDrawing(w)
+        XCTAssertNotNil(w.c.drawModel.kept)
+        w.c.handleClose()
+        XCTAssertNil(w.c.drawModel.kept)
+        XCTAssertNil(w.c.drawBoard)
     }
 
     func testATimeoutShowsTheTimeUpTitle() async {
@@ -947,7 +999,8 @@ final class PlazaDrawControllerTests: XCTestCase {
         now += PlazaDraw.drawSeconds + 1
         await sync(w)
         XCTAssertEqual(w.c.gameTitle, PlazaGameView.Title(text: L(.ko).plazaDrawTimeUp, tone: .out))
-        XCTAssertEqual(w.c.drawBoard?.foot, .lines([L(.ko).plazaDrawResultTimeout(word: word), L(.ko).plazaDrawResultNoPoints]))
+        XCTAssertEqual(w.c.drawBoard?.band, L(.ko).plazaDrawBandTimeout(word: word, drawer: "가"))
+        XCTAssertEqual(w.c.drawBoard?.foot.linesValue?.dropFirst().first, L(.ko).plazaDrawResultNoPoints)
     }
 
     // MARK: - Review round: guards and the time paths

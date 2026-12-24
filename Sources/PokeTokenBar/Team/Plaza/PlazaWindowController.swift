@@ -3486,6 +3486,8 @@ extension PlazaWindowController {
         } else if quiz.canvasKey != nil, view.board == nil {
             resetDrawCanvas(to: nil, now: now)
         }
+        // The kept drawing is shown by the reveal's band only: it goes when the next drawing begins (or the game ends, which has no board).
+        if view.board?.band == nil, drawModel.kept != nil { drawModel.kept = nil }
         // The line a guess kept open was never asked for as a chat line: it closes when my own drawing begins. A line I opened myself stays.
         if isDrawing, quiz.keptLine, chatInput.isOpen { chatInput.close() }
         let here = Set(members.keys), inPlaza = gamePresent
@@ -3504,6 +3506,10 @@ extension PlazaWindowController {
 
     /// A new turn (or no quiz at all): a blank canvas, the tools as a turn starts (black, thick), nothing held, both counters at 0.
     private func resetDrawCanvas(to key: DrawQuiz.Key?, now: Date) {
+        // The turn that ended leaves its drawing for the reveal's band; a new game, no game or a first canvas leaves none.
+        let ended = drawModel.canvas
+        let nextTurn = key != nil && quiz.canvasKey?.game == key?.game
+        if drawModel.kept != (nextTurn ? ended : nil) { drawModel.kept = nextTurn ? ended : nil }
         if drawModel.canvas != PlazaDrawCanvas() { drawModel.canvas = PlazaDrawCanvas() }
         if drawModel.tool != .pen { drawModel.tool = .pen }
         if drawModel.color != 1 { drawModel.color = 1 }

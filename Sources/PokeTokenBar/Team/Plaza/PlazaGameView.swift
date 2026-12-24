@@ -226,8 +226,8 @@ extension PlazaGameView {
         let mine = who == me
         func seconds(_ t: TimeInterval) -> Int { max(0, Int(t.rounded(.up))) }
         let head = l.plazaDrawHead(turn: min(d.turn + 1, d.order.count), of: d.order.count, drawer: mine ? nil : nick(who))
-        func board(_ left: TimeInterval, cover: String?, foot: PlazaDrawBoard.Foot, canDraw: Bool = false) -> PlazaDrawBoard {
-            PlazaDrawBoard(head: head, time: l.plazaDrawTime(seconds: seconds(left)), cover: cover, foot: foot, canDraw: canDraw)
+        func board(_ left: TimeInterval, cover: String?, foot: PlazaDrawBoard.Foot, canDraw: Bool = false, band: String? = nil) -> PlazaDrawBoard {
+            PlazaDrawBoard(head: head, time: l.plazaDrawTime(seconds: seconds(left)), cover: cover, foot: foot, canDraw: canDraw, band: band)
         }
         /// My own turn shows the word I will draw, picked at the turn's start; until my tick has picked it, the plain line.
         func next(_ left: TimeInterval) -> String {
@@ -239,7 +239,12 @@ extension PlazaGameView {
             view.title = Title(text: "\(max(1, seconds(left)))", tone: .count)
             view.board = board(left, cover: next(left), foot: .lines([]))
         case .reveal(let left):
-            view.board = board(left, cover: next(left), foot: .lines(d.last.map { resultLines($0, name: nick) } ?? []))
+            if let r = d.last, let band = resultBand(r, name: nick) {
+                // The finished drawing stays under a band that says what it was; the next turn and the points go to the foot.
+                view.board = board(left, cover: nil, foot: .lines([next(left)] + resultLines(r, name: nick).dropFirst()), band: band)
+            } else {
+                view.board = board(left, cover: next(left), foot: .lines(d.last.map { resultLines($0, name: nick) } ?? []))
+            }
         case .entry(let left):
             // For me the entry phase lasts one tick (my tick opens it and sets the word at once); a teammate on an older app types a word.
             let cover = mine ? engine.myWord.map(l.plazaDrawMyTurn) ?? next(0) : l.plazaDrawOtherEntry(nickname: nick(who), seconds: seconds(left))
@@ -260,6 +265,14 @@ extension PlazaGameView {
         }
         if let flash { view.title = flash }
         return view
+    }
+
+    /// The band over the finished drawing: the word, who drew it and who guessed it. A turn without a known word has none.
+    static func resultBand(_ r: PlazaDrawState.Result, name nick: (String) -> String) -> String? {
+        let l = L(.ko)
+        guard let word = r.word else { return nil }
+        return r.solver.map { l.plazaDrawBandSolved(word: word, drawer: nick(r.drawer), solver: nick($0)) }
+            ?? l.plazaDrawBandTimeout(word: word, drawer: nick(r.drawer))
     }
 
     /// What the last turn came to, as the two lines under the empty canvas between turns.

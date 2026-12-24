@@ -10,7 +10,9 @@ import CoreText
     private typealias Rig = PlazaDrawPanelTests.Rig
     private let narrow = CGSize(width: 600, height: 372), wide = CGSize(width: 960, height: 640)
 
-    private enum Role: String { case drawer = "그리는 사람", guesser = "맞히는 사람", next = "다음에 그릴 사람" }
+    private enum Role: String { case drawer = "그리는 사람", guesser = "맞히는 사람", next = "다음에 그릴 사람"
+        /// The reveal on a guesser's machine, and the reveal as it was before the band (the next turn over the empty canvas, the result under it).
+        case guesserReveal = "맞힌 뒤 지켜보는 사람", guesserRevealBefore = "맞힌 뒤 지켜보던 모습", nextBefore = "다음에 그릴 사람의 이전 모습" }
 
     /// A few simple strokes: a house with a roof, a sun, a tree and the ground.
     private func sample() -> PlazaDrawCanvas {
@@ -37,15 +39,33 @@ import CoreText
         // The lines are the shipping ones (`L(.ko)`), not sample text.
         let l = L(.ko)
         let board: PlazaDrawBoard, hint: String?
+        let points = l.plazaDrawResultPoints(solver: "지은", solverPoints: PlazaDraw.guessPoints, drawer: "민수", drawerPoints: PlazaDraw.drawerPoints)
         var canvas = sample()
         switch role {
         case .next:
-            // The 6 s after a turn, on the machine that draws next: the last turn's result under the cover that shows the word the app picked.
+            // The 6 s after a turn, on the machine that draws next: the finished drawing under the band that names the word, the drawer and the
+            // guesser; the next turn with the word the app picked, and (when the foot has room) the points, under the canvas.
+            board = PlazaDrawBoard(head: l.plazaDrawHead(turn: 3, of: 6, drawer: nil), time: l.plazaDrawTime(seconds: 4), cover: nil,
+                                   foot: .lines([l.plazaDrawNextWord(word: "우산", seconds: 4),
+                                                 l.plazaDrawResultPoints(solver: "지은", solverPoints: PlazaDraw.guessPoints, drawer: "민수",
+                                                                         drawerPoints: PlazaDraw.drawerPoints)]),
+                                   canDraw: false, band: l.plazaDrawBandSolved(word: "오두막", drawer: "민수", solver: "지은"))
+            hint = nil
+        case .guesserReveal:
+            board = PlazaDrawBoard(head: l.plazaDrawHead(turn: 3, of: 6, drawer: "도윤"), time: l.plazaDrawTime(seconds: 4), cover: nil,
+                                   foot: .lines([l.plazaDrawNext(nickname: "도윤", seconds: 4), points]),
+                                   canDraw: false, band: l.plazaDrawBandSolved(word: "오두막", drawer: "민수", solver: "지은"))
+            hint = nil
+        case .guesserRevealBefore:
+            board = PlazaDrawBoard(head: l.plazaDrawHead(turn: 3, of: 6, drawer: "도윤"), time: l.plazaDrawTime(seconds: 4),
+                                   cover: l.plazaDrawNext(nickname: "도윤", seconds: 4),
+                                   foot: .lines([l.plazaDrawResultSolved(word: "오두막", solver: "지은"), points]), canDraw: false)
+            hint = nil
+            canvas = PlazaDrawCanvas()
+        case .nextBefore:
             board = PlazaDrawBoard(head: l.plazaDrawHead(turn: 3, of: 6, drawer: nil), time: l.plazaDrawTime(seconds: 4),
                                    cover: l.plazaDrawNextWord(word: "우산", seconds: 4),
-                                   foot: .lines([l.plazaDrawResultSolved(word: "오두막", solver: "지은"),
-                                                 l.plazaDrawResultPoints(solver: "지은", solverPoints: PlazaDraw.guessPoints, drawer: "민수",
-                                                                         drawerPoints: PlazaDraw.drawerPoints)]), canDraw: false)
+                                   foot: .lines([l.plazaDrawResultSolved(word: "오두막", solver: "지은"), points]), canDraw: false)
             hint = nil
             canvas = PlazaDrawCanvas()
         case .drawer:
@@ -182,6 +202,21 @@ import CoreText
         for (name, viewport, role) in [("draw-quiz-drawer-960", wide, Role.drawer), ("draw-quiz-guesser-960", wide, .guesser),
                                        ("draw-quiz-drawer-600", narrow, .drawer), ("draw-quiz-guesser-600", narrow, .guesser),
                                        ("draw-quiz-next-word-960", wide, .next)] {
+            try K.write(try composed(role: role, viewport: viewport, scale: 2, map: map), out.appendingPathComponent("\(name).png"))
+        }
+    }
+
+    /// The reveal before and after the band, for the pull request: a guesser at 960x640 and the next drawer at 600x372, whole window, scale 2. The
+    /// pictures are sample data (the sample drawing, "오두막", 민수, 지은), the panel and texts are the shipping ones.
+    func testWriteRevealBeforeAfterImages() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["PTB_PLAZA_HUD_OUT"] else { throw XCTSkip("PTB_PLAZA_HUD_OUT not set") }
+        let out = URL(fileURLWithPath: dir)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        let map = try XCTUnwrap(PlatformPlaza.tileSheet().map { PlazaTileArt.mapImage(PlazaMapData.map, sheet: $0, tallGrass: nil) })
+        for (name, viewport, role) in [("draw-reveal-guesser-960-before-sample-data", wide, Role.guesserRevealBefore),
+                                       ("draw-reveal-guesser-960-after-sample-data", wide, .guesserReveal),
+                                       ("draw-reveal-next-drawer-600-before-sample-data", narrow, .nextBefore),
+                                       ("draw-reveal-next-drawer-600-after-sample-data", narrow, .next)] {
             try K.write(try composed(role: role, viewport: viewport, scale: 2, map: map), out.appendingPathComponent("\(name).png"))
         }
     }
