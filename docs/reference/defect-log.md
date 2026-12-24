@@ -1330,6 +1330,22 @@ read_when:
   셋이다. 가드: `PlazaRemoteCatchUpTests`(6칸 몰림, 4칸 몰린 뒤 계속 달리기, 길 잇기와 그 예외),
   `PlazaRemoteCatchUpSceneTests`(장면에 4칸 떨어진 칸을 넣어 프레임마다 한 칸 미만으로 걷는지 본다). 주입 확인: 배수를 모두 1로
   두거나 장면의 `catchesUp`을 끄면 각각 실패한다.
+- **"순간 이동"을 "걷기"로 바꾸면 순간 이동에 얹혀 있던 일도 같이 옮긴다 — 좁은 필터 실행은 그 일을 고정한 묶음을 비껴간다 (2026-12-24).**
+  위 수정(#450)을 머지한 뒤 CI에서 세 가지가 깨졌다. ① 6칸 안의 건너뛴 칸은 이제 걸어가는데 `PlazaDanceTests`의 순간 이동
+  테스트가 5칸을 순간 이동으로 전제했다(춤은 걷기 시작하는 다음 프레임에 `stopMovingDancers`가 끊으므로 동작은 맞다). ② 광장
+  교차 렌더링 기준(`Tests/PlazaCrossReference`)의 팀원이 걷는 중으로 찍혀 맥·윈도우 기준 비교가 깨졌다. ③ 기준을 다시 만들며
+  본 차이에서 진짜 회귀가 하나 나왔다: 순간 이동은 옮긴 뒤 보낸 사람의 방향을 그대로 썼는데, 이어 걸은 길(BFS)의 마지막 걸음은
+  실제 걸은 길과 다를 수 있어 다 걷고 선 팀원이 다른 쪽을 봤다(다음 소식이 올 때까지). 수정: `PlazaRemoteMotion.toldFacing`을
+  두어 밀린 칸을 다 걸으면 알려 온 방향을 본다. **왜 못 걸렀나:** 머지 전에 `PlazaRemote|PlazaScene|…` 필터와 가드 묶음만
+  돌렸고, 순간 이동의 뒷일을 고정한 `PlazaDance`와 `PlazaCrossRender`는 그 필터에 없었다. 방향은 어느 테스트도 "밀린 칸을 걸은
+  뒤"로 보지 않았다. 부류 스윕: `snap(to:)`에 얹힌 일은 춤 끊기(칸이 바뀌면 `applyMembers`가, 걸으면 `stopMovingDancers`가
+  끊는다)와 방향 둘이다. 가드: `testARemoteWalkedThroughSkippedTilesStopsDancing`,
+  `testAfterWalkingTheBacklogTheTeammateFacesWhatTheSenderSaid`(그 줄을 지우면 실패한다), 다시 만든 교차 기준. 절차: 팀원의
+  움직임(`PlazaRemoteMotion`, `applyMembers`)을 바꾸면 머지 전에 `Plaza` 전체 필터와 `scripts/plaza-render-cross.sh --check`를
+  돌린다. 같은 날 그림 퀴즈 띠(#451)의 새 테스트 하나는 윈도우에서만 깨졌다: "가장 작은 창에서 다음에 그릴 사람의 안내가 두
+  줄"이라는 단정이 맥의 글자 폭에만 맞았다(윈도우에서는 한 줄에 들어가 점수 줄이 남는다). 규칙(안내가 한 줄일 때만 점수 줄)은
+  두 시스템 모두에서 단정하고, 글자 폭에 달린 구체 사례는 맥에서만 단정하게 고쳤다: 새 패널 테스트에 글자 폭으로 갈리는 줄
+  수를 고정하면 윈도우에서 깨진다.
 
 ## 동시성
 
