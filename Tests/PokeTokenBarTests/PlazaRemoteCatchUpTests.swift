@@ -86,6 +86,23 @@ final class PlazaRemoteCatchUpTests: XCTestCase {
         XCTAssertEqual(walk(&m).tiles, [p(1, 0), p(2, 0), p(3, 0)])
     }
 
+    /// The walked route's last step can differ from the step the sender really took: standing again, the teammate faces what the sender said.
+    func testAfterWalkingTheBacklogTheTeammateFacesWhatTheSenderSaid() {
+        var m = PlazaRemoteMotion(tile: p(0, 0), facing: .down, catchesUp: true)
+        m.moveTo(p(3, 0), route: straight)
+        m.facing = .up
+        m.toldFacing = .up
+        m.advance(by: tick)
+        XCTAssertEqual(m.facing, .right, "walking: the step's direction")
+        XCTAssertEqual(walk(&m).tiles.last, p(3, 0))
+        XCTAssertEqual(m.facing, .up)
+        // nothing told (the race's rivals, the plaza Ditto): the last step's direction stays
+        var plain = PlazaRemoteMotion(tile: p(0, 0), facing: .down)
+        plain.moveTo(p(1, 0))
+        _ = walk(&plain)
+        XCTAssertEqual(plain.facing, .right)
+    }
+
     /// The route continues from the last queued tile, not from where the motion is drawn.
     func testASkippedStretchContinuesFromTheLastToldTile() {
         var m = PlazaRemoteMotion(tile: p(0, 0), facing: .down, catchesUp: true)

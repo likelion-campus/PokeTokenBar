@@ -18,6 +18,9 @@ struct PlazaRemoteMotion: Sendable {
     /// 서 있거나, 걷는 중이면 도착할 칸
     private(set) var tile: TilePoint
     var facing: PlazaDirection
+    /// 그 팀원이 알려 온 방향. 밀린 칸을 다 걷고 서면 이 방향을 본다(이어 걸은 길의 마지막 걸음은 실제로 걸은 길과 다를 수 있다).
+    /// nil이면 마지막으로 걸은 방향 그대로다.
+    var toldFacing: PlazaDirection?
     var senderIsWalking = false
     /// 그 팀원이 달리고 있다. 다음에 출발하는 칸부터 달리는 빠르기로 따라간다.
     var senderIsRunning = false
@@ -96,6 +99,7 @@ struct PlazaRemoteMotion: Sendable {
                 remaining -= need
                 stepFrom = nil
                 stepElapsed = 0
+                if queue.isEmpty, let told = toldFacing { facing = told }
             }
             guard !queue.isEmpty else { return }
             let next = queue.removeFirst()

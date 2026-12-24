@@ -1007,7 +1007,20 @@ final class PlazaDanceTests: XCTestCase {
         s.playDance(memberID: "a", style: "sway")
         s.applyMembers([member("a", here)])
         XCTAssertTrue(s.isDancing(memberID: "a"), "same tile: no move")
-        s.applyMembers([member("a", TilePoint(x: here.x + 5, y: here.y))])   // a snap, not a one-tile step
+        // further than a teammate is walked through (`PlazaRemoteMotion.maxBridged`): a snap, not a walk
+        s.applyMembers([member("a", TilePoint(x: here.x + PlazaRemoteMotion.maxBridged + 1, y: here.y))])
+        XCTAssertFalse(s.isDancing(memberID: "a"))
+    }
+
+    /// A teammate told a few tiles on is walked there (not moved at once): the dance stops as the walk begins, like any walk.
+    func testARemoteWalkedThroughSkippedTilesStopsDancing() async {
+        let s = scene()
+        let here = TilePoint(x: map.spawn.x + 2, y: map.spawn.y)
+        add(s, [member("a", here)])
+        s.playDance(memberID: "a", style: "sway")
+        XCTAssertTrue(s.isDancing(memberID: "a"))
+        s.applyMembers([member("a", TilePoint(x: here.x + 5, y: here.y))])
+        run(s, 0.1)
         XCTAssertFalse(s.isDancing(memberID: "a"))
     }
 
