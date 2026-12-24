@@ -699,7 +699,7 @@ struct PlazaSceneMember: Equatable, Sendable {
                     r.wanderer = m.isAway ? shelterWanderer(m.memberID) : nil
                     r.motion.snap(to: r.wanderer?.tile ?? target)
                 } else if !m.isAway {
-                    r.motion.moveTo(target)
+                    r.motion.moveTo(target, route: bridge)
                 }
                 r.motion.senderIsWalking = !m.isAway && m.isWalking
                 r.motion.senderIsRunning = !m.isAway && m.isRunning
@@ -720,7 +720,7 @@ struct PlazaSceneMember: Equatable, Sendable {
             } else {
                 let color = PlazaNameColor.color(forMemberID: m.memberID, chosen: m.nameColor)
                 let wanderer = m.isAway ? shelterWanderer(m.memberID) : nil
-                var motion = PlazaRemoteMotion(tile: wanderer?.tile ?? target, facing: m.facing)
+                var motion = PlazaRemoteMotion(tile: wanderer?.tile ?? target, facing: m.facing, catchesUp: true)
                 motion.senderIsWalking = !m.isAway && m.isWalking
                 motion.senderIsRunning = !m.isAway && m.isRunning
                 var r = Remote(actor: PlazaActor(name: Remote.displayName(m.nickname, isIdle: m.isIdle), color: color),
@@ -841,6 +841,30 @@ struct PlazaSceneMember: Equatable, Sendable {
     /// 받은 칸이 지도 밖이거나 걸을 수 없으면 쉼터 칸. 다른 버전의 지도나 잘못된 값에도 나무 위에 서지 않는다.
     /// 구버전 팀원은 큰 나무 칸을 걸어 지나간다. 쉼터로 튀지 않고 그 칸(나무 뒤)에 그린다.
     /// 가판대 칸도 2.5.638까지는 풀밭이었다. 그 버전 팀원이 서 있으면 그 칸에 그린다.
+    /// 팀원 소식이 칸을 건너뛰어 왔을 때 사이를 이어 걸을 길: `from` 다음 칸부터 `to`까지, 팀원이 설 수 있는 칸만 지나는 가장 짧은
+    /// 길. 몰려 온 소식은 마지막 칸만 남으므로(`PlazaWindowController.observeMembers`) 지나온 칸은 여기서 다시 잇는다.
+    /// `PlazaRemoteMotion.maxBridged` 걸음 안에 길이 없으면 nil 이고, 그러면 바로 옮긴다.
+    private func bridge(from: TilePoint, to: TilePoint) -> [TilePoint]? {
+        func canStand(_ t: TilePoint) -> Bool { isWalkableNow(t) || map.isWater(t) || map.isBigTree(t) || map.isStall(t) }
+        var cameFrom: [TilePoint: TilePoint] = [:]
+        var frontier = [from]
+        for _ in 0..<PlazaRemoteMotion.maxBridged where cameFrom[to] == nil {
+            var next: [TilePoint] = []
+            for at in frontier {
+                for step in [TilePoint(x: at.x + 1, y: at.y), TilePoint(x: at.x - 1, y: at.y), TilePoint(x: at.x, y: at.y + 1), TilePoint(x: at.x, y: at.y - 1)]
+                where step != from && cameFrom[step] == nil && canStand(step) {
+                    cameFrom[step] = at
+                    next.append(step)
+                }
+            }
+            frontier = next
+        }
+        guard cameFrom[to] != nil else { return nil }
+        var path = [to]
+        while let before = cameFrom[path[0]], before != from { path.insert(before, at: 0) }
+        return path
+    }
+
     private func resolvedTile(_ m: PlazaSceneMember) -> TilePoint {
         if let t = m.tile, map.isWalkable(t) || map.isWater(t) || map.isBigTree(t) || map.isStall(t) { return t }
         return shelterWanderer(m.memberID).tile
