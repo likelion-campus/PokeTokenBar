@@ -138,7 +138,7 @@ struct PlazaAuctionBoard: Equatable {
             /// Where a seat's card lies: a back (empty text), a face (its number) or a word.
             case status
             case handCard
-            case deck, deckCount, pot, carry, bar, seconds
+            case deck, deckCount, pot, carry, bar, seconds, range
             case event, line
             case plateHead, plateRow
             case bubble, badge
@@ -382,6 +382,7 @@ struct PlazaAuctionBoard: Equatable {
         let seatSprites = board.seats.map { sprite($0.mon) }
         for i in board.seats.indices { drawSeat(s, i, board: board, layout: layout, sprite: seatSprites[i], scene: scene) }
         drawHand(s, board: board, layout: layout)
+        if playing { drawRange(s, layout) }
         if let f = flying {
             let e = f.p * f.p * (3 - 2 * f.p)
             func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * e }
@@ -450,6 +451,25 @@ struct PlazaAuctionBoard: Equatable {
             ink.text(count.line, s.ms, x: (layout.deckCount.width - count.line.width) / 2, y: 0, color: .white, outline: true)
         }
         s.place(.deckCount, count.text, CGRect(x: layout.deckCount.midX - count.line.width / 2, y: layout.deckCount.minY, width: count.line.width, height: s.lineS), width: count.line.width)
+    }
+
+    /// The range of the point cards, in the table's gold over the pot's card: part of the table, so it stays for the whole round. It is drawn after
+    /// the seats and the hand, and takes the first of its forms ("점수 카드 -5~+10", then "-5~+10") that keeps `clearance` from every part drawn; with
+    /// neither it is left out (a seat's taken row late in a game can reach into its place in the smallest window).
+    private func drawRange(_ s: Scene, _ layout: PlazaAuctionTableLayout) {
+        let step = 0.9 * s.u
+        let parts = s.placed.items.map(\.frame) + [layout.card.offsetBy(dx: -2 * step, dy: -2 * step).union(layout.card), layout.guide]
+        let clear = PlazaAuctionTableLayout.clearance
+        for text in [s.l.plazaAuctionRange(), s.l.plazaAuctionRangeNumbers()] {
+            let line = s.line(text, s.small), w = ceil((line.width + 2) * s.scale) / s.scale
+            let area = CGRect(x: s.snap(layout.range.midX - w / 2), y: layout.range.minY, width: w, height: layout.range.height)
+            let frame = CGRect(x: layout.range.midX - line.width / 2, y: area.minY, width: line.width, height: s.lineS)
+            guard parts.allSatisfy({ $0.minX >= frame.maxX + clear || frame.minX >= $0.maxX + clear || $0.minY >= frame.maxY + clear || frame.minY >= $0.maxY + clear }) else { continue }
+            s.part("range \(text)", area) { ink in ink.text(line, s.ms, x: (area.width - line.width) / 2, y: 0, color: Self.gold, outline: true) }
+            s.place(.range, text, frame, width: line.width)
+            s.access.append(PlazaAccessibilityItem(frame: frame, role: .staticText, label: s.l.plazaAuctionRange()))
+            return
+        }
     }
 
     /// A point card of `size` drawn into `frame` (the card with its margin for the shadow is `size` plus 3 on every side, scaled with the frame).
