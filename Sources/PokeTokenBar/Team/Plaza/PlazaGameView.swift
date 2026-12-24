@@ -92,7 +92,7 @@ struct PlazaGameView: Equatable {
             var view = PlazaGameView()
             guard s.endedAt == nil else { return view }
             view.alive = playing.map { p in s.players.filter(p.contains) } ?? s.players
-            view.status = l.plazaChipStatus(cardsLeft: s.chip.map { max(0, PlazaChip.cardsInPlay - $0.takers.count - 1) })
+            view.status = l.plazaChipStatus(cardsLeft: s.chip.map { max(0, PlazaChip.cardsInPlay(players: s.players.count) - $0.takers.count - 1) })
             return view
         }
         if kind == .auction, phase != .recruiting {
@@ -124,7 +124,7 @@ struct PlazaGameView: Equatable {
             let left = max(0, Int((s.opensAt + PlazaGame.recruitSeconds - t).rounded(.up)))
             var card = Card(title: l.plazaGameCardTitle(host: s.host == me ? nil : nick(s.host), game: game), lines: [])
             guard let kind, engine.joinableKind(s.kind) != nil else {
-                card.lines = [s.kind == PlazaGameKind.legacyChip || s.kind == PlazaGameKind.legacyRace || s.kind == PlazaGameKind.legacyDraw ? l.plazaGameHostOutdatedNote : l.plazaGameUpdateNote]
+                card.lines = [s.kind == PlazaGameKind.legacyChip || s.kind == PlazaGameKind.legacyChip2 || s.kind == PlazaGameKind.legacyRace || s.kind == PlazaGameKind.legacyDraw ? l.plazaGameHostOutdatedNote : l.plazaGameUpdateNote]
                 card.buttons = [Button(label: l.plazaGameButtonClose, action: "decline")]
                 view.card = card
                 break

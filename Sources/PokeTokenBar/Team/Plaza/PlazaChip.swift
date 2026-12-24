@@ -23,7 +23,7 @@ enum PlazaChip {
     /// What the screen shows beyond the rules; each is one designer's call, so changing it costs one line (spec §13).
     /// `seatScore` (an opponent's points on its seat while the game runs) is off on the user's word of 2026-12-02; my own points always show.
     enum Shows {
-        static let seatScore = false, scoreIfTaken = true, neighbourRim = true, compressRuns = true, emptyPot = true, removedCards = true
+        static let seatScore = false, scoreIfTaken = true, neighbourRim = true, compressRuns = true, emptyPot = true
     }
 
     /// The colour of a card's bands: 3 green, 35 red (`PlazaCardFace.bandColor`).
@@ -121,7 +121,7 @@ struct PlazaChipStanding: Equatable {
 // MARK: - Rules
 
 extension PlazaChip {
-    static let cardsInPlay = 24, awayAfter = 2, ranksLeavers = false, maxStep = 100_000, maxSerial = 1_000_000
+    static let awayAfter = 2, ranksLeavers = false, maxStep = 100_000, maxSerial = 1_000_000
     static let turnSeconds: TimeInterval = 15, forcedTakeSeconds: TimeInterval = 1.5, maxPlaySeconds: TimeInterval = 600
     static let resultSeconds: TimeInterval = 8
     /// The turn seat's spotlight breathes: one step each `turnPulseBeat` through `turnPulse` (how bright, 1 is full), 1.2 s a round. It stays at
@@ -129,10 +129,15 @@ extension PlazaChip {
     static let turnPulseBeat: TimeInterval = 0.2
     static let turnPulse: [CGFloat] = [1, 0.85, 0.7, 0.55, 0.7, 0.85]
 
+    /// The cards played: all of 3...35 but one hidden card per seat. Players are fixed when the host locks, so a leaver does not change it.
+    static func cardsInPlay(players: Int) -> Int { highestCard - lowestCard + 1 - players }
+    /// The cards in play in the games the older versions open ("chip" and "chip2": 24 of the 33), the bound their carried payloads are judged by.
+    static let legacyCardsInPlay = 24
+
     /// 11 chips for 2 to 5 players, 9 for 6, 7 for 7.
     static func startingChips(players: Int) -> Int { players <= 5 ? 11 : (players == 6 ? 9 : 7) }
 
-    /// The shuffled cards 3...35 for the seed; the first `cardsInPlay` are played. Integer arithmetic only, so every system deals the same.
+    /// The shuffled cards 3...35 for the seed; the first `cardsInPlay(players:)` are played, the last `players` are the hidden cards. Integer arithmetic only, so every system deals the same.
     static func deck(seed: UInt64) -> [Int] {
         var a = Array(lowestCard...highestCard)
         var g = PlazaSplitMix64(seed: seed ^ 0xC41F_0A55)
@@ -146,20 +151,11 @@ extension PlazaChip {
         return players > 1 ? Int(g.next() % UInt64(players)) : 0
     }
 
-    /// The cards left out of play, ascending.
-    static func removed(seed: UInt64) -> [Int] { deck(seed: seed).suffix(highestCard - lowestCard + 1 - cardsInPlay).sorted() }
-
-    /// Each seat's hidden card in a game that deals them (`PlazaChipState.hidden`): the first `players` of the cards left out, in the deck's
-    /// order. Empty in a game without them. Like the deck, every system works it out from the seed; the faces are never sent.
+    /// Each seat's hidden card in a game that deals them (`PlazaChipState.hidden`): the last `players` cards of the deck, in the deck's order.
+    /// Empty in a game without them. Like the deck, every system works it out from the seed; the faces are never sent.
     static func hiddenCards(_ s: PlazaGameState) -> [Int] {
         guard s.chip?.hidden == true else { return [] }
-        return Array(deck(seed: s.seed).suffix(highestCard - lowestCard + 1 - cardsInPlay).prefix(s.players.count))
-    }
-
-    /// The cards nobody holds: the ones left out, less the hidden cards; ascending.
-    static func removed(_ s: PlazaGameState) -> [Int] {
-        let hidden = hiddenCards(s)
-        return removed(seed: s.seed).filter { !hidden.contains($0) }
+        return Array(deck(seed: s.seed).suffix(s.players.count))
     }
 
     /// What each seat is scored on: the cards it took and its hidden card, ascending.
@@ -170,7 +166,7 @@ extension PlazaChip {
 
     /// The card in the middle; nil when all are taken or there is no payload.
     static func card(_ s: PlazaGameState) -> Int? {
-        guard let c = s.chip, c.takers.count < cardsInPlay else { return nil }
+        guard let c = s.chip, c.takers.count < cardsInPlay(players: s.players.count) else { return nil }
         return deck(seed: s.seed)[c.takers.count]
     }
 
@@ -244,7 +240,7 @@ extension PlazaChip {
     }
 
     /// `seat` takes the card and the chips on it and plays first on the next card. `serial` nil: the dealer takes for a seat with no chips.
-    /// The 24th card ends the game in the same write.
+    /// The last card (`cardsInPlay(players:)`) ends the game in the same write.
     static func took(_ s: PlazaGameState, seat: Int, serial: Int?, playing: Set<Int>, at t: Double) -> PlazaGameState? {
         guard let c = canMove(s, seat: seat, serial: serial), serial != nil || c.chips[seat] == 0, let card = card(s) else { return nil }
         guard var next = stepped(s, playing: playing, at: t, {
@@ -257,7 +253,7 @@ extension PlazaChip {
                 $0.turn = nextSeat(after: seat, active: active($0, playing: playing), seats: $0.chips.count) ?? seat
             }
         }) else { return nil }
-        if next.endedAt == nil, (next.chip?.takers.count ?? 0) >= cardsInPlay {
+        if next.endedAt == nil, (next.chip?.takers.count ?? 0) >= cardsInPlay(players: next.players.count) {
             let step = next.chip?.step ?? 0
             next = ended(next, playing: playing, at: t)
             next.chip?.step = step
@@ -303,8 +299,8 @@ extension PlazaChip {
     // MARK: Received payload
 
     /// Bounds on a received payload. nil drops the whole game state.
-    static func accepted(_ c: PlazaChipState, players: Int) -> PlazaChipState? {
-        guard (1...maxPlayers).contains(players), c.takers.count <= cardsInPlay, c.takers.allSatisfy({ (0..<players).contains($0) }),
+    static func accepted(_ c: PlazaChipState, players: Int, legacy: Bool = false) -> PlazaChipState? {
+        guard (1...maxPlayers).contains(players), c.takers.count <= (legacy ? legacyCardsInPlay : cardsInPlay(players: players)), c.takers.allSatisfy({ (0..<players).contains($0) }),
               c.chips.count == players, c.timeouts.count == players, c.handled.count == players,
               case let total = startingChips(players: players) * players,
               // each count is bounded before any sum: a received Int near the limit would trap the addition

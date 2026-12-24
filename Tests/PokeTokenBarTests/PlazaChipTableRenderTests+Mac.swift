@@ -691,7 +691,7 @@ import CoreText
             guard case .shown(let card)? = seat.hidden else { continue }
             lines.append(l.plazaChipResultLine(name: seat.name, cards: seat.score + seat.chips, chips: seat.chips, score: seat.score, hidden: card))
         }
-        lines += [l.plazaChipRemoved([20, 23, 29, 35]), l.plazaChipCloseHint]   // four of the nine left out: five were dealt as hidden cards
+        lines += [l.plazaChipCloseHint]
         result.center = .result(lines: lines)
         for (name, board) in [("chip-hidden-play.png", hiddenBoard(result: false)), ("chip-hidden-result.png", result)] {
             let r = try await render(Spec(viewport: wide, board: board), env: env)

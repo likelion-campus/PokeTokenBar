@@ -178,7 +178,7 @@ final class PlazaChipEngineTests: XCTestCase {
         let s = try XCTUnwrap(room.dealt)
         let chip = try XCTUnwrap(s.chip)
         XCTAssertNotNil(s.endedAt)
-        XCTAssertEqual(chip.takers.count, PlazaChip.cardsInPlay)
+        XCTAssertEqual(chip.takers.count, PlazaChip.cardsInPlay(players: 3))
         XCTAssertEqual(chip.chips.reduce(0, +) + chip.pot, 33)
         XCTAssertEqual(chip.left, [])
         let ranking = PlazaChip.standings(s)
@@ -472,7 +472,7 @@ final class PlazaChipEngineTests: XCTestCase {
         let s = try XCTUnwrap(room.dealt)
         let ended = try XCTUnwrap(s.endedAt)
         XCTAssertEqual(ended - (lockWall + PlazaGame.countdownSeconds + PlazaChip.maxPlaySeconds), 0, accuracy: 0.2)
-        XCTAssertLessThan(s.chip?.takers.count ?? 99, PlazaChip.cardsInPlay)
+        XCTAssertLessThan(s.chip?.takers.count ?? 99, PlazaChip.cardsInPlay(players: 3))
         XCTAssertEqual((s.chip?.chips.reduce(0, +) ?? 0) + (s.chip?.pot ?? 0), 33, "the pot is kept, nothing is paid out")
         XCTAssertEqual(room.base - lock, ended - lockWall, accuracy: 0.3)
     }
@@ -508,7 +508,7 @@ final class PlazaChipEngineTests: XCTestCase {
         let skewed = try XCTUnwrap(play(skew: ["a": 45, "b": 0, "c": -14]))   // the dealer's own clock is the shifted one
         XCTAssertEqual(plain.0, skewed.0)
         XCTAssertEqual(plain.1, skewed.1)
-        XCTAssertEqual(plain.0.takers.count, PlazaChip.cardsInPlay)
+        XCTAssertEqual(plain.0.takers.count, PlazaChip.cardsInPlay(players: 3))
     }
 
     func testTheTurnTimeCountsFromWhenThisMachineSawTheStep() throws {

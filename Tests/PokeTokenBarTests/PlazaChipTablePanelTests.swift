@@ -962,13 +962,13 @@ final class PlazaChipTablePanelTests: XCTestCase {
                         func rank(_ suffix: Bool) throws -> (ranks: Int, wrapped: Bool, suffixes: Int) {
                             var lines = [l.plazaChipWinner(nickname: name)]
                             for _ in 0..<7 { lines.append(l.plazaChipResultLine(name: name, cards: 31, chips: 9, score: 22, hidden: suffix ? 24 : nil)) }
-                            lines += [l.plazaChipRemoved([4, 9]), l.plazaChipCloseHint]
+                            lines += [l.plazaChipCloseHint]
                             let r = Rig(viewport: viewport, scale: scale, board: Self.board(seats: 7, turn: nil, mine: nil, bar: nil, center: .result(lines: lines)))
                             let drawing = r.panel.render(scale: scale, viewport: viewport, graphics: graphics)
                             let ranks = drawing.accessibility.filter { $0.label.contains(" = ") }
-                            // The rows a rank line takes: every plate row but the headline, the removed-cards line and the close hint. A rank that
+                            // The rows a rank line takes: every plate row but the headline and the close hint. A rank that
                             // wraps takes two.
-                            let fixed = [lines[0], l.plazaChipRemoved([4, 9]), l.plazaChipCloseHint]
+                            let fixed = [lines[0], l.plazaChipCloseHint]
                             let rows = r.panel.placed.items.filter { $0.kind == .plateRow && !fixed.contains($0.text) }
                             return (ranks.count, rows.count > ranks.count, ranks.filter { $0.label.contains(" · 숨김 24") }.count)
                         }
