@@ -157,4 +157,4 @@
 - 굵기 단추를 흐리게 그리는 방법(단추별 투명도 등).
 - 접근성 라벨: 단추 글자 그대로면 된다. 색 네모의 라벨은 색 이름(`plazaDrawColorName`, 16색으로 늘린다).
 - 윈도우 자가 점검(`WindowsSelftestPlazaPanels`)의 그림 샘플에 새 색과 채우기를 쓰는지.
-- TEAM.md 의 그림 퀴즈 설명과 맥 캡처(`assets/screenshot-plaza-draw-quiz-word.png` 등)는 릴리스 때 갱신한다.
+- TEAM.md 의 그림 퀴즈 설명과 맥 캡처(`assets/screenshot-plaza-draw-quiz-reveal.png` 등)는 릴리스 때 갱신한다.
