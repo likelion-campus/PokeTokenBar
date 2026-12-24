@@ -493,7 +493,7 @@ final class PlazaChipControllerTests: XCTestCase {
         XCTAssertNil(w.c.chipBoard)
         XCTAssertNil(w.c.gameCard, "no countdown card")
         XCTAssertNil(w.c.gameTitle, "no countdown number")
-        XCTAssertEqual(w.c.gameStatus, L(.ko).plazaChipStatus(cardsLeft: 23), "the watcher's roster line, never the bomb's")
+        XCTAssertEqual(w.c.gameStatus, L(.ko).plazaChipStatus(cardsLeft: 30), "the watcher's roster line, never the bomb's")
         XCTAssertNil(w.c.gameView.hint)
         XCTAssertNil(w.c.gameView.holder)
     }
@@ -775,8 +775,7 @@ final class PlazaChipControllerTests: XCTestCase {
     func testNoChipTextDrawnInTheBodyFontHasTheTrueMinus() async {
         let l = L(.ko)
         XCTAssertEqual(l.plazaChipResultLine(name: "철수", cards: 12, chips: 3, score: 9), "철수 카드 12 - 칩 3 = 9점")
-        for s in [l.plazaChipResultLine(name: "철수", cards: 12, chips: 3, score: 9), l.plazaChipMyScore(now: 33, ifTaken: 51), l.plazaChipTie(names: ["가", "나"]),
-                  l.plazaChipRemoved([3, 4])] + l.plazaGameRules(.chip) + [l.plazaChipNoChipsNote, l.plazaChipAwayNote, l.plazaChipCountdownNote, l.plazaChipCloseHint] as [String] {
+        for s in [l.plazaChipResultLine(name: "철수", cards: 12, chips: 3, score: 9), l.plazaChipMyScore(now: 33, ifTaken: 51), l.plazaChipTie(names: ["가", "나"])] + l.plazaGameRules(.chip) + [l.plazaChipNoChipsNote, l.plazaChipAwayNote, l.plazaChipCountdownNote, l.plazaChipCloseHint] as [String] {
             XCTAssertFalse(s.contains("\u{2212}"), s)
         }
     }
@@ -992,7 +991,7 @@ final class PlazaChipControllerTests: XCTestCase {
     private func staging(card: Int, mine: [Int]) throws -> (seed: UInt64, takers: [Int]) {
         for seed in UInt64(1)...5000 {
             let deck = PlazaChip.deck(seed: seed)
-            guard let n = deck.firstIndex(of: card), n < PlazaChip.cardsInPlay, mine.allSatisfy({ deck[..<n].contains($0) }) else { continue }
+            guard let n = deck.firstIndex(of: card), n < PlazaChip.cardsInPlay(players: 3), mine.allSatisfy({ deck[..<n].contains($0) }) else { continue }
             return (seed, deck[..<n].map { mine.contains($0) ? 1 : 0 })
         }
         throw XCTSkip("no seed deals that")
@@ -1113,8 +1112,8 @@ final class PlazaChipControllerTests: XCTestCase {
         XCTAssertEqual(mine.scoreIfTaken, PlazaChip.score(cards: [hidden[1], card], chips: chips + pot))
     }
 
-    /// The end turns every hidden card up: each seat shows its own, the points and the result lines count it, and the cards left out no
-    /// longer list it.
+    /// The end turns every hidden card up: each seat shows its own, the points and the result lines count it, and the plate lists no
+    /// removed cards.
     func testTheEndShowsAndCountsEveryHiddenCard() async throws {
         let w = await world()
         await play(w, hidden: true)
@@ -1132,9 +1131,9 @@ final class PlazaChipControllerTests: XCTestCase {
             XCTAssertTrue(lines.contains(L(.ko).plazaChipResultLine(name: names[row.id]!, cards: row.score + row.chips, chips: row.chips, score: row.score,
                                                                     hidden: hidden[row.seat])), "\(row) in \(lines)")
         }
-        XCTAssertTrue(lines.contains(L(.ko).plazaChipRemoved(PlazaChip.removed(s))))
-        XCTAssertEqual(PlazaChip.removed(s).count, 6)
-        XCTAssertTrue(Set(PlazaChip.removed(s)).isDisjoint(with: hidden))
+        // Nothing is removed: the headline, one row per seat and the close hint are all the plate says.
+        XCTAssertEqual(lines.count, 1 + 3 + 1, "\(lines)")
+        XCTAssertEqual(lines.last, L(.ko).plazaChipCloseHint)
     }
 
     // MARK: - The end
@@ -1153,7 +1152,7 @@ final class PlazaChipControllerTests: XCTestCase {
         for row in standings {
             XCTAssertTrue(lines.contains(L(.ko).plazaChipResultLine(name: names[row.id]!, cards: row.score + row.chips, chips: row.chips, score: row.score)), "\(row)")
         }
-        XCTAssertTrue(lines.contains(L(.ko).plazaChipRemoved(PlazaChip.removed(seed: s.seed))))
+        XCTAssertEqual(lines.count, 1 + 3 + 1, "\(lines)")
         XCTAssertEqual(lines.last, L(.ko).plazaChipCloseHint)
         XCTAssertNil(w.c.chipBoard?.bar)
         XCTAssertNil(w.c.chipBoard?.mine)
@@ -1209,14 +1208,14 @@ final class PlazaChipControllerTests: XCTestCase {
     }
 
     func testWatchersSeeTheCardsLeftAndNoTable() async throws {
-        let l = L(.ko)
+        let l = L(.ko)   // two seats (the host and the last player; I only watch): 31 cards in play, the one in the middle is not "left"
         let w = await world()
         await lock(w, meJoins: false)
         await run(w, seconds: PlazaGame.countdownSeconds + 0.3)
         XCTAssertFalse(w.c.isChipTableOpen, "no table for a watcher")
-        XCTAssertEqual(w.c.gameStatus, l.plazaChipStatus(cardsLeft: 23))
+        XCTAssertEqual(w.c.gameStatus, l.plazaChipStatus(cardsLeft: 30))
         XCTAssertTrue(w.c.gameStatus?.hasPrefix("\(l.plazaChipGameName) 진행 중") == true)
-        XCTAssertTrue(w.c.gameStatus?.hasSuffix("· 남은 23장") == true, "\(String(describing: w.c.gameStatus))")
+        XCTAssertTrue(w.c.gameStatus?.hasSuffix("· 남은 30장") == true, "\(String(describing: w.c.gameStatus))")
         XCTAssertNil(w.c.gameTitle)
         XCTAssertNil(w.c.gameCard)
         XCTAssertNil(w.c.gameView.hint)
@@ -1225,8 +1224,8 @@ final class PlazaChipControllerTests: XCTestCase {
         w.b.tell()
         let took = await until(w) { w.c.gameState?.chip?.takers.count == 1 }
         XCTAssertTrue(took)
-        XCTAssertEqual(w.c.gameStatus, l.plazaChipStatus(cardsLeft: 22))
-        XCTAssertTrue(w.c.gameStatus?.hasSuffix("· 남은 22장") == true)
+        XCTAssertEqual(w.c.gameStatus, l.plazaChipStatus(cardsLeft: 29))
+        XCTAssertTrue(w.c.gameStatus?.hasSuffix("· 남은 29장") == true)
         XCTAssertFalse(w.c.isChipTableOpen)
     }
 
@@ -1258,7 +1257,7 @@ final class PlazaChipControllerTests: XCTestCase {
         await run(w, seconds: 2)
         XCTAssertEqual(w.c.gameState?.id, running.id, "test precondition: I follow the running game")
         XCTAssertFalse(w.c.isChipTableOpen)
-        XCTAssertEqual(w.c.gameStatus, L(.ko).plazaChipStatus(cardsLeft: 23))
+        XCTAssertEqual(w.c.gameStatus, L(.ko).plazaChipStatus(cardsLeft: 30))
     }
 
     func testTheResultIsABannerForWatchersAndForPlayersAfterTheTable() async throws {
@@ -1781,7 +1780,7 @@ final class PlazaChipControllerTests: XCTestCase {
 
     func testMyControllerEndsTheGameAtTheLastCardAndBothSeeTheResult() async throws {
         let w = await dealerWorld()
-        await stage(w) { $0.takers = Array(repeating: 0, count: PlazaChip.cardsInPlay - 1); $0.chips = [11, 11, 11]; $0.pot = 0; $0.turn = 2 }
+        await stage(w) { $0.takers = Array(repeating: 0, count: PlazaChip.cardsInPlay(players: 3) - 1); $0.chips = [11, 11, 11]; $0.pot = 0; $0.turn = 2 }
         await run(w, seconds: 1)
         XCTAssertEqual(w.d.engine.chooseChip(take: true, now: now), .sent, "d takes the last card")
         w.d.tell()
@@ -1789,7 +1788,7 @@ final class PlazaChipControllerTests: XCTestCase {
         await runWithoutHost(w, seconds: 4)
         let s = try XCTUnwrap(w.c.gameState)
         XCTAssertNotNil(s.endedAt, "my controller wrote the end")
-        XCTAssertEqual(s.chip?.takers.count, PlazaChip.cardsInPlay)
+        XCTAssertEqual(s.chip?.takers.count, PlazaChip.cardsInPlay(players: 3))
         XCTAssertEqual(s.chip?.left, [1], "the host's seat left")
         guard case .result(let mine)? = w.c.chipBoard?.center else { return XCTFail("the result plate on my machine") }
         XCTAssertEqual(mine.last, L(.ko).plazaChipCloseHint)
