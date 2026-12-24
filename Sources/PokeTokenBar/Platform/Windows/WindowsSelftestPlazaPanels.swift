@@ -241,7 +241,7 @@ extension WindowsSelftest {
                 ranks.append((score, seat.name, l.plazaChipResultLine(name: seat.name, cards: score + seat.chips, chips: seat.chips, score: score, hidden: turnedUp[i])))
             }
             ranks.sort { $0.score < $1.score }
-            revealed.center = .result(lines: [l.plazaChipWinner(nickname: ranks[0].name)] + ranks.map { $0.line } + [l.plazaChipRemoved([6, 29]), l.plazaChipCloseHint])
+            revealed.center = .result(lines: [l.plazaChipWinner(nickname: ranks[0].name)] + ranks.map { $0.line } + [l.plazaChipCloseHint])
             revealed.turn = nil
             revealed.bar = nil
             revealed.mine = nil

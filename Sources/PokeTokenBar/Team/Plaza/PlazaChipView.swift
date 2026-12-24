@@ -55,7 +55,7 @@ extension PlazaChipBoard {
                 case (.chose, false): event = l.plazaChipPassed(nickname: nick)
                 }
             }
-            board.center = .playing(card: card, pot: c.pot, deckLeft: PlazaChip.cardsInPlay - c.takers.count - 1,
+            board.center = .playing(card: card, pot: c.pot, deckLeft: PlazaChip.cardsInPlay(players: s.players.count) - c.takers.count - 1,
                                     guide: mine ? l.plazaChipMyTurn : l.plazaChipTurnOf(nickname: lineName(of: c.turn)), event: event)
             board.turn = rotated(c.turn)
             let holderChips = c.chips.indices.contains(c.turn) ? c.chips[c.turn] : 0
@@ -92,7 +92,6 @@ extension PlazaChipBoard {
                                   : l.plazaChipResultLine(name: name, cards: row.score + row.chips, chips: row.chips, score: row.score,
                                                           hidden: hidden.indices.contains(row.seat) ? hidden[row.seat] : nil))
         }
-        if PlazaChip.Shows.removedCards { lines.append(l.plazaChipRemoved(PlazaChip.removed(s))) }
         lines.append(l.plazaChipCloseHint)
         return lines
     }
