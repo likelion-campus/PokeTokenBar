@@ -32,25 +32,76 @@ extension MeetingRecorder.Backend {
             }
             return target
         },
+        canTranscribe: {
+            guard #available(macOS 26, *) else { return false }
+            return await MeetingTranscriber.locale() != nil
+        },
         transcribe: { file in
             guard #available(macOS 26, *) else { return nil }
             return try await MeetingTranscriber.text(of: file)
         },
-        summarize: { try await MeetingSummarizer.summary(of: $0, with: $1) },
-        askName: { l in
-            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-            field.placeholderString = l.meetingNamePlaceholder
-            field.setAccessibilityLabel(l.meetingNamePlaceholder)
-            let alert = NSAlert()
-            alert.messageText = l.meetingSavedTitle
-            alert.informativeText = l.meetingSavedBody
-            alert.accessoryView = field
-            alert.addButton(withTitle: l.meetingNameDone)
-            alert.window.initialFirstResponder = field
-            NSApp.activate(ignoringOtherApps: true)
-            alert.runModal()
-            return field.stringValue
+        summarize: { try await MeetingSummarizer.summary(of: $0, attendees: $1, with: $2) },
+        requestCalendar: { await MeetingCalendar.requestAccess() },
+        events: { await MeetingCalendar.events(during: $0) },
+        askDetails: { l, suggested in
+            await withCheckedContinuation { answer in
+                // From the run loop, not from this task: a modal window inside a task holds up every other main-actor
+                // task until it closes.
+                RunLoop.main.perform {
+                    MainActor.assumeIsolated {
+                        let window = MeetingDetailsWindow(l, suggested)
+                        NSApp.activate(ignoringOtherApps: true)
+                        window.alert.runModal()
+                        answer.resume(returning: window.details)
+                    }
+                }
+            }
         })
+}
+
+/// The window that ends a recording: its name and, when a summary will list them, who was there.
+@MainActor
+struct MeetingDetailsWindow {
+    let alert = NSAlert()
+    let name = NSTextField()
+    let attendees: NSTextField?
+
+    var details: MeetingRecorder.Details { .init(name: name.stringValue, attendees: attendees?.stringValue) }
+
+    init(_ l: L, _ suggested: MeetingRecorder.Details) {
+        name.stringValue = suggested.name
+        attendees = suggested.attendees.map {
+            let field = NSTextField()   // not `NSTextField(string:)`, which never wraps
+            field.stringValue = $0
+            return field
+        }
+        let content = NSStackView()
+        content.orientation = .vertical
+        content.alignment = .leading
+        content.spacing = 4
+        // Three lines hold a dozen names; more scroll.
+        for (field, title, height) in [(name, l.meetingNameLabel, 24.0), (attendees, l.meetingAttendeesLabel, 54.0)] {
+            guard let field else { continue }
+            let label = NSTextField(labelWithString: title)
+            field.setAccessibilityLabel(title)
+            content.addArrangedSubview(label)
+            content.addArrangedSubview(field)
+            NSLayoutConstraint.activate([field.widthAnchor.constraint(equalToConstant: 260),
+                                         field.heightAnchor.constraint(equalToConstant: height)])
+        }
+        content.setCustomSpacing(10, after: name)
+        name.usesSingleLineMode = true
+        name.cell?.isScrollable = true
+        content.frame.size = content.fittingSize
+
+        alert.messageText = l.meetingSavedTitle
+        alert.informativeText = l.meetingSavedBody
+        alert.accessoryView = content
+        alert.addButton(withTitle: l.meetingNameDone)
+        alert.window.initialFirstResponder = name
+        name.nextKeyView = attendees
+        attendees?.nextKeyView = name
+    }
 }
 
 extension L {
@@ -107,9 +158,14 @@ private enum MeetingTranscriber {
     // ponytail: Korean only, the team's meetings; a language setting when someone needs another one.
     static let language = Locale(identifier: "ko_KR")
 
+    /// `nil`: this Mac has no transcription.
+    static func locale() async -> Locale? {
+        guard SpeechTranscriber.isAvailable else { return nil }
+        return await SpeechTranscriber.supportedLocale(equivalentTo: language)
+    }
+
     static func text(of file: URL) async throws -> String? {
-        guard SpeechTranscriber.isAvailable,
-              let locale = await SpeechTranscriber.supportedLocale(equivalentTo: language) else { return nil }
+        guard let locale = await locale() else { return nil }
         let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
         if let download = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
             try await download.downloadAndInstall()

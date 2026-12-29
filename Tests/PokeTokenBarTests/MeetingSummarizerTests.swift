@@ -64,6 +64,39 @@ final class MeetingSummarizerTests: XCTestCase {
         XCTAssertFalse(MeetingSummarizer.prompt.contains("최대"), "a limit makes the model leave things out")
     }
 
+    // MARK: typed attendees
+
+    func testTypedAttendeesReachEachToolAsDataAndNotAsArguments() async throws {
+        for provider in [MeetingSummarizer.Provider.claude, .codex, .kiro] {
+            let fake = Fake()
+            fake.answer = .success((0, Data("## 참석자\n- 다른 사람\n\n## 결정\n- a".utf8)))
+            let text = try await MeetingSummarizer.summary(of: "TALK", attendees: ["소담", "미르"], with: provider, tools: fake.tools)
+            XCTAssertEqual(text, "## 참석자\n- 소담\n- 미르\n\n## 결정\n- a")
+            let call = try XCTUnwrap(fake.calls.last), input = try XCTUnwrap(fake.inputs.first)
+            XCTAssertTrue(input.contains("[참석자 명단]\n- 소담\n- 미르\n\n[받아쓰기]\nTALK"), input)
+            XCTAssertFalse(call.arguments.contains { $0.contains("소담") })
+            XCTAssertTrue((call.arguments + [input]).contains { $0.contains(MeetingSummarizer.attendeesRule) })
+        }
+    }
+
+    func testWithoutAttendeesTheCallIsTheOneBefore() async throws {
+        for provider in [MeetingSummarizer.Provider.claude, .codex, .kiro] {
+            let fake = Fake()
+            fake.answer = .success((0, Data("## 참석자\n- 언급 없음".utf8)))
+            let text = try await MeetingSummarizer.summary(of: "TALK", with: provider, tools: fake.tools)
+            XCTAssertEqual(text, "## 참석자\n- 언급 없음")
+            let call = try XCTUnwrap(fake.calls.last), input = try XCTUnwrap(fake.inputs.first)
+            XCTAssertFalse((call.arguments + [input]).contains { $0.contains("참석자 명단") })
+        }
+    }
+
+    func testOnlyTheAttendeesSectionIsReplaced() {
+        func listing(_ minutes: String) -> String { MeetingSummarizer.listing(["소담"], in: minutes) }
+        XCTAssertEqual(listing("## 참석자\n- 언급 없음\n\n## 할 일\n- 참석자 확인"), "## 참석자\n- 소담\n\n## 할 일\n- 참석자 확인")
+        XCTAssertEqual(listing("## 결정\n- a\n\n# 참석자\n- x\n- y"), "## 결정\n- a\n\n## 참석자\n- 소담")
+        XCTAssertEqual(listing("## 결정\n- a"), "## 참석자\n- 소담\n\n## 결정\n- a", "a section the AI left out")
+    }
+
     func testKiroKeepsItsConversationInTheDeletedFolder() async throws {
         let fake = Fake()
         _ = try await MeetingSummarizer.summary(of: "t", with: .kiro, tools: fake.tools)
