@@ -3,7 +3,8 @@ import Observation
 
 /// Records a meeting from the pet's right-click menu and writes its transcript and summary next to the audio. The
 /// recording runs in `folder`, the app's own; the finished files go to `library`, which macOS may refuse. Only the
-/// transcript leaves this Mac, and only for the summary selected in Settings (Claude unless changed). No text or file name is logged.
+/// transcript and the attendees typed for it leave this Mac, and only for the summary selected in Settings (Claude
+/// unless changed). No text or file name is logged.
 @MainActor
 @Observable
 final class MeetingRecorder: NSObject {
@@ -14,7 +15,13 @@ final class MeetingRecorder: NSObject {
         case documentsDenied, summaryNotSetUp, notSummarized
     }
 
-    /// What touches the microphone, the speech model and the screen, so tests run without any of them.
+    /// What the window that ends a recording holds, as typed.
+    struct Details: Sendable, Equatable {
+        var name = ""
+        var attendees = ""
+    }
+
+    /// What touches the microphone, the calendar, the speech model and the screen, so tests run without any of them.
     struct Backend {
         var requestMicrophone: () async -> Bool
         /// Free bytes on the folder's disk; `nil` when unknown.
@@ -25,9 +32,11 @@ final class MeetingRecorder: NSObject {
         var pack: (_ file: URL) async throws -> URL
         /// `nil`: this macOS or this Mac has no transcription.
         var transcribe: (_ file: URL) async throws -> String?
-        var summarize: (_ transcript: String, _ provider: UsageStore.MeetingSummaryProvider) async throws -> String
-        /// The name typed for a finished recording; `nil` or blank keeps the date.
-        var askName: (L) -> String?
+        var summarize: (_ transcript: String, _ attendees: [String], _ provider: UsageStore.MeetingSummaryProvider) async throws -> String
+        var requestCalendar: () async -> Bool
+        var events: (_ during: DateInterval) async throws -> [MeetingCalendar.Event]
+        /// Shows the window with `suggested` filled in. A blank name keeps the date; attendees may be blank too.
+        var askDetails: (_ l: L, _ suggested: Details) async -> Details
     }
 
     private(set) var phase: Phase = .idle
@@ -110,12 +119,26 @@ final class MeetingRecorder: NSObject {
         phase = .recording(since: startedAt)
     }
 
-    /// Ends the recording, then asks for its name. The audio is already saved while the name is asked for.
+    /// Ends the recording, then asks for its name and attendees. The audio is already saved while they are asked for.
     @discardableResult
     func stop() -> Task<Void, Never>? {
-        guard let saved = endRecording() else { return nil }
-        let named = Self.rename(saved, to: backend.askName(l))
-        return Task { await self.finish([named]) }
+        guard case .recording(let startedAt) = phase, let saved = endRecording() else { return nil }
+        let recorded = DateInterval(start: startedAt, end: max(startedAt, now()))
+        return Task {
+            let details = await backend.askDetails(l, await suggestedDetails(recorded))
+            await finish([Self.rename(saved, to: details.name)], attendees: Self.attendees(details.attendees))
+        }
+    }
+
+    /// From the calendar. Without permission, without an event or when it cannot be read: a plain name, as the date and
+    /// time are in the file name already, and no attendees.
+    private func suggestedDetails(_ recorded: DateInterval) async -> Details {
+        var details = Details(name: l.meetingDefaultName)
+        guard await backend.requestCalendar(), let events = try? await backend.events(recorded),
+              let event = MeetingCalendar.event(during: recorded, from: events) else { return details }
+        details.name = Self.cleanName(event.title) ?? details.name
+        details.attendees = MeetingCalendar.attendees(of: event).joined(separator: ", ")
+        return details
     }
 
     /// Closes the audio file without asking anything; the next launch finishes it.
@@ -154,10 +177,11 @@ final class MeetingRecorder: NSObject {
         await finish(unfinished.map { URL(fileURLWithPath: $0) } + streams, reportsProblems: false)
     }
 
-    private func finish(_ files: [URL], reportsProblems: Bool = true) async {
+    /// `attendees` are kept in memory only: a recording finished by a later launch goes without them.
+    private func finish(_ files: [URL], attendees: [String] = [], reportsProblems: Bool = true) async {
         guard !files.isEmpty else { return }
         var problem: Problem?
-        for file in files { problem = await finish(file) ?? problem }
+        for file in files { problem = await finish(file, attendees: attendees) ?? problem }
         if let problem {
             if reportsProblems { notice = problem }
         } else {
@@ -167,7 +191,7 @@ final class MeetingRecorder: NSObject {
 
     /// Whatever is still missing of: the .m4a in its place, the transcript, the summary. A failed step keeps the files
     /// the earlier ones made.
-    private func finish(_ file: URL) async -> Problem? {
+    private func finish(_ file: URL, attendees: [String]) async -> Problem? {
         var audio = file
         var place: Problem?
         let text: String?
@@ -187,7 +211,7 @@ final class MeetingRecorder: NSObject {
         defer { unfinished.removeAll { $0 == audio.path } }
         guard let text else { return place }
         guard !text.isEmpty else { return .noSpeech }
-        return await summarize(text, of: audio) ?? place
+        return await summarize(text, attendees: attendees, of: audio) ?? place
     }
 
     /// `nil`: no transcription on this Mac. An empty transcript is written too: the recording was silent.
@@ -199,13 +223,13 @@ final class MeetingRecorder: NSObject {
         return text
     }
 
-    private func summarize(_ text: String, of audio: URL) async -> Problem? {
+    private func summarize(_ text: String, attendees: [String], of audio: URL) async -> Problem? {
         let provider = summaryProvider(), file = Self.summaryURL(audio)
         guard provider != .off, !FileManager.default.fileExists(atPath: file.path) else { return nil }
         summariesInProgress += 1
         defer { summariesInProgress -= 1 }
         do {
-            try await backend.summarize(text, provider).write(to: file, atomically: true, encoding: .utf8)
+            try await backend.summarize(text, attendees, provider).write(to: file, atomically: true, encoding: .utf8)
             return nil
         } catch MeetingSummarizer.Failure.notSetUp {
             return .summaryNotSetUp
@@ -317,9 +341,19 @@ final class MeetingRecorder: NSObject {
     static func cleanName(_ typed: String?) -> String? {
         let bad = CharacterSet(charactersIn: "/:\\").union(.controlCharacters).union(.newlines)
         let words = (typed ?? "").components(separatedBy: bad).joined(separator: " ").split(separator: " ")
-        // 60 characters stay below the 255-byte limit of a file name in every supported language.
-        let name = String(words.joined(separator: " ").prefix(60)).trimmingCharacters(in: .whitespaces)
+        var name = String(words.joined(separator: " ").prefix(60))
+        // A file name holds 255 UTF-16 units, and the date and " 요약.md" need room. Only emoji get this long.
+        while name.utf16.count > 200 { name.removeLast() }
+        name = name.trimmingCharacters(in: .whitespaces)
         return name.isEmpty ? nil : name
+    }
+
+    /// The typed list as names, one line each: a pasted line break must not look like a line of the AI's input.
+    nonisolated static func attendees(_ typed: String) -> [String] {
+        typed.split { ",，、;\n".contains($0) || $0.isNewline }.compactMap { part in
+            let words = part.components(separatedBy: .controlCharacters).joined(separator: " ").split(separator: " ")
+            return words.isEmpty ? nil : words.joined(separator: " ")
+        }
     }
 
     /// The date stays in front of the name. A failed rename keeps the date name: the recording matters more.

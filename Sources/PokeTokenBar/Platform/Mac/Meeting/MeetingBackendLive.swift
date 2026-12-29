@@ -36,21 +36,63 @@ extension MeetingRecorder.Backend {
             guard #available(macOS 26, *) else { return nil }
             return try await MeetingTranscriber.text(of: file)
         },
-        summarize: { try await MeetingSummarizer.summary(of: $0, with: $1) },
-        askName: { l in
-            let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
-            field.placeholderString = l.meetingNamePlaceholder
-            field.setAccessibilityLabel(l.meetingNamePlaceholder)
-            let alert = NSAlert()
-            alert.messageText = l.meetingSavedTitle
-            alert.informativeText = l.meetingSavedBody
-            alert.accessoryView = field
-            alert.addButton(withTitle: l.meetingNameDone)
-            alert.window.initialFirstResponder = field
-            NSApp.activate(ignoringOtherApps: true)
-            alert.runModal()
-            return field.stringValue
+        summarize: { try await MeetingSummarizer.summary(of: $0, attendees: $1, with: $2) },
+        requestCalendar: { await MeetingCalendar.requestAccess() },
+        events: { await MeetingCalendar.events(during: $0) },
+        askDetails: { l, suggested in
+            await withCheckedContinuation { answer in
+                // From the run loop, not from this task: a modal window inside a task holds up every other main-actor
+                // task until it closes.
+                RunLoop.main.perform {
+                    MainActor.assumeIsolated {
+                        let window = MeetingDetailsWindow(l, suggested)
+                        NSApp.activate(ignoringOtherApps: true)
+                        window.alert.runModal()
+                        answer.resume(returning: window.details)
+                    }
+                }
+            }
         })
+}
+
+/// The window that ends a recording: its name and who was there.
+@MainActor
+struct MeetingDetailsWindow {
+    let alert = NSAlert()
+    let name = NSTextField()
+    let attendees = NSTextField()
+
+    var details: MeetingRecorder.Details { .init(name: name.stringValue, attendees: attendees.stringValue) }
+
+    init(_ l: L, _ suggested: MeetingRecorder.Details) {
+        name.stringValue = suggested.name
+        attendees.stringValue = suggested.attendees
+        let content = NSStackView()
+        content.orientation = .vertical
+        content.alignment = .leading
+        content.spacing = 4
+        // Three lines hold a dozen names; more scroll.
+        for (field, title, height) in [(name, l.meetingNameLabel, 24.0), (attendees, l.meetingAttendeesLabel, 54.0)] {
+            let label = NSTextField(labelWithString: title)
+            field.setAccessibilityLabel(title)
+            content.addArrangedSubview(label)
+            content.addArrangedSubview(field)
+            NSLayoutConstraint.activate([field.widthAnchor.constraint(equalToConstant: 260),
+                                         field.heightAnchor.constraint(equalToConstant: height)])
+        }
+        content.setCustomSpacing(10, after: name)
+        name.usesSingleLineMode = true
+        name.cell?.isScrollable = true
+        content.frame.size = content.fittingSize
+
+        alert.messageText = l.meetingSavedTitle
+        alert.informativeText = l.meetingSavedBody
+        alert.accessoryView = content
+        alert.addButton(withTitle: l.meetingNameDone)
+        alert.window.initialFirstResponder = name
+        name.nextKeyView = attendees
+        attendees.nextKeyView = name
+    }
 }
 
 extension L {

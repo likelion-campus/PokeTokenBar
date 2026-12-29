@@ -2,14 +2,21 @@ import AppKit
 import XCTest
 @testable import PokeTokenBar
 
-/// The recorder's rules with a fake microphone, speech model and name prompt; no test touches the real ones.
+/// The recorder's rules with a fake microphone, calendar, speech model and closing window; no test touches the real ones.
 @MainActor
 final class MeetingRecorderTests: XCTestCase {
     private final class Fake {
         var allowed = true
         var recordError: Error?
         var transcript: Result<String?, Error> = .success("hello")
-        var name: String?
+        var calendarAllowed = true
+        var calendarRequests = 0
+        var events: Result<[MeetingCalendar.Event], Error> = .success([])
+        var eventsAskedFor: [DateInterval] = []
+        var suggested: [MeetingRecorder.Details] = []
+        /// What the user changes in the window before closing it.
+        var typed: (inout MeetingRecorder.Details) -> Void = { _ in }
+        var duringDetails: (() -> Void)?
         var started: [URL] = []
         var stops = 0
         var transcribed: [URL] = []
@@ -17,7 +24,7 @@ final class MeetingRecorderTests: XCTestCase {
         var packError: Error?
         var fail: (@MainActor () -> Void)?
         var summary: Result<String, Error> = .success("minutes")
-        var summarized: [(text: String, provider: UsageStore.MeetingSummaryProvider)] = []
+        var summarized: [(text: String, attendees: [String], provider: UsageStore.MeetingSummaryProvider)] = []
         var duringSummary: (() -> Void)?
 
         @MainActor var backend: MeetingRecorder.Backend {
@@ -40,12 +47,20 @@ final class MeetingRecorderTests: XCTestCase {
                       self.transcribed.append(file)
                       return try self.transcript.get()
                   },
-                  summarize: { text, provider in
-                      self.summarized.append((text, provider))
+                  summarize: { text, attendees, provider in
+                      self.summarized.append((text, attendees, provider))
                       self.duringSummary?()
                       return try self.summary.get()
                   },
-                  askName: { _ in self.name })
+                  requestCalendar: { self.calendarRequests += 1; return self.calendarAllowed },
+                  events: { self.eventsAskedFor.append($0); return try self.events.get() },
+                  askDetails: { _, suggested in
+                      self.suggested.append(suggested)
+                      self.duringDetails?()
+                      var details = suggested
+                      self.typed(&details)
+                      return details
+                  })
         }
     }
 
@@ -63,7 +78,7 @@ final class MeetingRecorderTests: XCTestCase {
 
     func testRecordNameAndTranscribe() async throws {
         let fake = Fake(), folder = folder()
-        fake.name = " 주간 회의 / A:B "
+        fake.typed = { $0.name = " 주간 회의 / A:B " }
         var time = Date(timeIntervalSince1970: 1_800_000_000)
         let start = time
         let recorder = MeetingRecorder(folder: folder, backend: fake.backend, now: { time }, language: { .en })
@@ -146,6 +161,8 @@ final class MeetingRecorderTests: XCTestCase {
         XCTAssertEqual(recorder.notice, .interrupted)
         XCTAssertEqual(files(folder).map { ($0 as NSString).pathExtension }, ["m4a", "txt"])
         XCTAssertEqual(fake.transcribed.count, 1)
+        XCTAssertTrue(fake.suggested.isEmpty, "no window for a recording that ended by itself")
+        XCTAssertEqual(fake.calendarRequests, 0)
         recorder.dismissNotice()
         XCTAssertNil(recorder.notice)
     }
@@ -184,7 +201,7 @@ final class MeetingRecorderTests: XCTestCase {
 
     func testQuittingClosesTheFileWithoutAskingForAName() async {
         let fake = Fake(), folder = folder()
-        fake.name = "asked"
+        fake.typed = { $0.name = "asked" }
         let recorder = MeetingRecorder(folder: folder, backend: fake.backend, language: { .en })
         recorder.stopForQuit()
         XCTAssertEqual(fake.stops, 0)
@@ -193,6 +210,7 @@ final class MeetingRecorderTests: XCTestCase {
         XCTAssertEqual(fake.stops, 1)
         XCTAssertEqual(files(folder).map { ($0 as NSString).pathExtension }, ["aac"])
         XCTAssertFalse(files(folder).contains { $0.contains("asked") })
+        XCTAssertEqual(fake.calendarRequests, 0)
 
         await MeetingRecorder(folder: folder, backend: fake.backend, language: { .en }).finishLeftovers()
         XCTAssertEqual(files(folder).map { ($0 as NSString).pathExtension }, ["m4a", "txt"], "the next launch finishes it")
@@ -305,6 +323,121 @@ final class MeetingRecorderTests: XCTestCase {
         XCTAssertTrue(fake.summarized.isEmpty)
         await recorder(fake, folder).finishLeftovers()
         XCTAssertTrue(fake.summarized.isEmpty, "nor later, when it is switched on again")
+    }
+
+    // MARK: name and attendees
+
+    /// Records from `start` for 50 minutes and ends the recording.
+    private func recordAMeeting(_ fake: Fake, _ folder: URL, start: Date = Date(timeIntervalSince1970: 1_800_000_000)) async -> MeetingRecorder {
+        var time = start
+        let recorder = MeetingRecorder(folder: folder, backend: fake.backend, now: { time },
+                                       summaryProvider: { .claude }, language: { .ko })
+        await recorder.start()
+        time += 50 * 60
+        await recorder.stop()?.value
+        return recorder
+    }
+
+    func testTheCalendarFillsInBothFieldsAndTheEditedOnesAreUsed() async throws {
+        let fake = Fake(), folder = folder(), start = Date(timeIntervalSince1970: 1_800_000_000)
+        fake.events = .success([.init(title: "달빛 서점 주간 회의", start: start - 300, end: start + 3300,
+                                      people: [.init(name: "소담", email: "a@x.test"), .init(name: "미르", email: "b@x.test")])])
+        fake.typed = { $0.attendees += ", 가온 " }
+        fake.duringDetails = {
+            XCTAssertEqual(self.files(folder).map { ($0 as NSString).pathExtension }, ["aac"], "saved before the window opens")
+        }
+        let recorder = await recordAMeeting(fake, folder)
+        XCTAssertEqual(fake.eventsAskedFor, [DateInterval(start: start, duration: 50 * 60)])
+        XCTAssertEqual(fake.suggested, [.init(name: "달빛 서점 주간 회의", attendees: "소담, 미르")])
+        XCTAssertEqual(fake.summarized.map(\.attendees), [["소담", "미르", "가온"]])
+        XCTAssertNil(recorder.notice)
+        XCTAssertEqual(files(folder).count, 3)
+        XCTAssertTrue(files(folder).allSatisfy { $0.precomposedStringWithCanonicalMapping.contains("달빛 서점 주간 회의") })
+        // The attendees go to the summary and nowhere else.
+        for name in try FileManager.default.contentsOfDirectory(atPath: folder.path) {
+            XCTAssertNil(try Data(contentsOf: folder.appendingPathComponent(name)).range(of: Data("가온".utf8)), name)
+        }
+    }
+
+    func testWithoutACalendarThereIsAPlainNameAndEverythingElseWorks() async {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let event = MeetingCalendar.Event(title: "회의", start: start, end: start + 3600, people: [.init(name: "소담")])
+        let cases: [(allowed: Bool, events: Result<[MeetingCalendar.Event], Error>)] = [
+            (false, .success([event])), (true, .success([])), (true, .failure(Boom())),
+        ]
+        for (allowed, events) in cases {
+            let fake = Fake(), folder = folder()
+            fake.calendarAllowed = allowed
+            fake.events = events
+            let recorder = await recordAMeeting(fake, folder)
+            XCTAssertEqual(fake.suggested, [.init(name: "회의")])
+            XCTAssertTrue(files(folder).allSatisfy { $0.precomposedStringWithCanonicalMapping.contains(" 회의") })
+            XCTAssertEqual(fake.eventsAskedFor.count, allowed ? 1 : 0, "a refused calendar is not read")
+            XCTAssertEqual(fake.summarized.map(\.attendees), [[]])
+            XCTAssertNil(recorder.notice)
+            XCTAssertEqual(recorder.badge, .saved)
+            XCTAssertEqual(files(folder).count, 3)
+        }
+    }
+
+    func testTheSuggestedNameIsTheOneTheFileGets() async {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        for (title, name) in [("디자인/개발\n14:00", "디자인 개발 14 00"), (" / ", "회의"), ("", "회의"),
+                              (String(repeating: "가", count: 300), String(repeating: "가", count: 60))] {
+            let fake = Fake()
+            fake.events = .success([.init(title: title, start: start, end: start + 3600)])
+            _ = await recordAMeeting(fake, folder())
+            XCTAssertEqual(fake.suggested, [.init(name: name)])
+        }
+    }
+
+    func testAnErasedNameLeavesTheDate() async {
+        let fake = Fake(), folder = folder()
+        fake.typed = { $0.name = "" }
+        _ = await recordAMeeting(fake, folder)
+        let date = MeetingRecorder.dateName(Date(timeIntervalSince1970: 1_800_000_000))
+        XCTAssertEqual(files(folder).map(\.precomposedStringWithCanonicalMapping), [date + " 요약.md", date + ".m4a", date + ".txt"])
+    }
+
+    func testEveryFileOfALongEmojiTitleIsSaved() async {
+        let fake = Fake(), folder = folder(), start = Date(timeIntervalSince1970: 1_800_000_000)
+        fake.events = .success([.init(title: String(repeating: "🇰🇷", count: 80), start: start, end: start + 3600)])
+        let recorder = await recordAMeeting(fake, folder)
+        XCTAssertNil(recorder.notice)
+        XCTAssertEqual(files(folder).filter { $0.contains("🇰🇷") }.count, 3)
+    }
+
+    func testARecordingFinishedAtTheNextLaunchHasNoAttendees() async {
+        let fake = Fake(), folder = folder()
+        let first = recorder(fake, folder)
+        await first.start()
+        first.stopForQuit()
+        await recorder(fake, folder).finishLeftovers()
+        XCTAssertEqual(fake.summarized.map(\.attendees), [[]])
+        XCTAssertTrue(fake.suggested.isEmpty)
+        XCTAssertEqual(fake.calendarRequests, 0)
+    }
+
+    func testTypedAttendeesAreSplitAtCommas() {
+        XCTAssertEqual(MeetingRecorder.attendees(" 소담,미르 ,, Kim  Haneul，가온、나래\n다온\u{7}\n"),
+                       ["소담", "미르", "Kim Haneul", "가온", "나래", "다온"])
+        XCTAssertEqual(MeetingRecorder.attendees(" , \n"), [])
+    }
+
+    func testTheWindowHasTwoNamedFieldsThatTabMovesBetween() {
+        for language in AppLanguage.allCases {
+            let l = L(language)
+            let window = MeetingDetailsWindow(l, .init(name: "회의", attendees: "소담, 미르"))
+            XCTAssertEqual(window.details, .init(name: "회의", attendees: "소담, 미르"))
+            XCTAssertEqual(window.name.accessibilityLabel(), l.meetingNameLabel)
+            XCTAssertEqual(window.attendees.accessibilityLabel(), l.meetingAttendeesLabel)
+            XCTAssertTrue(window.alert.window.initialFirstResponder === window.name)
+            XCTAssertTrue(window.name.nextKeyView === window.attendees)
+            window.alert.layout()
+            window.alert.window.makeFirstResponder(window.name)
+            XCTAssertEqual(window.name.currentEditor()?.selectedRange, NSRange(location: 0, length: 2), "typing replaces the suggestion")
+            XCTAssertEqual(window.alert.buttons.map(\.keyEquivalent), ["\r"], "Return closes the window")
+        }
     }
 
     // MARK: where the files go

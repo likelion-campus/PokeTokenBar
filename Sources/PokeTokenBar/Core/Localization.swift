@@ -480,8 +480,15 @@ struct L {
     var meetingSavedBody: String {
         t("회의 이름을 적어 주세요. 비워 두면 날짜와 시간으로 저장돼요.", "Name this meeting, or leave it empty to keep the date and time.", "会議名を入力してください。空欄の場合は日時で保存されます。", "Escribe un nombre o déjalo vacío para usar la fecha y la hora.", "Donnez un nom à la réunion ou laissez vide pour garder la date et l’heure.", "Dê um nome à reunião ou deixe em branco para usar a data e a hora.", "Gib der Besprechung einen Namen oder lass das Feld für Datum und Uhrzeit leer.", "Введите название встречи или оставьте поле пустым, чтобы сохранить дату и время.")
     }
-    var meetingNamePlaceholder: String {
+    var meetingNameLabel: String {
         t("회의 이름", "Meeting name", "会議名", "Nombre de la reunión", "Nom de la réunion", "Nome da reunião", "Name der Besprechung", "Название встречи")
+    }
+    /// The name suggested when no calendar event has one. The file name starts with the date and time.
+    var meetingDefaultName: String {
+        t("회의", "Meeting", "会議", "Reunión", "Réunion", "Reunião", "Besprechung", "Встреча")
+    }
+    var meetingAttendeesLabel: String {
+        t("참석자", "Attendees", "参加者", "Asistentes", "Participants", "Participantes", "Teilnehmende", "Участники")
     }
     var meetingNameDone: String {
         t("완료", "Done", "完了", "Listo", "OK", "Concluir", "Fertig", "Готово")
@@ -538,7 +545,7 @@ struct L {
         t("회의 요약", "Meeting summary", "会議の要約", "Resumen de la reunión", "Résumé de réunion", "Resumo da reunião", "Zusammenfassung", "Сводка встречи")
     }
     var meetingSummaryHint: String {
-        t("받아쓰기 글이 고른 AI의 회사 서버로 보내집니다. 요약 안 함을 고르면 보내지 않아요.", "The transcript is sent to the servers of the AI selected here. No summary sends nothing.", "文字起こしは、ここで選択中のAIの会社のサーバーに送信されます。「要約しない」なら送信しません。", "La transcripción se envía a los servidores de la IA seleccionada. Con «Sin resumen» no se envía nada.", "La transcription est envoyée aux serveurs de l’IA sélectionnée. « Pas de résumé » n’envoie rien.", "A transcrição é enviada aos servidores da IA selecionada. “Sem resumo” não envia nada.", "Das Transkript geht an die Server der ausgewählten KI. „Keine“ sendet nichts.", "Расшифровка отправляется на серверы выбранного ИИ. «Без сводки» — ничего не отправляется.")
+        t("받아쓰기 글과 참석자가 고른 AI의 회사 서버로 보내집니다. 요약 안 함을 고르면 보내지 않아요.", "The transcript and attendees are sent to the servers of the AI selected here. No summary sends nothing.", "文字起こしと参加者は、ここで選択中のAIの会社のサーバーに送信されます。「要約しない」なら送信しません。", "La transcripción y los asistentes se envían a los servidores de la IA seleccionada. Con «Sin resumen» no se envía nada.", "La transcription et les participants sont envoyés aux serveurs de l’IA sélectionnée. « Pas de résumé » n’envoie rien.", "A transcrição e os participantes são enviados aos servidores da IA selecionada. “Sem resumo” não envia nada.", "Transkript und Teilnehmende gehen an die Server der ausgewählten KI. „Keine“ sendet nichts.", "Расшифровка и участники отправляются на серверы выбранного ИИ. «Без сводки» — ничего не отправляется.")
     }
     var meetingSummaryClaude: String {
         t("본인 Claude (기본)", "My Claude (default)", "自分のClaude（標準）", "Mi Claude (predet.)", "Mon Claude (défaut)", "Meu Claude (padrão)", "Mein Claude (Standard)", "Мой Claude (по умолч.)")

@@ -56,6 +56,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>NSHighResolutionCapable</key><true/>
     <key>NSLocalNetworkUsageDescription</key><string>같은 와이파이의 팀원과 포켓몬 소식을 주고받기 위해 필요해요.</string>
     <key>NSMicrophoneUsageDescription</key><string>회의 녹음을 시작하면 마이크 소리를 문서 폴더에 저장해요.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key><string>회의 녹음을 끝낼 때 회의 이름과 참석자를 캘린더 일정에서 미리 채워요. 읽기만 해요.</string>
     <key>NSDocumentsFolderUsageDescription</key><string>회의 녹음과 회의록을 문서 폴더의 「회의록 녹음」에 저장해요.</string>
     <key>NSBonjourServices</key>
     <array>
