@@ -182,14 +182,18 @@ final class PlazaDrawRevealTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(withPoints, 0)
-        // the owner's case: in the smallest window the next drawer's line wraps to two lines and that machine shows no points line
+        // Either way the foot is two lines: the next turn and the points, or the next turn on two lines.
         let small = rig(reveal(.nextDrawer, ordinary, solved: true), narrow, 1, chatLines: 3)
         let lines = small.panel.layout(in: narrow, scale: 1, text: text).lines
         XCTAssertEqual(lines.count, 2)
-        XCTAssertFalse(lines.contains { $0.text.contains("+") })
         let guesser = rig(reveal(.guesser, ordinary, solved: true), narrow, 1, chatLines: 3)
         XCTAssertEqual(guesser.panel.layout(in: narrow, scale: 1, text: text).lines.count, 2)
+        #if os(macOS)
+        // The owner's case, in the Mac's text sizes: in the smallest window the next drawer's line wraps to two lines and that machine shows
+        // no points line. Windows text fits that line on one, so the points stay there (the rule above holds on both).
+        XCTAssertFalse(lines.contains { $0.text.contains("+") })
         XCTAssertGreaterThan(without, 0)
+        #endif
     }
 
     // MARK: - the kept drawing

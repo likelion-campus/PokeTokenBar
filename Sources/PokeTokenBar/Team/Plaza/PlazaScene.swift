@@ -704,6 +704,7 @@ struct PlazaSceneMember: Equatable, Sendable {
                 r.motion.senderIsWalking = !m.isAway && m.isWalking
                 r.motion.senderIsRunning = !m.isAway && m.isRunning
                 if !m.isAway { r.motion.facing = m.facing }
+                r.motion.toldFacing = m.isAway ? nil : m.facing
                 r.nickname = m.nickname
                 r.isIdle = m.isIdle
                 if r.diving, !m.isDiving, isWaterNow(target) {
@@ -721,6 +722,7 @@ struct PlazaSceneMember: Equatable, Sendable {
                 let color = PlazaNameColor.color(forMemberID: m.memberID, chosen: m.nameColor)
                 let wanderer = m.isAway ? shelterWanderer(m.memberID) : nil
                 var motion = PlazaRemoteMotion(tile: wanderer?.tile ?? target, facing: m.facing, catchesUp: true)
+                motion.toldFacing = m.isAway ? nil : m.facing
                 motion.senderIsWalking = !m.isAway && m.isWalking
                 motion.senderIsRunning = !m.isAway && m.isRunning
                 var r = Remote(actor: PlazaActor(name: Remote.displayName(m.nickname, isIdle: m.isIdle), color: color),
