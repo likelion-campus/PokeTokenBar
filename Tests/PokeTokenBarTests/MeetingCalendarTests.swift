@@ -16,7 +16,7 @@ final class MeetingCalendarTests: XCTestCase {
 
     private func chosen(_ events: Event...) -> String? { MeetingCalendar.event(during: recording, from: events)?.title }
 
-    func testTheEventWithTheMostSharedTimeIsChosen() {
+    func testTheEventThatFitsTheRecordingBestIsChosen() {
         XCTAssertEqual(chosen(event("before", -60, 10), event("this", 10, 60), event("after", 45, 100)), "this")
         XCTAssertNil(chosen(event("over", -60, 0), event("later", 50, 80)), "touching is not sharing time")
         XCTAssertNil(chosen())
@@ -25,6 +25,14 @@ final class MeetingCalendarTests: XCTestCase {
     func testAMeetingWinsOverTheLongBlockAroundIt() {
         XCTAssertEqual(chosen(event("focus", -60, 480), event("meeting", 0, 60)), "meeting")
         XCTAssertEqual(chosen(event("meeting", 0, 60), event("focus", -60, 480)), "meeting")
+    }
+
+    /// The recording is minute 0 to 50; the meeting starts later or ends earlier than it.
+    func testAMeetingWinsWhenTheRecordingStartsEarlyOrEndsLate() {
+        for (name, from, to) in [("a minute early", 1.0, 61.0), ("a minute late", -11, 49), ("five minutes both", 5, 45)] {
+            XCTAssertEqual(chosen(event("focus", -120, 420), event("meeting", from, to)), "meeting", name)
+            XCTAssertEqual(chosen(event("meeting", from, to), event("focus", -120, 420)), "meeting", name)
+        }
     }
 
     func testAllDayCancelledAndDeclinedEventsAreLeftOut() {
@@ -60,6 +68,15 @@ final class MeetingCalendarTests: XCTestCase {
                              Person(name: "미르"), Person(name: "미르")), ["소담", "미르"])
         XCTAssertEqual(names(Person(name: "소담", email: "sodam@x.test"),
                              Person(name: "소담", email: "sodam@x.test", hasDeclined: true)), [], "an organizer who declined")
+    }
+
+    func testTwoPeopleOfTheSameNameAreBothListed() {
+        XCTAssertEqual(names(Person(name: "소담", email: "sodam1@x.test"), Person(name: "소담", email: "sodam2@x.test"),
+                             Person(name: "미르", email: "mir@x.test")), ["소담", "소담", "미르"])
+        XCTAssertEqual(names(Person(email: "gaon@x.test"), Person(email: "gaon@y.test")), ["gaon", "gaon"])
+        // Without an address the name decides, wherever that person stands.
+        XCTAssertEqual(names(Person(name: "소담"), Person(name: "소담", email: "sodam1@x.test"),
+                             Person(name: "소담", email: "sodam2@x.test"), Person(name: "소담")), ["소담", "소담"])
     }
 
     func testAnAddressIsNeverShownWhole() {

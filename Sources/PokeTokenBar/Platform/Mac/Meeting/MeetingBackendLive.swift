@@ -32,6 +32,10 @@ extension MeetingRecorder.Backend {
             }
             return target
         },
+        canTranscribe: {
+            guard #available(macOS 26, *) else { return false }
+            return await MeetingTranscriber.locale() != nil
+        },
         transcribe: { file in
             guard #available(macOS 26, *) else { return nil }
             return try await MeetingTranscriber.text(of: file)
@@ -55,24 +59,29 @@ extension MeetingRecorder.Backend {
         })
 }
 
-/// The window that ends a recording: its name and who was there.
+/// The window that ends a recording: its name and, when a summary will list them, who was there.
 @MainActor
 struct MeetingDetailsWindow {
     let alert = NSAlert()
     let name = NSTextField()
-    let attendees = NSTextField()
+    let attendees: NSTextField?
 
-    var details: MeetingRecorder.Details { .init(name: name.stringValue, attendees: attendees.stringValue) }
+    var details: MeetingRecorder.Details { .init(name: name.stringValue, attendees: attendees?.stringValue) }
 
     init(_ l: L, _ suggested: MeetingRecorder.Details) {
         name.stringValue = suggested.name
-        attendees.stringValue = suggested.attendees
+        attendees = suggested.attendees.map {
+            let field = NSTextField()   // not `NSTextField(string:)`, which never wraps
+            field.stringValue = $0
+            return field
+        }
         let content = NSStackView()
         content.orientation = .vertical
         content.alignment = .leading
         content.spacing = 4
         // Three lines hold a dozen names; more scroll.
         for (field, title, height) in [(name, l.meetingNameLabel, 24.0), (attendees, l.meetingAttendeesLabel, 54.0)] {
+            guard let field else { continue }
             let label = NSTextField(labelWithString: title)
             field.setAccessibilityLabel(title)
             content.addArrangedSubview(label)
@@ -91,7 +100,7 @@ struct MeetingDetailsWindow {
         alert.addButton(withTitle: l.meetingNameDone)
         alert.window.initialFirstResponder = name
         name.nextKeyView = attendees
-        attendees.nextKeyView = name
+        attendees?.nextKeyView = name
     }
 }
 
@@ -149,9 +158,14 @@ private enum MeetingTranscriber {
     // ponytail: Korean only, the team's meetings; a language setting when someone needs another one.
     static let language = Locale(identifier: "ko_KR")
 
+    /// `nil`: this Mac has no transcription.
+    static func locale() async -> Locale? {
+        guard SpeechTranscriber.isAvailable else { return nil }
+        return await SpeechTranscriber.supportedLocale(equivalentTo: language)
+    }
+
     static func text(of file: URL) async throws -> String? {
-        guard SpeechTranscriber.isAvailable,
-              let locale = await SpeechTranscriber.supportedLocale(equivalentTo: language) else { return nil }
+        guard let locale = await locale() else { return nil }
         let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
         if let download = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
             try await download.downloadAndInstall()

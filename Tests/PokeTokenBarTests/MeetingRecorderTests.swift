@@ -9,6 +9,9 @@ final class MeetingRecorderTests: XCTestCase {
         var allowed = true
         var recordError: Error?
         var transcript: Result<String?, Error> = .success("hello")
+        var canTranscribe = true
+        var calendarDelay: Duration?
+        var permissionDelay: Duration?
         var calendarAllowed = true
         var calendarRequests = 0
         var events: Result<[MeetingCalendar.Event], Error> = .success([])
@@ -43,6 +46,7 @@ final class MeetingRecorderTests: XCTestCase {
                       try FileManager.default.copyItem(at: file, to: target)
                       return target
                   },
+                  canTranscribe: { self.canTranscribe },
                   transcribe: { file in
                       self.transcribed.append(file)
                       return try self.transcript.get()
@@ -52,8 +56,16 @@ final class MeetingRecorderTests: XCTestCase {
                       self.duringSummary?()
                       return try self.summary.get()
                   },
-                  requestCalendar: { self.calendarRequests += 1; return self.calendarAllowed },
-                  events: { self.eventsAskedFor.append($0); return try self.events.get() },
+                  requestCalendar: {
+                      self.calendarRequests += 1
+                      if let delay = self.permissionDelay { try? await Task.sleep(for: delay) }
+                      return self.calendarAllowed
+                  },
+                  events: {
+                      self.eventsAskedFor.append($0)
+                      if let delay = self.calendarDelay { try? await Task.sleep(for: delay) }
+                      return try self.events.get()
+                  },
                   askDetails: { _, suggested in
                       self.suggested.append(suggested)
                       self.duringDetails?()
@@ -328,10 +340,12 @@ final class MeetingRecorderTests: XCTestCase {
     // MARK: name and attendees
 
     /// Records from `start` for 50 minutes and ends the recording.
-    private func recordAMeeting(_ fake: Fake, _ folder: URL, start: Date = Date(timeIntervalSince1970: 1_800_000_000)) async -> MeetingRecorder {
+    private func recordAMeeting(_ fake: Fake, _ folder: URL, start: Date = Date(timeIntervalSince1970: 1_800_000_000),
+                                _ provider: UsageStore.MeetingSummaryProvider = .claude,
+                                calendarTimeout: Duration = .seconds(30)) async -> MeetingRecorder {
         var time = start
-        let recorder = MeetingRecorder(folder: folder, backend: fake.backend, now: { time },
-                                       summaryProvider: { .claude }, language: { .ko })
+        let recorder = MeetingRecorder(folder: folder, backend: fake.backend, now: { time }, calendarTimeout: calendarTimeout,
+                                       summaryProvider: { provider }, language: { .ko })
         await recorder.start()
         time += 50 * 60
         await recorder.stop()?.value
@@ -342,7 +356,7 @@ final class MeetingRecorderTests: XCTestCase {
         let fake = Fake(), folder = folder(), start = Date(timeIntervalSince1970: 1_800_000_000)
         fake.events = .success([.init(title: "달빛 서점 주간 회의", start: start - 300, end: start + 3300,
                                       people: [.init(name: "소담", email: "a@x.test"), .init(name: "미르", email: "b@x.test")])])
-        fake.typed = { $0.attendees += ", 가온 " }
+        fake.typed = { $0.attendees? += ", 가온 " }
         fake.duringDetails = {
             XCTAssertEqual(self.files(folder).map { ($0 as NSString).pathExtension }, ["aac"], "saved before the window opens")
         }
@@ -370,7 +384,7 @@ final class MeetingRecorderTests: XCTestCase {
             fake.calendarAllowed = allowed
             fake.events = events
             let recorder = await recordAMeeting(fake, folder)
-            XCTAssertEqual(fake.suggested, [.init(name: "회의")])
+            XCTAssertEqual(fake.suggested, [.init(name: "회의", attendees: "")])
             XCTAssertTrue(files(folder).allSatisfy { $0.precomposedStringWithCanonicalMapping.contains(" 회의") })
             XCTAssertEqual(fake.eventsAskedFor.count, allowed ? 1 : 0, "a refused calendar is not read")
             XCTAssertEqual(fake.summarized.map(\.attendees), [[]])
@@ -380,6 +394,42 @@ final class MeetingRecorderTests: XCTestCase {
         }
     }
 
+    /// Nobody reads the attendees then, so nobody is made to type them. The name still comes from the calendar.
+    func testAttendeesAreNotAskedForWithoutASummary() async {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        for (provider, canTranscribe) in [(UsageStore.MeetingSummaryProvider.off, true), (.claude, false)] {
+            let fake = Fake(), folder = folder()
+            fake.canTranscribe = canTranscribe
+            if !canTranscribe { fake.transcript = .success(nil) }
+            fake.events = .success([.init(title: "주간 회의", start: start, end: start + 3600, people: [.init(name: "소담")])])
+            let recorder = await recordAMeeting(fake, folder, provider)
+            XCTAssertEqual(fake.suggested, [.init(name: "주간 회의", attendees: nil)])
+            XCTAssertTrue(fake.summarized.isEmpty)
+            XCTAssertNil(recorder.notice)
+            XCTAssertEqual(files(folder).count, canTranscribe ? 2 : 1)
+        }
+    }
+
+    func testACalendarThatDoesNotAnswerDoesNotHoldUpTheWindow() async {
+        let fake = Fake(), folder = folder(), start = Date(timeIntervalSince1970: 1_800_000_000)
+        fake.calendarDelay = .seconds(20)
+        fake.events = .success([.init(title: "늦은 일정", start: start, end: start + 3600)])
+        let began = ContinuousClock.now
+        let recorder = await recordAMeeting(fake, folder, calendarTimeout: .milliseconds(50))
+        XCTAssertTrue(ContinuousClock.now - began < .seconds(10), "the late answer is not waited for")
+        XCTAssertEqual(fake.suggested, [.init(name: "회의", attendees: "")])
+        XCTAssertNil(recorder.notice)
+        XCTAssertEqual(files(folder).count, 3)
+    }
+
+    func testThePermissionQuestionMayTakeLongerThanTheCalendar() async {
+        let fake = Fake(), start = Date(timeIntervalSince1970: 1_800_000_000)
+        fake.permissionDelay = .milliseconds(600)
+        fake.events = .success([.init(title: "주간 회의", start: start, end: start + 3600)])
+        _ = await recordAMeeting(fake, folder(), calendarTimeout: .milliseconds(300))
+        XCTAssertEqual(fake.suggested, [.init(name: "주간 회의", attendees: "")])
+    }
+
     func testTheSuggestedNameIsTheOneTheFileGets() async {
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         for (title, name) in [("디자인/개발\n14:00", "디자인 개발 14 00"), (" / ", "회의"), ("", "회의"),
@@ -387,7 +437,7 @@ final class MeetingRecorderTests: XCTestCase {
             let fake = Fake()
             fake.events = .success([.init(title: title, start: start, end: start + 3600)])
             _ = await recordAMeeting(fake, folder())
-            XCTAssertEqual(fake.suggested, [.init(name: name)])
+            XCTAssertEqual(fake.suggested, [.init(name: name, attendees: "")])
         }
     }
 
@@ -430,13 +480,17 @@ final class MeetingRecorderTests: XCTestCase {
             let window = MeetingDetailsWindow(l, .init(name: "회의", attendees: "소담, 미르"))
             XCTAssertEqual(window.details, .init(name: "회의", attendees: "소담, 미르"))
             XCTAssertEqual(window.name.accessibilityLabel(), l.meetingNameLabel)
-            XCTAssertEqual(window.attendees.accessibilityLabel(), l.meetingAttendeesLabel)
+            XCTAssertEqual(window.attendees?.accessibilityLabel(), l.meetingAttendeesLabel)
+            XCTAssertEqual(window.attendees?.cell?.wraps, true, "a long list stays readable")
             XCTAssertTrue(window.alert.window.initialFirstResponder === window.name)
             XCTAssertTrue(window.name.nextKeyView === window.attendees)
             window.alert.layout()
             window.alert.window.makeFirstResponder(window.name)
             XCTAssertEqual(window.name.currentEditor()?.selectedRange, NSRange(location: 0, length: 2), "typing replaces the suggestion")
             XCTAssertEqual(window.alert.buttons.map(\.keyEquivalent), ["\r"], "Return closes the window")
+            let nameOnly = MeetingDetailsWindow(l, .init(name: "회의", attendees: nil))
+            XCTAssertNil(nameOnly.attendees)
+            XCTAssertEqual(nameOnly.details, .init(name: "회의", attendees: nil))
         }
     }
 

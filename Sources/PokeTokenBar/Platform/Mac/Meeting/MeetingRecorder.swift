@@ -18,7 +18,8 @@ final class MeetingRecorder: NSObject {
     /// What the window that ends a recording holds, as typed.
     struct Details: Sendable, Equatable {
         var name = ""
-        var attendees = ""
+        /// `nil`: not asked for, because no summary will list them.
+        var attendees: String?
     }
 
     /// What touches the microphone, the calendar, the speech model and the screen, so tests run without any of them.
@@ -30,6 +31,7 @@ final class MeetingRecorder: NSObject {
         var record: (_ file: URL, _ onFailure: @escaping @MainActor () -> Void) throws -> () -> Void
         /// Copies the recorded stream into an .m4a and returns that temporary file.
         var pack: (_ file: URL) async throws -> URL
+        var canTranscribe: () async -> Bool
         /// `nil`: this macOS or this Mac has no transcription.
         var transcribe: (_ file: URL) async throws -> String?
         var summarize: (_ transcript: String, _ attendees: [String], _ provider: UsageStore.MeetingSummaryProvider) async throws -> String
@@ -51,6 +53,7 @@ final class MeetingRecorder: NSObject {
     @ObservationIgnored private let library: URL?
     @ObservationIgnored private let backend: Backend
     @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private let calendarTimeout: Duration
     @ObservationIgnored private let summaryProvider: () -> UsageStore.MeetingSummaryProvider
     @ObservationIgnored private let language: () -> AppLanguage
     @ObservationIgnored private var file: URL?
@@ -60,6 +63,7 @@ final class MeetingRecorder: NSObject {
 
     init(folder: URL = AppStatePaths.directory().appendingPathComponent("Meetings", isDirectory: true),
          library: URL? = nil, backend: Backend = .live, now: @escaping () -> Date = Date.init,
+         calendarTimeout: Duration = .seconds(3),
          summaryProvider: @escaping () -> UsageStore.MeetingSummaryProvider = { .off },
          language: @escaping () -> AppLanguage) {
         self.folder = folder
@@ -67,6 +71,7 @@ final class MeetingRecorder: NSObject {
         self.summaryProvider = summaryProvider
         self.backend = backend
         self.now = now
+        self.calendarTimeout = calendarTimeout
         self.language = language
     }
 
@@ -126,19 +131,33 @@ final class MeetingRecorder: NSObject {
         let recorded = DateInterval(start: startedAt, end: max(startedAt, now()))
         return Task {
             let details = await backend.askDetails(l, await suggestedDetails(recorded))
-            await finish([Self.rename(saved, to: details.name)], attendees: Self.attendees(details.attendees))
+            await finish([Self.rename(saved, to: details.name)], attendees: Self.attendees(details.attendees ?? ""))
         }
     }
 
-    /// From the calendar. Without permission, without an event or when it cannot be read: a plain name, as the date and
-    /// time are in the file name already, and no attendees.
+    /// From the calendar. Without permission, without an event or when it cannot be read (in time): a plain name, as the
+    /// date and time are in the file name already, and no attendees.
     private func suggestedDetails(_ recorded: DateInterval) async -> Details {
-        var details = Details(name: l.meetingDefaultName)
-        guard await backend.requestCalendar(), let events = try? await backend.events(recorded),
+        let isSummarized = summaryProvider() != .off ? await backend.canTranscribe() : false
+        var details = Details(name: l.meetingDefaultName, attendees: isSummarized ? "" : nil)
+        guard await backend.requestCalendar(), let events = await events(during: recorded),
               let event = MeetingCalendar.event(during: recorded, from: events) else { return details }
         details.name = Self.cleanName(event.title) ?? details.name
-        details.attendees = MeetingCalendar.attendees(of: event).joined(separator: ", ")
+        if isSummarized { details.attendees = MeetingCalendar.attendees(of: event).joined(separator: ", ") }
         return details
+    }
+
+    /// `nil` when the calendar fails or takes too long. A late answer is dropped: a task group would wait for it.
+    private func events(during recorded: DateInterval) async -> [MeetingCalendar.Event]? {
+        let (answers, answer) = AsyncStream.makeStream(of: [MeetingCalendar.Event]?.self)
+        Task { answer.yield(try? await backend.events(recorded)) }
+        let timeout = Task {
+            try? await Task.sleep(for: calendarTimeout)
+            answer.yield(nil)
+        }
+        defer { timeout.cancel() }
+        for await first in answers { return first }
+        return nil
     }
 
     /// Closes the audio file without asking anything; the next launch finishes it.
