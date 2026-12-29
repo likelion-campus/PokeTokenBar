@@ -61,6 +61,7 @@ final class MeetingSummarizerTests: XCTestCase {
         for part in ["참석자:", "결정:", "프로젝트별 논의:", "까닭을 빠짐없이 쓴다", "여섯 칸 가운데 한 곳에는 꼭 있어야 한다", "마감 기한:", "할 일:", "(담당자: <이름>, 기한: <때>)", "「- 언급 없음」"] {
             XCTAssertTrue(MeetingSummarizer.prompt.contains(part), part)
         }
+        XCTAssertFalse(MeetingSummarizer.prompt.contains("최대"), "a limit makes the model leave things out")
     }
 
     func testKiroKeepsItsConversationInTheDeletedFolder() async throws {
