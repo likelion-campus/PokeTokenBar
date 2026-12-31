@@ -93,6 +93,9 @@ struct PlazaPaintLocal {
     var held: [String: Held] = [:]
     /// The ended payload I already sent a final map for.
     var finalSentFor: PlazaPaintState?
+    /// The ended payload this PC wrote itself, and the one a final map was already taken for.
+    var wroteEnd: PlazaPaintState?
+    var appliedFinal: PlazaPaintState?
 
     init(game: String, players: Int, lockSeen: Double, watchable: Bool) {
         self.game = game

@@ -4245,10 +4245,7 @@ extension PlazaWindowController {
     }
 
     /// I am a player of a locked, unended paint game.
-    var isPaintPlaying: Bool {
-        guard game.isPlayer, let s = game.state else { return false }
-        return s.kind == PlazaGameKind.paint.rawValue && s.startsAt != nil && s.endedAt == nil && s.paint != nil
-    }
+    var isPaintPlaying: Bool { game.paintPlaying }
 
     /// The board of the paint game I hold.
     var paintBoardForTesting: PlazaPaintBoard? { game.paintBoard }

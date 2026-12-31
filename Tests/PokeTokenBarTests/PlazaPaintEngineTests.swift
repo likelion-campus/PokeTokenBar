@@ -576,4 +576,174 @@ final class PlazaPaintEngineTests: XCTestCase {
         net.nodes[2].engine.paintHeard(.map(game: net.gameID, board: truth, seq: 5000, final: true), from: "b", now: net.now)
         XCTAssertEqual(net.board(2).owners, truth.owners, "a player's does land")
     }
+
+    // MARK: - the guards and limits the review found untested
+
+    /// A game that has run for a while, ended on every node; node 2 heard nothing, so its board is stale. Returns the net.
+    private func endedWithStaleThird(deaf: Bool) -> Net {
+        let net = Net(nodes: 3)
+        net.start(players: 3)
+        net.nodes[2].learns = !deaf
+        for from in [0, 1] { net.links[from][2].drop = { _ in true } }
+        net.step(seconds: 3.4)
+        net.walk(1, cells: Net.cells(4))
+        net.step(seconds: 92)
+        return net
+    }
+
+    func testAMapWithAnOwnerByteBeyondThePlayersOrTheWrongIncludedCountIsDropped() async {
+        let net = endedWithStaleThird(deaf: true)
+        let truth = net.board(0)
+        let stale = net.board(2)
+        let cell = Net.cells(1, skip: 5)[0]
+        func withOwner(_ note: PlazaPaintNote, byte: UInt8) -> PlazaPaintNote {
+            var n = note
+            var bytes = [UInt8](Data(base64Encoded: note.owners!)!)
+            bytes[cell] = byte
+            n.owners = Data(bytes).base64EncodedString()
+            return n
+        }
+        func withIncluded(_ note: PlazaPaintNote, _ included: [Int]) -> PlazaPaintNote {
+            var n = note
+            n.included = included
+            return n
+        }
+        let final = PlazaPaintNote.map(game: net.gameID, board: truth, seq: 7000, final: true)
+        let ordinary = PlazaPaintNote.map(game: net.gameID, board: truth, seq: 7001, final: false)
+        // Before the end (node 2 has not learned it): none of these may crash or change the board.
+        let bad = [withOwner(final, byte: 5), withOwner(ordinary, byte: 5), withIncluded(final, [0, 0]), withIncluded(ordinary, [0, 0])]
+        for n in bad { net.nodes[2].engine.paintHeard(n, from: "a", now: net.now) }
+        XCTAssertEqual(net.board(2), stale)
+        // After the end: the same.
+        net.nodes[2].learns = true
+        net.step(seconds: 0.4)
+        XCTAssertNotNil(net.nodes[2].engine.state?.endedAt)
+        for n in bad { net.nodes[2].engine.paintHeard(n, from: "a", now: net.now) }
+        XCTAssertEqual(net.board(2), stale)
+        // An ordinary map from the dealer while it plays, with such a byte, is dropped too.
+        let running = Net(nodes: 3)
+        running.start(players: 3)
+        running.step(seconds: 3.4)
+        let before = running.board(2)
+        let live = PlazaPaintNote.map(game: running.gameID, board: PlazaPaintBoard(players: 3), seq: 9000, final: false)
+        var raw = [UInt8](Data(base64Encoded: live.owners!)!)
+        raw[cell] = 5
+        var liveBad = live
+        liveBad.owners = Data(raw).base64EncodedString()
+        running.nodes[2].engine.paintHeard(liveBad, from: "a", now: running.now)
+        running.nodes[2].engine.paintHeard(withIncluded(live, [0, 0]), from: "a", now: running.now)
+        XCTAssertEqual(running.board(2), before)
+        // The honest final map still lands afterwards: the dropped ones held nothing.
+        net.nodes[2].engine.paintHeard(final, from: "a", now: net.now)
+        XCTAssertEqual(net.board(2).owners, truth.owners)
+    }
+
+    func testStepsFromASeatIMarkedLeftAreDropped() async {
+        let net = Net(nodes: 3)
+        net.start(players: 3)
+        net.step(seconds: 3.4)
+        let first = Net.cells(3), later = Net.cells(3, skip: 10)
+        net.walk(1, cells: first)
+        net.step(seconds: 0.4)
+        // Nobody else sees node 1 for longer than the grace; it keeps playing and is seen again afterwards.
+        net.blind.insert([0, 1]); net.blind.insert([2, 1])
+        net.step(seconds: 3.6)
+        XCTAssertTrue(net.nodes[0].engine.paintLeft.contains("b"))
+        net.blind.removeAll()
+        net.walk(1, cells: later)
+        net.step(seconds: 8)
+        let seat = net.seat(of: 1)!
+        XCTAssertEqual(net.board(0).counts[seat], 3, "only the cells before it was marked left count")
+        for c in later { XCTAssertEqual(net.board(0).owners[c], unpainted) }
+        sameOwners(net, [0, 1, 2])
+        net.step(seconds: 90)
+        XCTAssertTrue(net.nodes[0].engine.state!.paint!.left.contains(seat))
+        XCTAssertEqual(net.nodes[0].engine.state!.paint!.counts[seat], 3)
+    }
+
+    func testAFinalMapWithTheSameCountsButOtherOwnersIsApplied() async {
+        let net = Net(nodes: 3)
+        net.start(players: 3)
+        net.links[0][2].drop = { !($0.op == .map && $0.final == true) }
+        net.links[1][2].drop = { _ in true }
+        net.step(seconds: 3.4)
+        let a = Net.cells(3), b = Net.cells(3, skip: 10)
+        net.walk(0, cells: a)
+        net.walk(1, cells: b)
+        let (s0, s1) = (net.seat(of: 0)!, net.seat(of: 1)!)
+        // Node 2 has the right counts and two cells swapped between the seats.
+        net.nodes[2].engine.paintHeard(mapNote(net, owners: [a[0]: s1, a[1]: s0, a[2]: s0, b[0]: s0, b[1]: s1, b[2]: s1], seq: 40), from: "a", now: net.now)
+        XCTAssertEqual(net.board(2).counts, [3, 3, 0].enumerated().map { $0.offset == s0 || $0.offset == s1 ? 3 : 0 })
+        net.step(seconds: 92)
+        XCTAssertNotNil(net.nodes[2].engine.state?.endedAt)
+        XCTAssertEqual(net.board(2).counts, net.board(0).counts)
+        XCTAssertEqual(net.board(2).owners, net.board(0).owners)
+    }
+
+    func testAResendWaitsAFullSecondAndAMapAsksForAtMostEight() async {
+        let net = Net(nodes: 3)
+        net.start(players: 3)
+        net.links[1][0].drop = { _ in true }
+        for from in [0] { net.links[from][1].drop = { _ in true } }
+        net.step(seconds: 3.4)
+        net.walk(1, cells: Net.cells(1))
+        net.step(seconds: 0.2)
+        let sentAt = net.clock
+        net.step(seconds: 0.4)
+        net.nodes[1].engine.paintHeard(mapNote(net, seq: 100), from: "a", now: net.now)
+        net.step(seconds: 0.2)
+        XCTAssertTrue(net.sent.filter { $0.from == 1 && $0.note.again == true }.isEmpty, "the batch is not a second old yet")
+        net.step(seconds: 0.4)
+        XCTAssertGreaterThanOrEqual(net.clock - sentAt, 1)
+        net.nodes[1].engine.paintHeard(mapNote(net, seq: 101), from: "a", now: net.now)
+        net.step(seconds: 0.2)
+        XCTAssertEqual(net.sent.filter { $0.from == 1 && $0.note.again == true }.map(\.note.seq), [1])
+
+        // Twenty batches missing: one map asks for the eight lowest, as again copies.
+        let many = Net(nodes: 3)
+        many.start(players: 3)
+        many.links[1][0].drop = { _ in true }
+        many.links[0][1].drop = { _ in true }
+        many.step(seconds: 3.4)
+        for i in 0..<20 { many.walk(1, cells: [Net.cells(1, skip: i)[0]]); many.step(seconds: 0.2) }
+        many.step(seconds: 1)
+        many.nodes[1].engine.paintHeard(mapNote(many, seq: 100), from: "a", now: many.now)
+        many.step(seconds: 0.2)
+        let again = many.sent.filter { $0.from == 1 && $0.note.again == true }.map(\.note.seq)
+        XCTAssertEqual(again, Array(1...8))
+    }
+
+    func testAStepsNoteAfterTheEndChangesNothing() async {
+        let net = Net(nodes: 3)
+        net.start(players: 3)
+        net.step(seconds: 3.4)
+        net.walk(1, cells: Net.cells(2))
+        net.step(seconds: 92)
+        XCTAssertNotNil(net.nodes[2].engine.state?.endedAt)
+        let before = net.board(2)
+        let next = before.have[net.seat(of: 1)!] + 1
+        net.nodes[2].engine.paintHeard(stepsNote(net, seq: next, [Net.cells(1, skip: 50)[0]]), from: "b", now: net.now)
+        XCTAssertEqual(net.board(2), before)
+    }
+
+    func testASeatTheDealerStoppedHearingStillEndsEqualEverywhere() async {
+        let net = Net(nodes: 3)
+        net.start(players: 3)
+        let healAt = net.clock + 3 + 40
+        net.links[1][0].drop = { [unowned net] n in n.op == .steps && net.clock < healAt }
+        net.step(seconds: 3.4)
+        // Node 1 walks a new cell every 0.2 s and stays present: far more than the keep window of batches go missing at the dealer.
+        for i in 0..<430 { net.walk(1, cells: [Net.cells(1, skip: i)[0]]); net.step(seconds: 0.2) }
+        net.step(seconds: 10)
+        let s = net.nodes[0].engine.state!
+        XCTAssertNotNil(s.endedAt)
+        let start = net.nodes[0].engine.paintPlayStart(now: net.now)!.timeIntervalSince1970
+        XCTAssertGreaterThanOrEqual(s.endedAt! - start, 92 - 1e-3)
+        XCTAssertLessThan(s.endedAt! - start, 92.4)
+        sameOwners(net, [0, 1, 2])
+        for n in 0..<3 { XCTAssertEqual(net.nodes[n].engine.state?.paint, s.paint, "node \(n)") }
+        for n in 0..<3 { XCTAssertEqual(net.board(n).counts, s.paint!.counts, "node \(n)") }
+        XCTAssertEqual(net.nodes.map(\.endWrites).reduce(0, +), 1)
+        // Not promised: node 1's cells after the outgrown gap are in the counts. Only that every PC ends with the same map and result.
+    }
 }

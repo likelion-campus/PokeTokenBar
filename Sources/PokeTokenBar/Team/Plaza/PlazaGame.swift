@@ -1726,6 +1726,9 @@ extension PlazaGameEngine {
         return joined == s.id && s.players.contains(me)
     }
 
+    /// I am a player of a locked paint game that has not ended.
+    var paintPlaying: Bool { playsPaint && state?.endedAt == nil }
+
     private var heldPaint: PlazaPaintLocal? {
         guard isPaintGame, let s = state, let c = paintLocal, c.game == s.id else { return nil }
         return c
@@ -1780,7 +1783,7 @@ extension PlazaGameEngine {
         let t = now.timeIntervalSince1970
         switch note.op {
         case .steps:
-            guard s.endedAt == nil, c.playing.contains(sender), let seat = s.players.firstIndex(of: sender), let batch = note.batch else { return }
+            guard s.endedAt == nil, c.playing.contains(sender), !c.left.contains(sender), let seat = s.players.firstIndex(of: sender), let batch = note.batch else { return }
             c.board.hear(seat: seat, batch)
         case .map:
             // An ordinary map counts only from the dealer as I see it. A final map only from a player: its counts, judged against the
@@ -1892,6 +1895,7 @@ extension PlazaGameEngine {
         guard staying.count <= 1 || oneSide || timeUp else { return }
         let leavers = Set(s.players.indices.filter { c.left.contains(s.players[$0]) })
         state = PlazaPaint.ended(s, counts: c.board.counts, left: leavers, at: t)
+        paintLocal?.wroteEnd = state?.paint
         observePaint(now: now)
     }
 }
@@ -1907,13 +1911,15 @@ extension PlazaPaintLocal {
         sent = [:]
     }
 
-    /// Judges every held final map (by sender, in id order) against the ended payload: the one whose counts are the payload's is applied,
-    /// unless the board already shows counts equal to it. Held notes stay: the end I hold may change again.
+    /// Judges every held final map (by sender, in id order) against the ended payload: the first whose counts are the payload's and whose
+    /// owners differ from my board is applied, once per payload. Not on the PC that wrote this end (its board is the source). Held notes
+    /// stay: the end I hold may change again.
     fileprivate mutating func judgeFinals(_ paint: PlazaPaintState?) {
-        guard let paint, !paint.counts.isEmpty, board.counts != paint.counts else { return }
+        guard let paint, !paint.counts.isEmpty, wroteEnd != paint, appliedFinal != paint else { return }
         for sender in held.keys.sorted() {
             guard let h = held[sender], h.counts == paint.counts, let owners = h.note.ownerBytes, let included = h.note.included else { continue }
-            applyFinal(h.note, owners: owners, included: included, sender: sender)
+            if owners != board.owners { applyFinal(h.note, owners: owners, included: included, sender: sender) }
+            appliedFinal = paint
             return
         }
     }
