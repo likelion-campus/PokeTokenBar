@@ -160,4 +160,73 @@ final class PlazaPaintBoardTests: XCTestCase {
             XCTAssertEqual(other.have, dealer.have)
         }
     }
+
+    func testTheOldestKeptBatchesAreForgotten() {
+        var b = PlazaPaintBoard(players: 3)
+        let cs = paintableCells(PlazaPaint.paintableCount)
+        for s in 1...200 { b.hear(seat: 0, batch(s, [cs[(s - 1) % cs.count]])) }
+        XCTAssertEqual(b.have[0], 200)
+        // Only the newest 64 stay kept (137...200); 1...136 are forgotten, so nothing is contiguous from 1.
+        b.apply(owners: [UInt8](repeating: PlazaPaintBoard.unpainted, count: PlazaPaint.cellCount), included: [0, 0, 0], seq: 1)
+        XCTAssertEqual(b.have[0], 0)
+        XCTAssertEqual(b.counts, [0, 0, 0])
+    }
+
+    func testAgainBatchesStayAgainWhenHeardAndWhenReplayed() {
+        var b = PlazaPaintBoard(players: 3)
+        let c = paintableCells(1)[0]
+        b.stamp(seat: 1, cell: c)
+        XCTAssertFalse(b.hear(seat: 0, batch(1, [c], again: true)))
+        XCTAssertEqual(b.owners[c], 1)
+        var map = [UInt8](repeating: PlazaPaintBoard.unpainted, count: PlazaPaint.cellCount)
+        map[c] = 1
+        b.apply(owners: map, included: [0, 0, 0], seq: 1)
+        XCTAssertEqual(b.have[0], 1)
+        XCTAssertEqual(b.owners[c], 1)
+    }
+
+    func testAMapThatLacksBatchesIsCompletedByReplayAndThenByResends() {
+        var rng = PlazaSplitMix64(seed: 0xBEEF)
+        let cells = paintableCells(PlazaPaint.paintableCount)
+        var roundsWithGaps = 0
+        for _ in 0..<200 {
+            var dealer = PlazaPaintBoard(players: 3)
+            var other = PlazaPaintBoard(players: 3)
+            var all: [(Int, PlazaPaintBatch)] = []
+            var lengths = [0, 0, 0]
+            for seat in 0..<3 {
+                lengths[seat] = 2 + Int(rng.next() % 5)
+                for s in 1...lengths[seat] {
+                    let cs = (0..<(1 + Int(rng.next() % 5))).map { _ in cells[Int(rng.next() % UInt64(cells.count))] }
+                    all.append((seat, batch(s, cs)))
+                }
+            }
+            var missed: [(Int, PlazaPaintBatch)] = []
+            for (seat, bt) in all {
+                if rng.next() % 4 == 0 { missed.append((seat, bt)) } else { dealer.hear(seat: seat, bt) }
+            }
+            var shuffled = all
+            for i in stride(from: shuffled.count - 1, to: 0, by: -1) { shuffled.swapAt(i, Int(rng.next() % UInt64(i + 1))) }
+            for (seat, bt) in shuffled { other.hear(seat: seat, bt) }
+            XCTAssertEqual(other.have, lengths)
+
+            var seq = dealer.nextMapSeq()
+            other.apply(owners: dealer.owners, included: dealer.have, seq: seq)
+            // Replay must carry the other board past what the map included, back to everything it heard.
+            XCTAssertEqual(other.have, lengths)
+            if dealer.have != lengths { roundsWithGaps += 1 }
+
+            for (seat, bt) in missed {
+                var again = bt
+                again.again = true
+                dealer.hear(seat: seat, again)
+            }
+            XCTAssertEqual(dealer.have, lengths)
+            seq = dealer.nextMapSeq()
+            other.apply(owners: dealer.owners, included: dealer.have, seq: seq)
+            XCTAssertEqual(other.owners, dealer.owners)
+            XCTAssertEqual(other.have, dealer.have)
+        }
+        XCTAssertGreaterThan(roundsWithGaps, 100)
+    }
 }

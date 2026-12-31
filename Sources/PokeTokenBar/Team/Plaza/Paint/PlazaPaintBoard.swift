@@ -74,7 +74,9 @@ struct PlazaPaintBoard: Equatable, Sendable {
     }
 
     /// A full map: the owners are replaced, `have` becomes `included`, and the kept batches after it are
-    /// replayed in order. A map of the wrong shape is ignored.
+    /// replayed in order. A map of the wrong shape is ignored. The board does not order maps: the caller applies
+    /// a map only when it is newer (or comes from a new dealer), and applying the same map twice counts as two
+    /// misses for a kept batch.
     mutating func apply(owners map: [UInt8], included: [Int], seq: Int) {
         guard map.count == PlazaPaint.cellCount, included.count == players else { return }
         owners = (0..<PlazaPaint.cellCount).map { c in
