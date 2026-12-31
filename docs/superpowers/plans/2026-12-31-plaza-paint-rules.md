@@ -335,6 +335,8 @@ mutating func paintOutbox(now: Date) -> [PlazaPaintNote]
   - `testAResendFillsOnlyEmptyCells`: node 1's batch 2 holds cell `c` and is dropped at the dealer; node 2 then paints `c`; after the resend `c` is node 2's on every board.
   - `testResendsStopWhenTheDealerNeverTakesThem`: every note from node 1 to the dealer is dropped; node 1 emits `again` notes after at most three maps and then none.
   - `testAMapFromSomeoneWhoIsNotTheDealerIsDropped`.
+  - `testAnOlderOrRepeatedMapFromTheSameDealerIsDropped`: node 2 applied the dealer's map numbered 2; delivering map 1 again, and then map 2 a second time, leaves its board, `have` and kept batches as they were (a batch it holds that neither map included still applies when the gap fills). `PlazaPaintBoard.apply` itself does not order maps; this gate is the only one.
+  - `testAMapFromANewDealerIsAppliedWhateverItsNumber`: the dealer leaves after its map numbered 5; the next dealer's first map carries a lower number and node 2 applies it.
   - `testAStepsNoteFromAPlayerWhoLeftThePlazaIsDropped`.
   - `testTheDealerEndsAtNinetyTwoSecondsWithItsCounts`: `endedAt` set between 92 s and 92.4 s on the dealer's clock; `state.paint.counts == dealer board counts`; every node's board equals the dealer's after the final map; `PlazaPaint.result(of:)` is the same on every node.
   - `testAFinalMapBeforeTheEndIsHeldAndThenApplied`: deliver the final map to node 2 before the ended state; its board is unchanged until it learns the end, then equals the map.
