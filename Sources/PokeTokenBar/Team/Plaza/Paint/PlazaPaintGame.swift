@@ -59,10 +59,11 @@ extension PlazaPaint {
 
 /// What one PC keeps for the paint game it holds. Never sent.
 struct PlazaPaintLocal {
-    /// A final map that arrived before the end, kept (one note) until the end shows whether its counts are the game's.
+    /// The newest final map that has not been applied (it came before the end, or disagrees with the end I hold): one note, judged again whenever the ended state changes.
     struct Held: Equatable, Sendable {
         var note: PlazaPaintNote
         var counts: [Int]
+        var sender: String
     }
 
     var game: String

@@ -309,6 +309,8 @@ final class PlazaPaintEngineTests: XCTestCase {
         net.step(seconds: 0.4)
         XCTAssertNotNil(net.nodes[2].engine.state?.endedAt)
         XCTAssertEqual(net.board(2).owners, stale.owners)
+        net.step(seconds: 3)
+        XCTAssertEqual(net.board(2).owners, stale.owners, "held, never applied while the end does not match it")
         // After the end: refused at once.
         net.nodes[2].engine.paintHeard(.map(game: net.gameID, board: bad, seq: 5001, final: true), from: "a", now: net.now)
         XCTAssertEqual(net.board(2).owners, stale.owners)
@@ -463,21 +465,21 @@ final class PlazaPaintEngineTests: XCTestCase {
         XCTAssertNil(e.paintBoard)
     }
 
-    func testTwoDealersBothEndingKeepOneEnd() async {
+    /// Node 1 stops seeing the host for a while, so it deals too, and their steps do not cross. Both reach 92 s in one step, before either
+    /// hears the other's end. Returns whether the host's end is the one every node kept.
+    private func twoDealers(hostCells: Int, otherCells: Int) -> Bool {
         let net = Net(nodes: 3)
         net.start(players: 3)
         net.step(seconds: 3.4)
-        // Node 1 stops seeing the host for a while, so it deals too; their steps do not cross.
         net.blind.insert([1, 0])
         net.links[0][1].drop = { $0.op == .steps }
         net.links[1][0].drop = { $0.op == .steps }
         net.step(seconds: 3.4)
         XCTAssertEqual(net.nodes[1].engine.paintDealer, "b")
         XCTAssertEqual(net.nodes[0].engine.paintDealer, "a")
-        net.walk(0, cells: Net.cells(4))
-        net.walk(1, cells: Net.cells(3, skip: 10))
+        net.walk(0, cells: Net.cells(hostCells))
+        net.walk(1, cells: Net.cells(otherCells, skip: 10))
         net.walk(2, cells: Net.cells(2, skip: 20))
-        // Both reach 92 s in one step, before either hears the other's end.
         let start = net.nodes[0].engine.paintPlayStart(now: net.now)!.timeIntervalSince1970
         while net.clock - start < 91.7 { net.step(seconds: 0.2) }
         XCTAssertNil(net.nodes[0].engine.state?.endedAt)
@@ -493,8 +495,35 @@ final class PlazaPaintEngineTests: XCTestCase {
         net.step(seconds: 1.4)
         let kept = net.nodes[0].engine.state
         for n in 0..<3 { XCTAssertEqual(net.nodes[n].engine.state, kept, "node \(n) holds the one end") }
-        XCTAssertEqual(kept?.paint, x, "the host's end is the one that wins here")
-        for n in 0..<3 { XCTAssertEqual(net.board(n).counts, kept!.paint!.counts, "node \(n)") }
+        for n in 0..<3 { XCTAssertEqual(net.board(n).counts, kept!.paint!.counts, "node \(n) shows the winning end's map") }
         sameOwners(net, [0, 1, 2])
+        return kept?.paint == x
+    }
+
+    func testTwoDealersBothEndingKeepOneEnd() async {
+        // Both ends carry the same endedAt, so the merge falls to the payload text (the larger counts text wins): the walkers' amounts decide who wins (found by trying amounts with the fixed seed: 4/3 gives the host's end, 1/3 the other's).
+        XCTAssertTrue(twoDealers(hostCells: 4, otherCells: 3), "the host's end wins: the other dealer's board is replaced")
+        XCTAssertFalse(twoDealers(hostCells: 1, otherCells: 3), "the other dealer's end wins: the host's board is replaced")
+    }
+
+    func testAFinalMapFromANonPlayerIsDropped() async {
+        let net = Net(nodes: 4)
+        net.start(players: 3)
+        net.nodes[2].learns = false
+        for from in [0, 1, 3] { net.links[from][2].drop = { _ in true } }
+        net.step(seconds: 3.4)
+        net.walk(1, cells: Net.cells(4))
+        net.step(seconds: 92)
+        let truth = net.board(0)
+        let stale = net.board(2)
+        XCTAssertNotEqual(stale.owners, truth.owners)
+        net.nodes[2].learns = true
+        net.step(seconds: 0.4)
+        net.nodes[2].engine.paintHeard(.map(game: net.gameID, board: truth, seq: 5000, final: true), from: "d", now: net.now)
+        XCTAssertEqual(net.board(2).owners, stale.owners, "a watcher's final map")
+        net.nodes[2].engine.paintHeard(.map(game: net.gameID, board: truth, seq: 5000, final: true), from: "zz", now: net.now)
+        XCTAssertEqual(net.board(2).owners, stale.owners, "a stranger's final map")
+        net.nodes[2].engine.paintHeard(.map(game: net.gameID, board: truth, seq: 5000, final: true), from: "b", now: net.now)
+        XCTAssertEqual(net.board(2).owners, truth.owners, "a player's does land")
     }
 }

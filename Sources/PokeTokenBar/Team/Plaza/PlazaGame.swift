@@ -1776,15 +1776,18 @@ extension PlazaGameEngine {
             guard s.endedAt == nil, c.playing.contains(sender), let seat = s.players.firstIndex(of: sender), let batch = note.batch else { return }
             c.board.hear(seat: seat, batch)
         case .map:
-            guard c.dealer == sender, let included = note.included, included.count == s.players.count,
+            // An ordinary map counts only from the dealer as I see it. A final map only from a player: its counts, judged against the
+            // ended state, are the check (the end that won a merge may not be the one whose writer I take for the dealer).
+            guard note.final == true ? s.players.contains(sender) : c.dealer == sender,
+                  let included = note.included, included.count == s.players.count,
                   let bytes = note.ownerBytes, bytes.count == PlazaPaint.cellCount,
                   bytes.allSatisfy({ $0 == PlazaPaintBoard.unpainted || Int($0) < s.players.count }) else { return }
             if note.final == true {
                 var counts = [Int](repeating: 0, count: s.players.count)
                 for o in bytes where o != PlazaPaintBoard.unpainted { counts[Int(o)] += 1 }
-                if s.endedAt == nil {
-                    c.held = PlazaPaintLocal.Held(note: note, counts: counts)
-                } else if let paint = s.paint, !paint.counts.isEmpty, paint.counts == counts {
+                // One note, the newest arrival; judged now if the end is here, and again whenever the end I hold changes.
+                c.held = PlazaPaintLocal.Held(note: note, counts: counts, sender: sender)
+                if s.endedAt != nil, let paint = s.paint, !paint.counts.isEmpty, paint.counts == counts {
                     c.applyFinal(note, owners: bytes, included: included, sender: sender)
                 }
             } else {
@@ -1831,7 +1834,7 @@ extension PlazaGameEngine {
         return out
     }
 
-    /// Creates the local state on the first sight of a locked paint game with its payload, judges a held final map once the end is here,
+    /// Creates the local state on the first sight of a locked paint game with its payload, judges a held final map each time the ended state I hold changes,
     /// and forgets everything when the state is not that game any more.
     fileprivate mutating func observePaint(now: Date) {
         guard isPaintGame, let s = state else {
@@ -1847,9 +1850,8 @@ extension PlazaGameEngine {
         c.resends = []
         c.sent = [:]
         if let h = c.held {
-            c.held = nil
             if let paint = s.paint, !paint.counts.isEmpty, paint.counts == h.counts, let owners = h.note.ownerBytes, let included = h.note.included {
-                c.applyFinal(h.note, owners: owners, included: included, sender: c.dealer ?? "")
+                c.applyFinal(h.note, owners: owners, included: included, sender: h.sender)
             }
         }
         paintLocal = c
