@@ -9,6 +9,9 @@ final class PlazaPaintRulesTests: XCTestCase {
         XCTAssertEqual(PlazaPaint.cell(TilePoint(x: 47, y: 31)), 1535)
         XCTAssertNil(PlazaPaint.cell(TilePoint(x: 48, y: 0)))
         XCTAssertNil(PlazaPaint.cell(TilePoint(x: -1, y: 0)))
+        XCTAssertNil(PlazaPaint.cell(TilePoint(x: 0, y: 32)))
+        XCTAssertNil(PlazaPaint.cell(TilePoint(x: 0, y: -1)))
+        XCTAssertEqual(PlazaPaint.cell(TilePoint(x: 0, y: 0)), 0)
         XCTAssertEqual(PlazaPaint.tile(ofCell: 49), TilePoint(x: 1, y: 1))
     }
 
@@ -50,6 +53,12 @@ final class PlazaPaintRulesTests: XCTestCase {
         XCTAssertEqual(r.winners, [2, 3])
         XCTAssertFalse(r.isDraw)
         XCTAssertEqual(PlazaPaint.result(players: 4, counts: [50, 50, 1, 0], left: [0]).winners, [0, 1])
+    }
+
+    func testALeaversCellsStillCountForTheTeam() {
+        let r = PlazaPaint.result(players: 4, counts: [10, 5, 7, 7], left: [0])
+        XCTAssertEqual(r.scores, [15, 14])
+        XCTAssertEqual(r.winners, [0, 1])
     }
 
     func testBothTeamsGoneHasNoWinner() {

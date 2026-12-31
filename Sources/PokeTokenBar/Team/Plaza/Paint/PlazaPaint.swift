@@ -62,9 +62,9 @@ extension PlazaPaint {
             var scores = [0, 0]
             var present = [false, false]
             for s in seats {
-                let side = side(seat: s, players: players)
-                scores[side] += count(s)
-                if !left.contains(s) { present[side] = true }
+                let teamSide = side(seat: s, players: players)
+                scores[teamSide] += count(s)
+                if !left.contains(s) { present[teamSide] = true }
             }
             let winSide: Int?
             switch (present[0], present[1]) {
