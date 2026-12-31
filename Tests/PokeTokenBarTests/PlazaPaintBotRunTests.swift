@@ -17,14 +17,14 @@ final class PlazaPaintBotRunTests: XCTestCase {
         var flipped = 0                                     // cells that changed side at least once
         var margin = 0                                      // winning margin in cells (top score minus the next)
         var stepsMean = 0.0, stepsMax = 0                   // steps notes per second on one link
-        var bytesMean = 0.0, bytesMax = 0                   // bytes per second received by one PC
+        var bytesDealerMean = 0.0, bytesOtherMean = 0.0, bytesMax = 0   // bytes per second received: the dealer, the other PCs (mean), the busiest PC
         var allNotesMax = 0                                 // notes of every kind per second on one link (the bucket's rule)
         var painters = 0                                    // bots that sent at least one step
         var endedAfter = 0.0                                // the end, in seconds of the dealer's play clock
         var finalOwnersEqual = false
         var countsMatchEnd = false
         var countsSumToPainted = false
-        var side0 = 0
+        var seatsSeen = 0                                   // seats the dealer's board showed as an owner at some moment (read each tick)
     }
 
     // MARK: the map
@@ -102,10 +102,12 @@ final class PlazaPaintBotRunTests: XCTestCase {
         let paintable = Double(PlazaPaint.paintableCount)
         func share() -> Double { Double(net.board(0).counts.reduce(0, +)) / paintable }
 
+        var seatSeen = [Bool](repeating: false, count: players)
         var played = 0     // substeps of play
         var ended = false
         while played < 5 * 100 {     // 100 s at most; the dealer ends it at 92 s
             net.step(seconds: 0.2)
+            for (seat, n) in net.board(0).counts.enumerated() where n > 0 { seatSeen[seat] = true }
             let clock = net.clock - playStart
             if clock >= 0, !ended {
                 played += 1
@@ -118,7 +120,7 @@ final class PlazaPaintBotRunTests: XCTestCase {
                         guard next != position[i] else { continue }
                         position[i] = next
                         let owner = b.owners[next]
-                        if PlazaPaint.paintable[next], owner != PlazaPaintBoard.unpainted,
+                        if played <= 450, PlazaPaint.paintable[next], owner != PlazaPaintBoard.unpainted,
                            PlazaPaint.side(seat: Int(owner), players: players) != PlazaPaint.side(seat: seats[i], players: players) {
                             flipped[next] = true
                         }
@@ -136,6 +138,7 @@ final class PlazaPaintBotRunTests: XCTestCase {
             }
         }
         net.step(seconds: 3)     // the final map and the ended state reach everyone
+        run.seatsSeen = seatSeen.filter { $0 }.count
         run.flipped = flipped.filter { $0 }.count
 
         let dealer = net.nodes[0].engine.state!
@@ -146,7 +149,6 @@ final class PlazaPaintBotRunTests: XCTestCase {
         if let r = PlazaPaint.result(of: dealer) {
             let sorted = r.scores.sorted(by: >)
             run.margin = sorted.count > 1 ? sorted[0] - sorted[1] : sorted.first ?? 0
-            run.side0 = r.scores.first ?? 0
         }
 
         // Traffic. Every note a node sends goes to every other node, so a link i -> j carries what i sent.
@@ -156,6 +158,7 @@ final class PlazaPaintBotRunTests: XCTestCase {
         var steps = [Int: Int]()             // sender * 1000 + play second -> steps notes
         var bytes = [Int: Int]()             // sender * 1000 + play second -> bytes sent (what each other PC receives)
         var senders = Set<Int>()
+        var stepsIn90 = 0
         var lastSecond = 0
         for n in net.sent {
             absolute[n.from * 100_000 + Int((n.at - PlazaPaintNet.origin).rounded(.down)), default: 0] += 1
@@ -163,16 +166,18 @@ final class PlazaPaintBotRunTests: XCTestCase {
             guard sec >= 0 else { continue }
             lastSecond = max(lastSecond, sec)
             if n.note.op == .steps {
+                if sec < 90 { stepsIn90 += 1 }
                 steps[n.from * 1000 + sec, default: 0] += 1
                 if n.note.again == nil { senders.insert(n.from) }
             }
-            let size = (try? TeamWire.encode(.paint(n.note)).count) ?? 0
+            var size = 0
+            do { size = try TeamWire.encode(.paint(n.note)).count } catch { XCTFail("a paint note did not encode: \(error)") }
             bytes[n.from * 1000 + sec, default: 0] += size
         }
         run.allNotesMax = absolute.values.max() ?? 0
         run.painters = senders.count
         let seconds = lastSecond + 1
-        run.stepsMean = Double(steps.values.reduce(0, +)) / Double(players * seconds)
+        run.stepsMean = Double(stepsIn90) / Double(players * 90)
         run.stepsMax = steps.values.max() ?? 0
         // A PC receives, in a second, everything the others sent in it (the 0.05 s delay only shifts it).
         var received = [Double](repeating: 0, count: players)
@@ -186,7 +191,8 @@ final class PlazaPaintBotRunTests: XCTestCase {
                 receivedMax = max(receivedMax, mine)
             }
         }
-        run.bytesMean = received.reduce(0, +) / Double(players * seconds)
+        run.bytesDealerMean = received[0] / Double(seconds)
+        run.bytesOtherMean = received.dropFirst().reduce(0, +) / Double((players - 1) * seconds)
         run.bytesMax = receivedMax
         return run
     }
@@ -203,6 +209,7 @@ final class PlazaPaintBotRunTests: XCTestCase {
             XCTAssertLessThanOrEqual(run.allNotesMax, TeamSession.paintPerSecond, "\(tag): notes on one link in one second")
             // A real game, not an empty one.
             XCTAssertEqual(run.painters, players, "\(tag): every bot painted")
+            XCTAssertEqual(run.seatsSeen, players, "\(tag): the dealer's board showed every seat as an owner (steps arrived)")
             XCTAssertGreaterThan(run.share90, 0.05, "\(tag): the board got painted")
             if players >= 4 { XCTAssertGreaterThan(run.flipped, 0, "\(tag): some cell changed side") }
             XCTAssertGreaterThanOrEqual(run.endedAfter, 92 - 1e-3, "\(tag): the dealer's 92 s end, not an early one")
@@ -212,13 +219,13 @@ final class PlazaPaintBotRunTests: XCTestCase {
 
     func testTheReport() async throws {
         guard let path = PlazaRenderEnv.value("PTB_PAINT_REPORT") else { throw XCTSkip("PTB_PAINT_REPORT not set") }
-        var lines = ["players seed share30 share60 share90 flipped margin steps/s/link_mean steps/s/link_max bytes/s/PC_mean bytes/s/PC_max allnotes/s/link_max endedAfter ok"]
+        var lines = ["players seed share30 share60 share90 flipped_own_board margin steps/s/link_mean_over_90s steps/s/link_max bytes/s/dealer_mean bytes/s/other_mean bytes/s/PC_max allnotes/s/link_max endedAfter ok"]
         for players in Self.playerCounts {
             for seed in UInt64(1)...5 {
                 let r = play(players: players, seed: seed)
                 let ok = r.finalOwnersEqual && r.countsMatchEnd && r.countsSumToPainted
-                lines.append(String(format: "%d %d %.3f %.3f %.3f %d %d %.2f %d %.0f %d %d %.2f %@", players, Int(seed), r.share30, r.share60, r.share90,
-                                    r.flipped, r.margin, r.stepsMean, r.stepsMax, r.bytesMean, r.bytesMax, r.allNotesMax, r.endedAfter,
+                lines.append(String(format: "%d %d %.3f %.3f %.3f %d %d %.2f %d %.0f %.0f %d %d %.2f %@", players, Int(seed), r.share30, r.share60, r.share90,
+                                    r.flipped, r.margin, r.stepsMean, r.stepsMax, r.bytesDealerMean, r.bytesOtherMean, r.bytesMax, r.allNotesMax, r.endedAfter,
                                     ok ? "equal" : "DIFFER"))
             }
         }
