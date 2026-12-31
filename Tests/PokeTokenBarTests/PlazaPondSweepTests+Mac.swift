@@ -24,6 +24,8 @@ final class PlazaPondSweepTests: XCTestCase {
             "the one hot-spring rule (art, steam, flush)",
         "Team/Plaza/PlazaMap.swift|guard let tile = PlazaTile(rawValue: ch) else { throw .unknown(ch) }":
             "parses the map rows",
+        "Team/Plaza/Paint/PlazaPaint.swift|case .shelter, .tree, .bush, .board, .campfire, .pond, .hotSpring, .bigTree, .stall: false":
+            "takesPaint's exhaustive switch (no default): water and blocked tiles take no paint",
         "Team/Plaza/PlazaSnow.swift|case .tallGrass, .tree, .bush, .board, .campfire, .pond, .hotSpring, .bigTree, .stall: false":
             "isSnowGround's exhaustive switch (no default): water takes no snow prints",
         "Team/Plaza/PlazaHotSpring.swift|for x in 0..<map.width where map.tile(at: TilePoint(x: x, y: y)) == .hotSpring { out.append(TilePoint(x: x, y: y)) }":
@@ -99,6 +101,7 @@ final class PlazaPondSweepTests: XCTestCase {
         "PlazaMap.swift|case .tree, .bush, .board, .campfire, .pond, .hotSpring, .bigTree, .stall: false",
         "PlazaMap.swift|guard p.x >= 0, p.y >= 0, p.x < width, p.y < height else { return .tree }",
         "PlazaMap.swift|func isBigTree(_ p: TilePoint) -> Bool { tile(at: p) == .bigTree }",
+        "Paint/PlazaPaint.swift|case .shelter, .tree, .bush, .board, .campfire, .pond, .hotSpring, .bigTree, .stall: false",
         "PlazaSnow.swift|case .tallGrass, .tree, .bush, .board, .campfire, .pond, .hotSpring, .bigTree, .stall: false",
         "PlazaTileArt.swift|if map.tile(at: TilePoint(x: x, y: y)) == .tree { covers = true } else { allTrees = false }",
     ]
