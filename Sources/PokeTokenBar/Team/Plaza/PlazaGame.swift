@@ -13,7 +13,7 @@ enum PlazaGameKind: String, CaseIterable, Sendable {
     /// The drawing quiz is "draw2" since the drawer's tools (16 colours, a fill, a third width; v2.5.656): v2.5.655 and older reject
     /// strokes with colours 9...16 or width 9, so they must not join one. To them "draw2" is a kind they do not know, and their own
     /// "draw" games are `legacyDraw` here.
-    case bomb, draw = "draw2", berry, chip = "chip3", auction, race = "race2", flags
+    case bomb, draw = "draw2", berry, chip = "chip3", auction, race = "race2", flags, paint
 
     /// Chip pass as v2.5.649 and older open it, without hidden cards. Never played or joined by this version: kept and passed on whole.
     static let legacyChip = "chip"
@@ -37,7 +37,13 @@ enum PlazaGameKind: String, CaseIterable, Sendable {
         case .auction: PlazaAuction.maxPlayers
         case .race: PlazaRace.maxPlayers
         case .flags: PlazaFlag.maxPlayers
+        case .paint: PlazaPaint.maxPlayers
         }
+    }
+
+    /// The kinds the menu offers: the paint game stays out of it until it is unlocked.
+    static func offered(paintUnlocked: Bool) -> [PlazaGameKind] {
+        allCases.filter { $0 != .paint || paintUnlocked }
     }
 
     /// The cap for a kind raw value; a kind this version does not know gets the shared one.
@@ -70,6 +76,7 @@ struct PlazaGameState: Codable, Hashable, Sendable {
     var auction: PlazaAuctionState?
     var race: PlazaRaceState?
     var flags: PlazaFlagState?
+    var paint: PlazaPaintState?
     /// The payload of a `PlazaGameKind.legacyChip` game, under the key the older versions read. Only carried: a teammate on an older
     /// version who gets the game from me gets it whole.
     var legacyChip: PlazaChipState?
@@ -81,7 +88,7 @@ struct PlazaGameState: Codable, Hashable, Sendable {
     var legacyDraw: PlazaDrawState?
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, host, opensAt, startsAt, players, seed, endedAt, winner, bomb, berry, auction, flags
+        case id, kind, host, opensAt, startsAt, players, seed, endedAt, winner, bomb, berry, auction, flags, paint
         case draw = "draw2", legacyDraw = "draw", chip = "chip3", legacyChip2 = "chip2", legacyChip = "chip", race = "race2", legacyRace = "race"
     }
 }
@@ -165,7 +172,7 @@ enum PlazaGame {
             guard starts.isFinite, starts >= s.opensAt, starts <= s.opensAt + recruitSeconds + hostGrace + countdownSeconds,
                   s.players.count >= minPlayers else { return nil }
         } else {
-            guard s.players.isEmpty, s.bomb == nil, s.draw == nil, s.berry == nil, s.chip == nil, s.auction == nil, s.race == nil, s.flags == nil, s.legacyChip == nil, s.legacyChip2 == nil, s.legacyRace == nil, s.legacyDraw == nil else { return nil }
+            guard s.players.isEmpty, s.bomb == nil, s.draw == nil, s.berry == nil, s.chip == nil, s.auction == nil, s.race == nil, s.flags == nil, s.paint == nil, s.legacyChip == nil, s.legacyChip2 == nil, s.legacyRace == nil, s.legacyDraw == nil else { return nil }
         }
         if s.kind == PlazaGameKind.draw.rawValue {
             guard s.bomb == nil else { return nil }   // the count is already held to the kind's cap above
@@ -267,6 +274,17 @@ enum PlazaGame {
             // Same reason: `precedes` reads the flag keys of every kind.
             guard s.flags == nil else { return nil }
         }
+        if s.kind == PlazaGameKind.paint.rawValue {
+            if let p = s.paint {
+                guard let kept = PlazaPaint.accepted(p, players: s.players.count) else { return nil }
+                // The counts come with the end, in one write.
+                guard kept.counts.isEmpty || s.endedAt != nil else { return nil }
+                s.paint = kept
+            }
+        } else {
+            // Same reason: `precedes` reads the paint keys of every kind.
+            guard s.paint == nil else { return nil }
+        }
         if let ended = s.endedAt { guard okTime(ended, from: s.opensAt) else { return nil } }
         // The last take ends the game in its own write: a running state with every card gone could never be dealt again.
         if let c = s.chip, c.takers.count >= PlazaChip.cardsInPlay(players: s.players.count) { guard s.endedAt != nil else { return nil } }
@@ -308,6 +326,8 @@ enum PlazaGame {
         for (p, q) in zip(raceA, raceB) where p != q { return p < q }
         let flagsA = PlazaFlag.keys(a.flags), flagsB = PlazaFlag.keys(b.flags)
         for (p, q) in zip(flagsA, flagsB) where p != q { return p < q }
+        let paintA = PlazaPaint.keys(a.paint), paintB = PlazaPaint.keys(b.paint)
+        for (p, q) in zip(paintA, paintB) where p != q { return p < q }
         let legacyA = PlazaChip.keys(a.legacyChip), legacyB = PlazaChip.keys(b.legacyChip)
         for (p, q) in zip(legacyA, legacyB) where p != q { return p < q }
         let legacy2A = PlazaChip.keys(a.legacyChip2), legacy2B = PlazaChip.keys(b.legacyChip2)
@@ -323,7 +343,7 @@ enum PlazaGame {
         let tieA = [x?.holder ?? "", a.winner ?? "", a.players.joined(separator: ","), String(a.seed)]
         let tieB = [y?.holder ?? "", b.winner ?? "", b.players.joined(separator: ","), String(b.seed)]
         for (p, q) in zip(tieA, tieB) where p != q { return p > q }   // the smaller ID keeps the bomb
-        if a.berry == b.berry && a.chip == b.chip && a.auction == b.auction && a.race == b.race && a.flags == b.flags && a.legacyChip == b.legacyChip && a.legacyChip2 == b.legacyChip2 && a.legacyRace == b.legacyRace && a.legacyDraw == b.legacyDraw { return false }   // equal payloads: no need to encode them
+        if a.berry == b.berry && a.chip == b.chip && a.auction == b.auction && a.race == b.race && a.flags == b.flags && a.paint == b.paint && a.legacyChip == b.legacyChip && a.legacyChip2 == b.legacyChip2 && a.legacyRace == b.legacyRace && a.legacyDraw == b.legacyDraw { return false }   // equal payloads: no need to encode them
         let berryTieA = PlazaBerry.tie(a.berry), berryTieB = PlazaBerry.tie(b.berry)
         if berryTieA != berryTieB { return berryTieA < berryTieB }
         let chipTieA = PlazaChip.tie(a.chip), chipTieB = PlazaChip.tie(b.chip)
@@ -340,6 +360,8 @@ enum PlazaGame {
         if raceTieA != raceTieB { return raceTieA < raceTieB }
         let flagsTieA = PlazaFlag.tie(a.flags), flagsTieB = PlazaFlag.tie(b.flags)
         if flagsTieA != flagsTieB { return flagsTieA < flagsTieB }
+        let paintTieA = PlazaPaint.tie(a.paint), paintTieB = PlazaPaint.tie(b.paint)
+        if paintTieA != paintTieB { return paintTieA < paintTieB }
         return false
     }
 }
@@ -514,13 +536,17 @@ struct PlazaGameEngine {
     /// Draws my word when my turn to draw comes (given the words already used in this game). Tests replace it.
     var drawWord: (_ used: Set<String>) -> String = { PlazaDraw.pickWord(excluding: $0, roll: UInt64.random(in: .min ... .max)) }
 
+    /// The paint game is hidden: a menu does not offer it and an invitation to it says to update, until this is set.
+    var paintUnlocked = false
+
     init(me: String) { self.me = me }
 
     func phase(now: Date) -> PlazaGame.Phase? { PlazaGame.phase(state, now: now) }
 
     /// The invitation's kind, when this build can be joined in it; nil for a kind it does not know (the invitation says to update).
     func joinableKind(_ raw: String) -> PlazaGameKind? {
-        PlazaGameKind(rawValue: raw)
+        guard let kind = PlazaGameKind(rawValue: raw), kind != .paint || paintUnlocked else { return nil }
+        return kind
     }
 
     var isHost: Bool { state?.host == me }
@@ -764,6 +790,8 @@ struct PlazaGameEngine {
                     s.race = PlazaRaceState()
                 } else if s.kind == PlazaGameKind.flags.rawValue {
                     s.flags = PlazaFlagState()
+                } else if s.kind == PlazaGameKind.paint.rawValue {
+                    s.paint = PlazaPaintState()
                 }
                 state = s
             } else if timeUp {
@@ -933,7 +961,7 @@ extension PlazaGameEngine {
     /// and remember its id; nothing shared is written. Players who are out do not count, mine or theirs: a bomb player who
     /// left keeps their yes, and two of them would hold a dead game up for each other.
     fileprivate mutating func dropAbandoned(now: Date, joins: Set<String>, hearing: Bool) -> Bool {
-        guard let s = state, s.startsAt != nil, s.endedAt == nil, s.bomb != nil || s.draw != nil || s.berry != nil || s.chip != nil || s.auction != nil || s.race != nil || s.flags != nil || s.legacyChip != nil || s.legacyChip2 != nil || s.legacyRace != nil || s.legacyDraw != nil,
+        guard let s = state, s.startsAt != nil, s.endedAt == nil, s.bomb != nil || s.draw != nil || s.berry != nil || s.chip != nil || s.auction != nil || s.race != nil || s.flags != nil || s.paint != nil || s.legacyChip != nil || s.legacyChip2 != nil || s.legacyRace != nil || s.legacyDraw != nil,
               case let alive = PlazaBomb.alive(s), !(joined == s.id && alive.contains(me)), hearing, joins.isDisjoint(with: alive) else {
             abandonedSince = nil
             return false

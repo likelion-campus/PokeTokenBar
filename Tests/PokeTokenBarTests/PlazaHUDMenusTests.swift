@@ -95,7 +95,7 @@ import XCTest
         let l = L(.ko)
         for (real, graphics) in [(true, PlatformPlaza.graphics), (false, PlazaBerryTablePanelTests.EnlargedGraphics(factor: 1.5))] as [(Bool, any PlazaGraphics)] {
             for scale in [CGFloat(1), 2] {
-                for (selection, kind) in PlazaGameKind.allCases.enumerated() {
+                for (selection, kind) in PlazaGameKind.offered(paintUnlocked: false).enumerated() {
                     let model = PlazaOverlayModel()
                     var menu = PlazaGameMenu()
                     menu.selection = selection
@@ -108,7 +108,8 @@ import XCTest
                     else if !PlazaTestGeometry.inside(frame, window) { print("REPORT \(tag): the menu \(frame) leaves the 600x372 window") }
                     let items = drawing.accessibility
                     let rows = items.filter { $0.role == .menuItem }
-                    XCTAssertEqual(rows.map(\.label), PlazaGameKind.allCases.map { l.plazaGameMenuRow($0) }, tag)
+                    XCTAssertEqual(rows.map(\.label), PlazaGameKind.offered(paintUnlocked: false).map { l.plazaGameMenuRow($0) }, tag)
+                    XCTAssertEqual(rows.count, 7, "\(tag): the default menu still lists seven rows, paint hidden")
                     XCTAssertTrue(rows.map(\.label).contains("싫어요, 아니 좋아요 열기"), tag)
                     XCTAssertTrue(rows.map(\.label).contains("\(l.plazaAuctionGameName) 열기"), "\(tag): \"숫자 경매 열기\" whole")
                     XCTAssertTrue(rows.map(\.label).contains("\(l.plazaRaceGameName) 열기"), "\(tag): \"장애물 달리기 열기\" whole")
@@ -139,7 +140,7 @@ import XCTest
         let now = Date(timeIntervalSince1970: 1_800_000_100)
         for (real, graphics) in [(true, PlatformPlaza.graphics), (false, PlazaBerryTablePanelTests.EnlargedGraphics(factor: 1.5))] as [(Bool, any PlazaGraphics)] {
             for scale in [CGFloat(1), 2] {
-                for kind in PlazaGameKind.allCases {
+                for kind in PlazaGameKind.offered(paintUnlocked: false) {
                     var engine = PlazaGameEngine(me: "a")
                     let state = PlazaGameState(id: "b@1", kind: kind.rawValue, host: "b", opensAt: now.timeIntervalSince1970 - 12)
                     engine.learn(state, from: "b", now: now)

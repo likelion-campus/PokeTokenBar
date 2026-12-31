@@ -45,6 +45,13 @@ final class TeamLocalizationTests: XCTestCase {
         XCTAssertEqual(l.plazaFlagWatching, "청기백기 진행 중")
     }
 
+    func testThePaintGamesRulesAreTheSpecsThreeLines() {
+        let l = L(.ko)
+        XCTAssertEqual(l.plazaGameRules(.paint), ["걸어 다닌 칸이 내 색으로 칠해져요 · 남의 칸도 밟으면 내 것", "짝수면 두 팀, 홀수면 개인전 · 90초", "가장 많이 칠한 쪽이 이겨요 · 2~20명"])
+        XCTAssertEqual(l.plazaGameName(.paint), "색칠 땅따먹기")
+        XCTAssertEqual(l.plazaPaintPlaying, "색칠 땅따먹기 진행 중")
+    }
+
     func testPlazaStrings() {
         let l = L(.ko)
         XCTAssertEqual(l.plazaOpen, "광장 열기"); XCTAssertEqual(l.plazaWindowTitle, "팀 광장")
