@@ -52,7 +52,7 @@
 | `Sources/PokeTokenBar/Team/Plaza/PlazaWindowController.swift`, `Team/TeamRuntime.swift`, `PokeTokenBarApp.swift`, `Tests/PopoverParity/members.txt`, `scripts/plaza-dev.sh` (T6) | wiring, `--paint-unlock`, no campfire focus while I play |
 | `Tests/PokeTokenBarTests/PlazaPaint…Tests.swift`, `PlazaPaintNet.swift` (test helper, T5) | one test file per source file; the fake network |
 
-**Seats and cells.** A seat is an index into `PlazaGameState.players` (the host's seeded order; the paint game does not sort it). A cell is `y * 48 + x` on `PlazaMapData.map` (48 × 64, 3,072 cells). An owner byte is a seat, or 255 for an unpainted cell. Engine times are `Date`s on this PC's wall clock, as in the other games; a PC's **play clock** is `now − (its first sight of the lock + PlazaGame.countdownSeconds)`.
+**Seats and cells.** A seat is an index into `PlazaGameState.players` (the host's seeded order; the paint game does not sort it). A cell is `y * 48 + x` on `PlazaMapData.map` (48 × 32, 1,536 cells). An owner byte is a seat, or 255 for an unpainted cell. Engine times are `Date`s on this PC's wall clock, as in the other games; a PC's **play clock** is `now − (its first sight of the lock + PlazaGame.countdownSeconds)`.
 
 ---
 
@@ -75,7 +75,7 @@ enum PlazaPaint {
     static let stepsEvery: TimeInterval = 0.2
     static let maxStepCells = 64
     static let maxSeq = 100_000
-    static let columns: Int, rows: Int, cellCount: Int        // 48, 64, 3072, read from PlazaMapData.map
+    static let columns: Int, rows: Int, cellCount: Int        // 48, 32, 1536, read from PlazaMapData.map
     static func cell(_ p: TilePoint) -> Int?                   // nil off the map
     static func tile(ofCell c: Int) -> TilePoint
     static func takesPaint(_ t: PlazaTile) -> Bool             // grass, flowers, tallGrass
@@ -97,9 +97,9 @@ extension PlazaPaint {
 ```
 
 - [ ] **Step 1: Write the failing tests** in `PlazaPaintRulesTests`:
-  - `testTheMapIs48By64`: `columns == 48`, `rows == 64`, `cellCount == 3072`; `cell(TilePoint(x: 47, y: 63)) == 3071`; `cell(TilePoint(x: 48, y: 0)) == nil`; `cell(TilePoint(x: -1, y: 0)) == nil`; `tile(ofCell: 49) == TilePoint(x: 1, y: 1)`.
+  - `testTheMapIs48By32`: `columns == 48`, `rows == 32`, `cellCount == 1536`; `cell(TilePoint(x: 47, y: 31)) == 1535`; `cell(TilePoint(x: 48, y: 0)) == nil`; `cell(TilePoint(x: -1, y: 0)) == nil`; `tile(ofCell: 49) == TilePoint(x: 1, y: 1)`.
   - `testOnlyGrassFlowersAndTallGrassTakePaint`: loop over every `PlazaTile` named in an exhaustive list; true for `.grass`, `.flowers`, `.tallGrass`, false for `.shelter`, `.tree`, `.bush`, `.board`, `.campfire`, `.pond`, `.hotSpring`, `.bigTree`, `.stall`.
-  - `testThePaintableCountIsTheMapsOwn`: `paintableCount == 2003`, and it equals the number of cells of `PlazaMapData.map` whose tile takes paint, counted in the test.
+  - `testThePaintableCountIsTheMapsOwn`: `paintableCount == 939`, and it equals the number of cells of `PlazaMapData.map` whose tile takes paint, counted in the test.
   - `testEvenCountsAreTeamGames`: for 2...20, `isTeamGame` is true exactly for even counts; with 6 players seats 0, 1, 2 are side 0 and 3, 4, 5 side 1; with 5 players `side(seat: 3, players: 5) == 3`.
   - `testTheTeamWithMoreCellsWins`: 4 players, counts `[10, 5, 7, 7]`, nobody left → `scores == [15, 14]`, `winners == [0, 1]`, `isDraw == false`.
   - `testEqualTeamsDraw`: counts `[10, 4, 7, 7]` → `winners == []`, `isDraw == true`.
@@ -214,10 +214,10 @@ struct PlazaPaintNote: Codable, Equatable, Sendable {
 //              func sendPaint(_ note: PlazaPaintNote)        // broadcast, like sendDraw
 ```
 
-**`accepted`'s bounds:** `game` is not empty and at most `TeamWire.maxFieldBytes` bytes; `seq` is in `1...PlazaPaint.maxSeq`. Steps: 1...64 cells, each in `0..<cellCount` and paintable; `owners`, `included` and `final` are nil. Map: `owners` is exactly 4,096 characters and decodes to 3,072 bytes, each 255 or below 20, with a seat only on a paintable cell; `included` has 2...20 entries, each in `0...maxSeq`; `cells` and `again` are nil.
+**`accepted`'s bounds:** `game` is not empty and at most `TeamWire.maxFieldBytes` bytes; `seq` is in `1...PlazaPaint.maxSeq`. Steps: 1...64 cells, each in `0..<cellCount` and paintable; `owners`, `included` and `final` are nil. Map: `owners` is exactly 2,048 characters and decodes to 1,536 bytes, each 255 or below 20, with a seat only on a paintable cell; `included` has 2...20 entries, each in `0...maxSeq`; `cells` and `again` are nil.
 
 - [ ] **Step 1: Write the failing tests.**
-  - `PlazaPaintNoteTests`: `testAStepsNoteRoundTrips` (encode with `TeamWire.encode(.paint(note))`, decode through `TeamWire.FrameDecoder`, equal); `testAMapNoteCarriesTheBoard` (`map(game:board:seq:final:)` then `ownerBytes == board.owners`, `included == board.have`); `testBoundsDropBadNotes`: one case per bound above, each `accepted == nil`: empty game, a 65-byte game, `seq` 0, `seq` 100_001, no cells, 65 cells, a cell 3072, a cell that takes no paint, steps with `owners`, a map with 4,095 characters, a map with a seat byte 20, a seat on a non-paintable cell, `included` with 1 entry, with 21, with a negative number, a map with `cells`.
+  - `PlazaPaintNoteTests`: `testAStepsNoteRoundTrips` (encode with `TeamWire.encode(.paint(note))`, decode through `TeamWire.FrameDecoder`, equal); `testAMapNoteCarriesTheBoard` (`map(game:board:seq:final:)` then `ownerBytes == board.owners`, `included == board.have`); `testBoundsDropBadNotes`: one case per bound above, each `accepted == nil`: empty game, a 65-byte game, `seq` 0, `seq` 100_001, no cells, 65 cells, a cell 1536, a cell that takes no paint, steps with `owners`, a map with 2,047 characters, a map with a seat byte 20, a seat on a non-paintable cell, `included` with 1 entry, with 21, with a negative number, a map with `cells`.
   - `TeamWireTests`: extend the test that pins the message kinds with `"paint"`; `testAnOlderVersionSkipsAPaintNote` builds the frame by hand with the top-level key `"paint2"` and gets no message and no error; `testAPaintNoteWithAnUnknownOpIsSkipped` (op `"spray"` → no message, no throw).
   - `TeamSessionTests`: `testPaintNotesReachThePlazaCallback` (two sessions on `FakeTransportHub`, `sendPaint` → `onPaint` with the sender's member id); `testTheBucketPassesTwentySendersWorthOfOneLink` (one link, 92 s of simulated clock, 5 steps notes/s plus a burst of 8 resends every 2 s plus one map every 2 s: none dropped); `testAFloodOfPaintNotesIsCut` (200 notes at one instant → exactly 60 delivered).
   - `TeamHostilePeerTests`: `testAPaintNoteOutOfBoundsNeverReachesThePlaza` (a 65-cell steps note sent raw is not delivered to `onPaint`).
@@ -272,7 +272,7 @@ extension PlazaPaint {
 **View and words:** `plazaGameName(.paint)` is "색칠 땅따먹기"; `plazaGameRules(.paint)` is the three lines of spec §3.7, verbatim. `PlazaGameView` for a locked paint game follows the flag game's branch: an empty view whose `status` is `l.plazaPaintPlaying` ("색칠 땅따먹기 진행 중") while it runs and nothing once it ended (stage 3 replaces this).
 
 - [ ] **Step 1: Write the failing tests.**
-  - `PlazaPaintGameTests`: `testBoundsOfThePayload` (accepted: empty; `[3, 4]` for 2 players; rejected: 3 counts for 2 players, a count of 2004, counts summing to 2004, `left == [1, 0]`, `left == [2]` for 2 players, `left == [0]` with empty counts); `testACopyWithoutThePayloadLoses` (`keys(nil) == [-1]`, `keys(PlazaPaintState()) == [0]`, with counts `[2.0]` for two players); `testTheEndNamesASoloWinnerOnly` (3 players `[4, 9, 2]` → `winner == players[1]`; `[9, 9, 2]` → nil; 4 players → nil even when a team wins); `testTheResultReadsTheLeaversFromThePayload`.
+  - `PlazaPaintGameTests`: `testBoundsOfThePayload` (accepted: empty; `[3, 4]` for 2 players; rejected: 3 counts for 2 players, a count of 940, counts summing to 940, `left == [1, 0]`, `left == [2]` for 2 players, `left == [0]` with empty counts); `testACopyWithoutThePayloadLoses` (`keys(nil) == [-1]`, `keys(PlazaPaintState()) == [0]`, with counts `[2.0]` for two players); `testTheEndNamesASoloWinnerOnly` (3 players `[4, 9, 2]` → `winner == players[1]`; `[9, 9, 2]` → nil; 4 players → nil even when a team wins); `testTheResultReadsTheLeaversFromThePayload`.
   - `PlazaGameTests`: `testAPaintGameIsLockedInTheSeededOrderWithItsPayload` (host opens `.paint` with `paintUnlocked`, three join, tick past recruiting → `state.paint == PlazaPaintState()`, `state.players == PlazaGame.drawn(joiners, seed:)`, not sorted when the draw is not); `testARunningPaintStateWithCountsIsRefused` (`accepted` nil when counts are set and `endedAt` is nil); `testAStrayPaintPayloadOnAnotherKindIsRefused`; `testPrecedesPrefersThePaintCopyWithCounts` both ways round; `testThePaintInvitationSaysToUpdateWhileLocked` (`joinableKind("paint") == nil`, and `answer(join: true)` leaves `joined` nil; with `paintUnlocked` it joins); `testTheMenuOffersPaintOnlyWhenUnlocked` (`offered(paintUnlocked: false)` has 7 kinds and no `.paint`; `true` has 8).
   - `PlazaHUDMenusTests`: the default menu still lists seven rows.
   - `TeamLocalizationTests`: the paint game's three rule lines equal spec §3.7's.
