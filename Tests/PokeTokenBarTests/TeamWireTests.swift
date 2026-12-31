@@ -353,6 +353,7 @@ final class TeamWireTests: XCTestCase {
             .chat(TeamChat(text: "같이 점심?")),
             .draw(TeamDraw(game: "g", turn: 2, seq: 7, op: .stroke, color: 3, width: 1, points: [1, 2, 3, 4])),
             .race(PlazaRaceSignal(game: "g", round: 1, action: .tackle, target: "m2", direction: .up, tiles: 1, tile: TilePoint(x: 1, y: 2))),
+            .paint(PlazaPaintNote.steps(game: "g", PlazaPaintBatch(seq: 1, cells: [0, 1]))),
             .profile(TeamMemberProfile(memberID: "m1", nickname: "Ash", current: mon,
                 dex: [TeamDexSpecies(speciesID: 25, form: nil, name: "Pikachu", rarity: .rare, hasShiny: true, hasNormal: false)])),
         ]
@@ -600,6 +601,21 @@ final class TeamWireTests: XCTestCase {
         let m = TeamMessage.race(raceSignal)
         var decoder = TeamWire.FrameDecoder()
         XCTAssertEqual(try decoder.append(try TeamWire.encode(m)), [m])
+    }
+
+    /// A version that renamed the key (here "paint2") is skipped by this one, and the frames after it still decode.
+    func testAnOlderVersionSkipsAPaintNote() throws {
+        let chat = TeamMessage.chat(TeamChat(text: "hi"))
+        var decoder = TeamWire.FrameDecoder()
+        let future = frame(#"{"paint2":{"_0":{"game":"g","op":"steps","seq":1,"cells":[0]}}}"#)
+        XCTAssertEqual(try decoder.append(future + (try TeamWire.encode(chat))), [chat])
+    }
+
+    func testAPaintNoteWithAnUnknownOpIsSkipped() throws {
+        let chat = TeamMessage.chat(TeamChat(text: "hi"))
+        var decoder = TeamWire.FrameDecoder()
+        let bad = frame(#"{"paint":{"_0":{"game":"g","op":"spray","seq":1,"cells":[0]}}}"#)
+        XCTAssertEqual(try decoder.append(bad + (try TeamWire.encode(chat))), [chat])
     }
 
     func testAnUnreadableRaceSignalIsSkippedAndTheLinkStays() throws {
@@ -939,7 +955,7 @@ final class TeamWireTests: XCTestCase {
         XCTAssertEqual(Set(allMessages.map { m -> String in
             let json = try! JSONSerialization.jsonObject(with: TeamWire.encode(m).dropFirst(4)) as! [String: Any]
             return json.keys.first!
-        }), ["hello", "inventory", "events", "reactions", "profileRequest", "presence", "emote", "profile", "chat", "draw", "race"])
+        }), ["hello", "inventory", "events", "reactions", "profileRequest", "presence", "emote", "profile", "chat", "draw", "race", "paint"])
         XCTAssertEqual(["tackle", "pull", "hit", "bigLog", "timeBomb", "gather", "slow", "blackout"],
                        [PlazaRaceSignal.Action.tackle, .pull, .hit, .bigLog, .timeBomb, .gather, .slow, .blackout].map(\.rawValue))
         XCTAssertEqual([TeamDraw.Op.stroke, .clear, .snapshot].map(\.rawValue), ["stroke", "clear", "snapshot"])

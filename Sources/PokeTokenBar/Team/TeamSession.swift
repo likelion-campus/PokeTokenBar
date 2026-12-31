@@ -80,6 +80,9 @@ final class TeamSession {
     /// Race moves a link may send: a burst, then so many a second. The honest most is about 4 a second (C or V every 0.3 s,
     /// Space every 3 s).
     nonisolated static let raceSignalBurst = 20, raceSignalsPerSecond = 10
+    /// Paint notes a link may send: a burst, then so many a second. The honest most is about 10 a second (5 step notes, a
+    /// burst of resends every 2 s, one map every 2 s).
+    nonisolated static let paintBurst = 60, paintPerSecond = 20
     /// A link that has not said `hello` by now is not a teammate. An honest app says it the moment the link is ready, so
     /// this is only the time a bad network needs; the check runs on the tick, so the link may live one tick longer.
     static let helloDeadline: TimeInterval = silenceLimit
@@ -122,6 +125,8 @@ final class TeamSession {
                                     perSecond: Double(TeamSession.drawPerSecond))
         var raceSignals = TeamTokenBucket(capacity: Double(TeamSession.raceSignalBurst),
                                           perSecond: Double(TeamSession.raceSignalsPerSecond))
+        var paints = TeamTokenBucket(capacity: Double(TeamSession.paintBurst),
+                                     perSecond: Double(TeamSession.paintPerSecond))
         var sharedValueChanges = TeamTokenBucket(capacity: Double(TeamSession.sharedValueBurst),
                                                  perSecond: 1 / TeamSession.sharedValueInterval)
         /// The shared values this link last sent, to tell a change from a repeat.
@@ -151,6 +156,7 @@ final class TeamSession {
     @ObservationIgnored var onReactionToMine: ((TeamReaction, TeamEvent) -> Void)?
     @ObservationIgnored var onEmote: ((_ memberID: String, TeamEmote) -> Void)?
     @ObservationIgnored var onRace: ((_ memberID: String, PlazaRaceSignal) -> Void)?
+    @ObservationIgnored var onPaint: ((_ memberID: String, PlazaPaintNote) -> Void)?
     @ObservationIgnored var onDraw: ((_ memberID: String, TeamDraw) -> Void)?
     @ObservationIgnored var onChat: ((_ memberID: String, _ text: String, _ isLoud: Bool) -> Void)?
 
@@ -455,6 +461,10 @@ final class TeamSession {
         broadcast(.race(s))
     }
 
+    func sendPaint(_ note: PlazaPaintNote) {
+        broadcast(.paint(note))
+    }
+
     func requestProfile(memberID: String, timeout: Duration = .seconds(5)) async -> TeamMemberProfile? {
         guard let peer = links.first(where: { $0.value.memberID == memberID })?.key else { return nil }
         let id = UUID()
@@ -629,6 +639,9 @@ final class TeamSession {
         case .race(let signal):
             guard links[peer]?.raceSignals.take(now: clock()) == true, let accepted = PlazaRaceSignal.accepted(signal) else { return }
             onRace?(memberID, accepted)
+        case .paint(let note):
+            guard links[peer]?.paints.take(now: clock()) == true, let accepted = PlazaPaintNote.accepted(note) else { return }
+            onPaint?(memberID, accepted)
         case .profileRequest:
             guard links[peer]?.profileReplies.take(now: clock()) == true else { return }
             send(.profile(profileProvider()), to: peer)

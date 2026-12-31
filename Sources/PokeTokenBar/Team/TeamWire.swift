@@ -266,6 +266,7 @@ enum TeamMessage: Codable, Equatable, Sendable {
     case chat(TeamChat)
     case draw(TeamDraw)
     case race(PlazaRaceSignal)
+    case paint(PlazaPaintNote)
 }
 
 /// One message of the plaza drawing game: a stroke, a clear, or a snapshot that brings a late joiner up to date.
@@ -295,7 +296,7 @@ enum TeamWire {
 
     /// The top-level key of an encoded `TeamMessage`.
     private static let knownKinds: Set<String> = [
-        "hello", "inventory", "events", "reactions", "profileRequest", "profile", "presence", "emote", "chat", "draw", "race",
+        "hello", "inventory", "events", "reactions", "profileRequest", "profile", "presence", "emote", "chat", "draw", "race", "paint",
     ]
 
     /// 4-byte big-endian length + JSON. Dates use Foundation's default (exact Double seconds).
@@ -341,7 +342,7 @@ enum TeamWire {
         } catch {
             // Presence (apart from the plaza schedule it carries), emotes and chat are ephemeral, so a value a later version added (an
             // emote kind, a direction) is skipped like an unknown key instead of cooling the sender down.
-            if kind == "presence" || kind == "emote" || kind == "chat" || kind == "draw" || kind == "race" { return nil }
+            if kind == "presence" || kind == "emote" || kind == "chat" || kind == "draw" || kind == "race" || kind == "paint" { return nil }
             throw WireError.malformed
         }
     }
