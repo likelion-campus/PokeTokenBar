@@ -27,6 +27,7 @@ import Foundation
     func showChat(memberID: String, text: String, isLoud: Bool)
     func showDraw(from sender: String, _ draw: TeamDraw)
     func showRace(from sender: String, _ signal: PlazaRaceSignal)
+    func showPaint(from sender: String, _ note: PlazaPaintNote)
     func showBigEvent(_ e: TeamEvent)
     func applySchedule()
     func endFocusSilently()

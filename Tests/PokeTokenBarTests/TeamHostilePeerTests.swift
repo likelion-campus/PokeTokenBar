@@ -253,6 +253,20 @@ final class TeamHostilePeerTests: XCTestCase {
         XCTAssertEqual(got, [ok])
     }
 
+    func testAPaintNoteOutOfBoundsNeverReachesThePlaza() async {
+        var got: [PlazaPaintNote] = []
+        session.onPaint = { _, n in got.append(n) }
+        let peer = join("hostile")
+        let cell = PlazaPaint.paintable.firstIndex(of: true)!
+        var tooMany = PlazaPaintNote.steps(game: "g", PlazaPaintBatch(seq: 1, cells: [cell]))
+        tooMany.cells = Array(repeating: cell, count: 65)
+        say(.paint(tooMany), from: peer)
+        XCTAssertTrue(got.isEmpty)
+        let ok = PlazaPaintNote.steps(game: "g", PlazaPaintBatch(seq: 1, cells: [cell]))
+        say(.paint(ok), from: peer)
+        XCTAssertEqual(got, [ok])
+    }
+
     func testAnAbsurdItemSignalIsDropped() async {
         var got: [PlazaRaceSignal] = []
         session.onRace = { _, s in got.append(s) }

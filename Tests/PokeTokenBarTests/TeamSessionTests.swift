@@ -27,6 +27,7 @@ private final class Node {
     var chats: [(memberID: String, text: String)] = []
     var loudChats: [String] = []
     var draws: [(memberID: String, draw: TeamDraw)] = []
+    var paints: [(memberID: String, note: PlazaPaintNote)] = []
 
     static let pikachu = TeamMonSummary(speciesID: 25, isShiny: false, form: nil, speciesName: "Pikachu", gender: nil)
     static let eevee = TeamMonSummary(speciesID: 133, isShiny: true, form: nil, speciesName: "Eevee", gender: nil)
@@ -57,6 +58,7 @@ private final class Node {
             if $2 { loudChats.append($1) }
         }
         session.onDraw = { [unowned self] in draws.append(($0, $1)) }
+        session.onPaint = { [unowned self] in paints.append(($0, $1)) }
         session.applySettings()
     }
 
@@ -1244,6 +1246,52 @@ final class TeamSessionTests: XCTestCase {
         a.session.sendDraw(draw)
         XCTAssertEqual(b.draws.map(\.memberID), [a.memberID])
         XCTAssertEqual(b.draws.map(\.draw), [draw])
+    }
+
+    // MARK: - Paint
+
+    func testPaintNotesReachThePlazaCallback() async {
+        let a = node("A"), b = node("B")
+        connect(a, b)
+        let cell = PlazaPaint.paintable.firstIndex(of: true)!
+        let note = PlazaPaintNote.steps(game: "g", PlazaPaintBatch(seq: 1, cells: [cell]))
+        a.session.sendPaint(note)
+        XCTAssertEqual(b.paints.map(\.memberID), [a.memberID])
+        XCTAssertEqual(b.paints.map(\.note), [note])
+    }
+
+    /// The honest most over one link in a 90 s game: 5 step notes a second, a burst of 8 resends every 2 s and one map
+    /// every 2 s (about 9.5 a second, under the 20 a second the bucket refills at).
+    func testTheBucketPassesTwentySendersWorthOfOneLink() async {
+        let a = node("A")
+        let raw = RawPeer(hub: hub)
+        hub.connect(raw.transport, to: a.transport)
+        raw.hello(memberID: "z")
+        let cell = PlazaPaint.paintable.firstIndex(of: true)!
+        let batch = PlazaPaintNote.steps(game: "g", PlazaPaintBatch(seq: 1, cells: [cell]))
+        let again = PlazaPaintNote.steps(game: "g", PlazaPaintBatch(seq: 1, cells: [cell], again: true))
+        let map = PlazaPaintNote.map(game: "g", board: PlazaPaintBoard(players: 4), seq: 1, final: false)
+        var sent = 0
+        for tenth in 0..<920 {
+            if tenth % 2 == 0 { raw.say(.paint(batch)); sent += 1 }
+            if tenth % 20 == 0 {
+                for _ in 0..<8 { raw.say(.paint(again)); sent += 1 }
+                raw.say(.paint(map)); sent += 1
+            }
+            clock.advance(0.1)
+        }
+        XCTAssertEqual(a.paints.count, sent, "none dropped")
+    }
+
+    func testAFloodOfPaintNotesIsCut() async {
+        let a = node("A")
+        let raw = RawPeer(hub: hub)
+        hub.connect(raw.transport, to: a.transport)
+        raw.hello(memberID: "z")
+        let cell = PlazaPaint.paintable.firstIndex(of: true)!
+        let note = PlazaPaintNote.steps(game: "g", PlazaPaintBatch(seq: 1, cells: [cell]))
+        for _ in 0..<200 { raw.say(.paint(note)) }
+        XCTAssertEqual(a.paints.count, TeamSession.paintBurst)
     }
 
     // MARK: - Chat

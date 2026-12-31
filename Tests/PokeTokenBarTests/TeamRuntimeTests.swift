@@ -62,6 +62,8 @@ private final class RecordingPlaza: PlazaPresenting {
     func showDraw(from sender: String, _ draw: TeamDraw) { draws.append((sender, draw)) }
     var races: [(sender: String, signal: PlazaRaceSignal)] = []
     func showRace(from sender: String, _ signal: PlazaRaceSignal) { races.append((sender, signal)) }
+    var paints: [(sender: String, note: PlazaPaintNote)] = []
+    func showPaint(from sender: String, _ note: PlazaPaintNote) { paints.append((sender, note)) }
     func stopDance(memberID: String) {}
     func showTackle(from sender: String, on target: String?, tiles: Int) {}
     func showMimicTackle(from sender: String, on target: String?) {}

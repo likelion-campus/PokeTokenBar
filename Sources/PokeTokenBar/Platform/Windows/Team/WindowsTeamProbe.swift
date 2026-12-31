@@ -278,6 +278,7 @@ import WinSDK
         case .chat: "chat"
         case .draw: "draw"
         case .race: "race"
+        case .paint: "paint"
         }
     }
 

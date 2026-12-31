@@ -213,6 +213,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             plaza.show()
             plaza.startSoloRace()
         }
+        // Hidden: the paint game is offered in the plaza's game menu and joinable only with this argument.
+        plaza.paintUnlocked = CommandLine.arguments.contains("--paint-unlock")
         // Hidden: the flag game against seven bots, alone; nothing is sent to the team.
         if CommandLine.arguments.contains("--flags-solo") {
             plaza.show()

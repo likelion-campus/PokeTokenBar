@@ -826,7 +826,16 @@ extension PlazaGameTests {
 
     func testTheMenuOffersEveryGame() {
         XCTAssertEqual(PlazaGameMenu().kinds, [.bomb, .draw, .berry, .chip, .auction, .race, .flags])
-        XCTAssertEqual(PlazaGameMenu().kinds, PlazaGameKind.allCases)
+        XCTAssertEqual(PlazaGameMenu().kinds, PlazaGameKind.offered(paintUnlocked: false))
+    }
+
+    func testTheMenuOffersPaintOnlyWhenUnlocked() {
+        let hidden = PlazaGameKind.offered(paintUnlocked: false)
+        XCTAssertEqual(hidden.count, 7)
+        XCTAssertFalse(hidden.contains(.paint))
+        let shown = PlazaGameKind.offered(paintUnlocked: true)
+        XCTAssertEqual(shown.count, 8)
+        XCTAssertEqual(shown, PlazaGameKind.allCases)
     }
 
     func testEveryBuildJoinsARace() {
@@ -1272,5 +1281,83 @@ extension PlazaGameTests {
         XCTAssertEqual(PlazaGame.drawn(ids, seed: 99), PlazaGame.drawn(ids.reversed(), seed: 99), "the order the joiners arrive in does not matter")
         XCTAssertEqual(PlazaGame.drawn(["a"], seed: 5), ["a"])
         XCTAssertEqual(PlazaGame.drawn([], seed: 5), [])
+    }
+
+    // MARK: - Paint game payload
+
+    private func paintState(players: Int = 3, counts: [Int]? = nil) -> PlazaGameState {
+        var s = PlazaGameState(id: "a@1", kind: "paint", host: "p0", opensAt: 1_800_000_000)
+        s.startsAt = 1_800_000_030
+        s.players = (0..<players).map { "p\($0)" }
+        s.paint = PlazaPaintState()
+        guard let counts else { return s }
+        return PlazaPaint.ended(s, counts: counts, left: [], at: 1_800_000_125)
+    }
+
+    func testAPaintGameIsLockedInTheSeededOrderWithItsPayload() {
+        let ids = ["a", "b", "c", "d"]
+        var sawUnsorted = false
+        for seed in UInt64(1)...20 {
+            var plaza = Plaza(ids, seed: seed)
+            for id in ids { plaza[id].paintUnlocked = true }
+            XCTAssertTrue(plaza["a"].open(.paint, now: at(0)))
+            plaza.step(at(1))
+            for id in ids where id != "a" { plaza[id].answer(join: true, now: at(2)) }
+            plaza.step(at(PlazaGame.recruitSeconds))
+            let s = plaza["b"].state
+            XCTAssertEqual(s?.paint, PlazaPaintState(), "seed \(seed)")
+            XCTAssertEqual(s?.players, PlazaGame.drawn(ids, seed: seed), "seed \(seed)")
+            if s?.players != ids { sawUnsorted = true }
+        }
+        XCTAssertTrue(sawUnsorted, "the draw is not the sorted order")
+    }
+
+    func testARunningPaintStateWithCountsIsRefused() {
+        let now = Date(timeIntervalSince1970: 1_800_000_126)
+        var s = paintState()
+        XCTAssertNotNil(PlazaGame.accepted(s, now: now))
+        s.paint = PlazaPaintState(counts: [1, 2, 3])
+        XCTAssertNil(PlazaGame.accepted(s, now: now), "counts without endedAt")
+        XCTAssertNotNil(PlazaGame.accepted(paintState(counts: [1, 2, 3]), now: now))
+    }
+
+    func testAStrayPaintPayloadOnAnotherKindIsRefused() {
+        let now = Date(timeIntervalSince1970: 1_800_000_031)
+        var s = paintState()
+        XCTAssertNotNil(PlazaGame.accepted(s, now: now))
+        for kind in [PlazaGameKind.bomb, .draw, .berry, .chip, .auction, .race, .flags] {
+            s.kind = kind.rawValue
+            XCTAssertNil(PlazaGame.accepted(s, now: now), "\(kind)")
+        }
+        var recruiting = PlazaGameState(id: "a@1", kind: "paint", host: "p0", opensAt: 1_800_000_000)
+        XCTAssertNotNil(PlazaGame.accepted(recruiting, now: now))
+        recruiting.paint = PlazaPaintState()
+        XCTAssertNil(PlazaGame.accepted(recruiting, now: now), "a payload while recruiting")
+    }
+
+    func testPrecedesPrefersThePaintCopyWithCounts() {
+        let ended = paintState(counts: [4, 9, 2])
+        var bare = ended
+        bare.paint = nil
+        XCTAssertEqual(PlazaGame.merged(bare, ended), ended)
+        XCTAssertEqual(PlazaGame.merged(ended, bare), ended)
+        let other = paintState(counts: [4, 9, 3])
+        XCTAssertEqual(PlazaGame.merged(ended, other), PlazaGame.merged(other, ended))
+        XCTAssertNotEqual(PlazaGame.precedes(ended, other), PlazaGame.precedes(other, ended), "a strict order, never a tie both ways")
+    }
+
+    func testThePaintInvitationSaysToUpdateWhileLocked() {
+        var e = PlazaGameEngine(me: "b")
+        let s = PlazaGameState(id: "a@1", kind: "paint", host: "a", opensAt: t0.timeIntervalSince1970)
+        XCTAssertTrue(e.learn(s, now: at(1)))
+        XCTAssertNil(e.joinableKind("paint"))
+        e.answer(join: true, now: at(2))
+        XCTAssertNil(e.joined)
+        var open = PlazaGameEngine(me: "b")
+        open.paintUnlocked = true
+        XCTAssertTrue(open.learn(s, now: at(1)))
+        XCTAssertEqual(open.joinableKind("paint"), .paint)
+        open.answer(join: true, now: at(2))
+        XCTAssertEqual(open.joined, s.id)
     }
 }
