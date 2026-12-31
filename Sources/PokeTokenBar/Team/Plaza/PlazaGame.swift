@@ -507,6 +507,8 @@ struct PlazaGameEngine {
     fileprivate var raceLocal: PlazaRaceLocal?
     /// Same for the flag game I hold.
     fileprivate var flagLocal: PlazaFlagLocal?
+    /// Same for the paint game I hold.
+    fileprivate var paintLocal: PlazaPaintLocal?
     /// The id of the last game I saw recruiting (never of a game I closed my plaza on or left).
     fileprivate var recruitingSeen: String?
     /// The word I chose as the drawer. Never part of `state` before the turn ends.
@@ -596,6 +598,7 @@ struct PlazaGameEngine {
         observeRace(now: now)
         if let s = state, phase(now: now) == .recruiting { recruitingSeen = s.id }
         observeFlags(now: now)
+        observePaint(now: now)
         let t = now.timeIntervalSince1970
         if let s = state, s.startsAt == nil, let ended = s.endedAt { cancelled[s.host] = max(cancelled[s.host] ?? ended, ended) }
         cancelled = cancelled.filter { t < $0.value + PlazaGame.reopenDelay }
@@ -738,6 +741,10 @@ struct PlazaGameEngine {
             tickFlags(now: now, joins: joins, connected: connected, heard: heard, flags: flags)
             return state != before
         }
+        if s.kind == PlazaGameKind.paint.rawValue, s.startsAt != nil {
+            tickPaint(now: now, joins: joins, connected: connected, heard: heard)
+            return state != before
+        }
         if phase == .countdown || phase == .playing, PlazaBomb.alive(s).contains(me) {
             // Listed without my yes (a late N, a restart, a list someone made up): I step out, quietly.
             if joined != s.id {
@@ -824,6 +831,7 @@ struct PlazaGameEngine {
         observeAuction(now: now)
         observeRace(now: now)
         observeFlags(now: now)
+        observePaint(now: now)
         return state != before
     }
 
@@ -1702,5 +1710,219 @@ extension PlazaGameEngine {
         guard PlazaFlagEnd.ending(seats, lastRound: PlazaFlag.maxRounds - 1) != nil else { return }
         state = PlazaFlag.ended(s, results: seats.map { $0.standing ?? PlazaFlagStanding(passed: 0, out: false) }, at: t)
         observeFlags(now: now)
+    }
+}
+
+// MARK: - 색칠 땅따먹기
+
+/// The paint game's engine. Every PC keeps a board from the notes it hears and the dealer's full map; no PC compares its clock with another's: steps
+/// apply by batch number, the dealer's map is the truth, and the end carries the counts. A PC that did not join watches (a board, no clock of its own
+/// unless it saw the game recruit, no sending) and never goes through `isolated`, which is for players.
+extension PlazaGameEngine {
+    private var isPaintGame: Bool { state?.kind == PlazaGameKind.paint.rawValue && state?.startsAt != nil && state?.paint != nil }
+
+    private var playsPaint: Bool {
+        guard isPaintGame, let s = state else { return false }
+        return joined == s.id && s.players.contains(me)
+    }
+
+    private var heldPaint: PlazaPaintLocal? {
+        guard isPaintGame, let s = state, let c = paintLocal, c.game == s.id else { return nil }
+        return c
+    }
+
+    /// The board of the paint game I hold, running or ended.
+    var paintBoard: PlazaPaintBoard? { heldPaint?.board }
+
+    /// Who deals, as this PC saw it at the last tick.
+    var paintDealer: String? { heldPaint?.dealer }
+
+    /// The players who left, for good.
+    var paintLeft: Set<String> { heldPaint?.left ?? [] }
+
+    /// My play clock's zero: my first sight of the lock plus the countdown. nil unless I play, or this engine saw the game recruit.
+    func paintPlayStart(now: Date) -> Date? {
+        guard let c = heldPaint, playsPaint || c.watchable else { return nil }
+        return Date(timeIntervalSince1970: c.lockSeen + PlazaGame.countdownSeconds)
+    }
+
+    /// 90 s minus my play clock, held to 0...90.
+    func paintTimeLeft(now: Date) -> TimeInterval? {
+        guard let start = paintPlayStart(now: now) else { return nil }
+        return min(PlazaPaint.playSeconds, max(0, PlazaPaint.playSeconds - (now.timeIntervalSince1970 - start.timeIntervalSince1970)))
+    }
+
+    /// I entered these tiles, in order. They count while I play and my play clock is in 0..<90 s.
+    mutating func paintStepped(_ tiles: [TilePoint], now: Date) {
+        guard playsPaint, let s = state, s.endedAt == nil, var c = paintLocal, c.game == s.id, let seat = s.players.firstIndex(of: me),
+              let start = paintPlayStart(now: now) else { return }
+        let clock = now.timeIntervalSince1970 - start.timeIntervalSince1970
+        guard clock >= 0, clock < PlazaPaint.playSeconds else { return }
+        for tile in tiles {
+            guard let cell = PlazaPaint.cell(tile), PlazaPaint.paintable[cell], c.queued.count < 16 * PlazaPaint.maxStepCells else { continue }
+            c.board.stamp(seat: seat, cell: cell)
+            c.queued.append(cell)
+        }
+        paintLocal = c
+    }
+
+    /// A note from a teammate. `sender` must be a player in `playing` (steps) or the dealer as I see it (map).
+    mutating func paintHeard(_ received: PlazaPaintNote, from sender: String, now: Date) {
+        guard let note = PlazaPaintNote.accepted(received), sender != me, let s = state, isPaintGame, var c = paintLocal, c.game == s.id,
+              note.game == s.id else { return }
+        let t = now.timeIntervalSince1970
+        switch note.op {
+        case .steps:
+            guard s.endedAt == nil, c.playing.contains(sender), let seat = s.players.firstIndex(of: sender), let batch = note.batch else { return }
+            c.board.hear(seat: seat, batch)
+        case .map:
+            guard c.dealer == sender, let included = note.included, included.count == s.players.count,
+                  let bytes = note.ownerBytes, bytes.count == PlazaPaint.cellCount,
+                  bytes.allSatisfy({ $0 == PlazaPaintBoard.unpainted || Int($0) < s.players.count }) else { return }
+            if note.final == true {
+                var counts = [Int](repeating: 0, count: s.players.count)
+                for o in bytes where o != PlazaPaintBoard.unpainted { counts[Int(o)] += 1 }
+                if s.endedAt == nil {
+                    c.held = PlazaPaintLocal.Held(note: note, counts: counts)
+                } else if let paint = s.paint, !paint.counts.isEmpty, paint.counts == counts {
+                    c.applyFinal(note, owners: bytes, included: included, sender: sender)
+                }
+            } else {
+                guard s.endedAt == nil, note.seq > c.board.mapSeq || sender != c.lastMapSender else { return }
+                c.board.apply(owners: bytes, included: included, seq: note.seq)
+                c.lastMapSender = sender
+                if let seat = s.players.firstIndex(of: me) {
+                    for cell in c.queued { c.board.stamp(seat: seat, cell: cell) }
+                    c.queueResends(included: included[seat], plays: playsPaint, at: t)
+                }
+            }
+        }
+        paintLocal = c
+    }
+
+    /// What I send now: my steps, my resends, and as the dealer the full map; once the game ended, the dealer's final map.
+    mutating func paintOutbox(now: Date) -> [PlazaPaintNote] {
+        guard playsPaint, let s = state, var c = paintLocal, c.game == s.id, let seat = s.players.firstIndex(of: me) else { return [] }
+        let t = now.timeIntervalSince1970
+        var out: [PlazaPaintNote] = []
+        if s.endedAt == nil {
+            if !c.queued.isEmpty, c.queued.count >= PlazaPaint.maxStepCells || c.lastStepsAt.map({ t - $0 >= PlazaPaint.stepsEvery - 1e-5 }) ?? true {
+                let batch = PlazaPaintBatch(seq: c.lastSeq + 1, cells: Array(c.queued.prefix(PlazaPaint.maxStepCells)))
+                c.queued.removeFirst(batch.cells.count)
+                c.lastSeq = batch.seq
+                c.board.keepOwn(seat: seat, batch)
+                c.sent[batch.seq] = (batch, t)
+                while c.sent.count > PlazaPaintBoard.keepLimit, let oldest = c.sent.keys.min() { c.sent[oldest] = nil }
+                c.lastStepsAt = t
+                out.append(.steps(game: s.id, batch))
+            }
+            for batch in c.resends { out.append(.steps(game: s.id, batch)) }
+            c.resends = []
+            if c.dealer == me, c.lastMapAt.map({ t - $0 >= PlazaPaint.mapEvery - 1e-5 }) ?? true {
+                out.append(.map(game: s.id, board: c.board, seq: c.board.nextMapSeq(), final: false))
+                c.lastMapAt = t
+                c.lastMapSender = me
+            }
+        } else if c.dealer == me, let paint = s.paint, !paint.counts.isEmpty, c.finalSentFor != paint, c.board.counts == paint.counts {
+            out.append(.map(game: s.id, board: c.board, seq: c.board.nextMapSeq(), final: true))
+            c.finalSentFor = paint
+        }
+        paintLocal = c
+        return out
+    }
+
+    /// Creates the local state on the first sight of a locked paint game with its payload, judges a held final map once the end is here,
+    /// and forgets everything when the state is not that game any more.
+    fileprivate mutating func observePaint(now: Date) {
+        guard isPaintGame, let s = state else {
+            paintLocal = nil
+            return
+        }
+        if paintLocal?.game != s.id {
+            paintLocal = PlazaPaintLocal(game: s.id, players: s.players.count, lockSeen: now.timeIntervalSince1970,
+                                         watchable: recruitingSeen == s.id)
+        }
+        guard s.endedAt != nil, var c = paintLocal else { return }
+        c.queued = []
+        c.resends = []
+        c.sent = [:]
+        if let h = c.held {
+            c.held = nil
+            if let paint = s.paint, !paint.counts.isEmpty, paint.counts == h.counts, let owners = h.note.ownerBytes, let included = h.note.included {
+                c.applyFinal(h.note, owners: owners, included: included, sender: c.dealer ?? "")
+            }
+        }
+        paintLocal = c
+    }
+
+    fileprivate mutating func tickPaint(now: Date, joins: Set<String>, connected: Bool, heard: Set<String>?) {
+        guard let s = state, s.paint != nil, var c = paintLocal, c.game == s.id else { return }
+        let t = now.timeIntervalSince1970
+        let plays = joined == s.id && s.players.contains(me)
+        let playing = joins.intersection(s.players).union(plays ? [me] : [])
+        c.playing = playing
+        // A player cut off from everyone sees no dealer and writes nothing. A watcher is not cut off from anything: it never goes through `isolated`.
+        if plays, s.endedAt == nil, isolated(s, playing: playing, connected: connected, heard: heard, at: t) {
+            c.hostAbsentSince = nil
+            c.dealer = nil
+            paintLocal = c
+            return
+        }
+        c.hostAbsentSince = playing.contains(s.host) ? nil : (c.hostAbsentSince ?? t)
+        c.dealer = Self.dealer(host: s.host, playing: playing, hostAbsentSince: c.hostAbsentSince, at: t)
+        if s.endedAt == nil {
+            for id in s.players {
+                if playing.contains(id) {
+                    c.absentSince[id] = nil
+                } else {
+                    c.absentSince[id] = c.absentSince[id] ?? t
+                    if Self.reached(c.absentSince[id], PlazaBomb.absenceGrace, t) { c.left.insert(id) }
+                }
+            }
+        }
+        paintLocal = c
+        guard plays, s.endedAt == nil, c.dealer == me else { return }
+        let staying = s.players.indices.filter { !c.left.contains(s.players[$0]) }
+        let oneSide = PlazaPaint.isTeamGame(players: s.players.count)
+            && Set(staying.map { PlazaPaint.side(seat: $0, players: s.players.count) }).count <= 1
+        let timeUp = Self.reached(c.lockSeen + PlazaGame.countdownSeconds, PlazaPaint.playSeconds + PlazaPaint.endWait, t)
+        guard staying.count <= 1 || oneSide || timeUp else { return }
+        let leavers = Set(s.players.indices.filter { c.left.contains(s.players[$0]) })
+        state = PlazaPaint.ended(s, counts: c.board.counts, left: leavers, at: t)
+        observePaint(now: now)
+    }
+}
+
+extension PlazaPaintLocal {
+    /// The end's own map: the board is the map and nothing is replayed.
+    fileprivate mutating func applyFinal(_ note: PlazaPaintNote, owners: [UInt8], included: [Int], sender: String) {
+        board = PlazaPaintBoard(players: board.players)
+        board.apply(owners: owners, included: included, seq: note.seq)
+        lastMapSender = sender
+        queued = []
+        resends = []
+        sent = [:]
+        held = nil
+    }
+
+    /// My batches above what the map included, first sent a second ago or more, lowest first, at most eight, as resends; none once three maps
+    /// in a row showed the same number while I had batches above it (until it moves).
+    fileprivate mutating func queueResends(included: Int, plays: Bool, at t: Double) {
+        let gap = sent.keys.contains { $0 > included }
+        sent = sent.filter { $0.key > included }
+        resends = []
+        guard plays, gap else {
+            watchedIncluded = nil
+            watchedMaps = 0
+            return
+        }
+        if watchedIncluded == included { watchedMaps += 1 } else { watchedIncluded = included; watchedMaps = 1 }
+        guard watchedMaps < 3 else { return }
+        resends = sent.keys.sorted().compactMap { seq -> PlazaPaintBatch? in
+            guard let entry = sent[seq], t - entry.at >= 1 - 1e-5 else { return nil }
+            var again = entry.batch
+            again.again = true
+            return again
+        }.prefix(8).map { $0 }
     }
 }

@@ -56,3 +56,48 @@ extension PlazaPaint {
         return result(players: s.players.count, counts: p.counts, left: Set(p.left))
     }
 }
+
+/// What one PC keeps for the paint game it holds. Never sent.
+struct PlazaPaintLocal {
+    /// A final map that arrived before the end, kept (one note) until the end shows whether its counts are the game's.
+    struct Held: Equatable, Sendable {
+        var note: PlazaPaintNote
+        var counts: [Int]
+    }
+
+    var game: String
+    /// My first sight of the lock, on my clock.
+    var lockSeen: Double
+    /// This engine saw the game recruit, so its own countdown can be taken from the lock.
+    var watchable: Bool
+    var board: PlazaPaintBoard
+    var playing: Set<String> = []
+    var dealer: String?
+    var hostAbsentSince: Double?
+    var absentSince: [String: Double] = [:]
+    var left: Set<String> = []
+
+    /// My stepped cells not yet in a batch.
+    var queued: [Int] = []
+    /// My last batch number, and my batches with the time each was first sent.
+    var lastSeq = 0
+    var sent: [Int: (batch: PlazaPaintBatch, at: Double)] = [:]
+    var lastStepsAt: Double?
+    var lastMapAt: Double?
+    /// The sender of the last map I applied or sent.
+    var lastMapSender: String?
+    /// The resend watch: the last `included[my seat]` a map showed while I had batches above it, and how many maps in a row showed it.
+    var watchedIncluded: Int?
+    var watchedMaps = 0
+    var resends: [PlazaPaintBatch] = []
+    var held: Held?
+    /// The ended payload I already sent a final map for.
+    var finalSentFor: PlazaPaintState?
+
+    init(game: String, players: Int, lockSeen: Double, watchable: Bool) {
+        self.game = game
+        self.lockSeen = lockSeen
+        self.watchable = watchable
+        board = PlazaPaintBoard(players: players)
+    }
+}
