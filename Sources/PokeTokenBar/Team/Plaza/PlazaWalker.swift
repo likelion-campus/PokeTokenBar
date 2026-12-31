@@ -37,6 +37,11 @@ struct PlazaWalker: Sendable {
     private var pendingPlungeDuration: TimeInterval?
     /// Shift를 누르고 있다. 다음에 출발하는 칸부터 달린다. 밀려 가는 칸은 늘 걷는 빠르기다.
     var wantsToRun = false
+    /// On: every tile `advance` enters is recorded for `takeEntered()`. Off: nothing is recorded.
+    var tracksEntered = false {
+        didSet { if !tracksEntered { entered = [] } }
+    }
+    private var entered: [TilePoint] = []
     /// 지금 가는 칸이 밀려 가는 칸이다.
     private var stepSlides = false
     /// 지금 가는 칸을 Shift로 달려서 간다(걷는 칸보다 짧을 때만: 물속에서는 Shift를 눌러도 헤엄이다).
@@ -57,6 +62,12 @@ struct PlazaWalker: Sendable {
     init(tile: TilePoint, facing: PlazaDirection = .down) {
         self.tile = tile
         self.facing = facing
+    }
+
+    /// The tiles entered since the last call, in order; empties the list.
+    mutating func takeEntered() -> [TilePoint] {
+        defer { entered = [] }
+        return entered
     }
 
     mutating func press(_ d: PlazaDirection) {
@@ -140,6 +151,7 @@ struct PlazaWalker: Sendable {
                 stepRuns = false
                 stepFrom = tile
                 tile = target
+                if tracksEntered { entered.append(target) }
                 stepElapsed = 0
                 continue
             }
@@ -152,6 +164,7 @@ struct PlazaWalker: Sendable {
                     stepRuns = false
                     stepFrom = tile
                     tile = target
+                    if tracksEntered { entered.append(target) }
                     stepElapsed = 0
                     continue
                 }
@@ -168,6 +181,7 @@ struct PlazaWalker: Sendable {
             stepRuns = wantsToRun && stepLength < Self.stepDuration
             stepFrom = tile
             tile = target
+            if tracksEntered { entered.append(target) }
             stepElapsed = 0
         }
     }

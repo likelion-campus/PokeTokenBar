@@ -6,6 +6,7 @@
 #   같이 해 보려면 터미널 두 개에서 'bash scripts/plaza-dev.sh' 와 'bash scripts/plaza-dev.sh 2' 를 각각 실행하고,
 #   한쪽에서 M → 장애물 달리기를 열어 다른 쪽에서 Y로 참가한 뒤 호스트에서 시작한다.
 # 인자 flags를 주면 첫 번째 인스턴스에 --flags-solo를 더해, 팀 없이도 혼자 청기백기를 바로 시작한다(숨겨진 기능).
+# 개발 앱은 --paint-unlock 을 항상 주므로 M 메뉴에 숨겨진 색칠 땅따먹기가 보인다.
 # 두 인스턴스 모두 M 메뉴에 청기백기가 있다(팀 판은 둘이 같이, flags 인자는 혼자 해 보기를 더한다).
 # 인자 2를 주면 두 번째 인스턴스(상태 폴더 ptb-plaza-dev-2)를 띄운다. 터미널 두 개로 각각 실행하면 둘이 동시에 돈다.
 # 두 번째 인스턴스의 팀 설정(켜짐, 팀 코드)은 첫 번째에서 복사한다. 첫 번째에 팀이 없으면 먼저 설정하라고 안내하고 멈춘다.
@@ -118,7 +119,7 @@ fi
 
 cd "$REPO_ROOT"
 swift build
-ARGS=(--open-plaza)
+ARGS=(--open-plaza --paint-unlock)
 if [[ "$RACE" == "1" ]]; then ARGS+=(--race-solo); fi
 if [[ "$FLAGS" == "1" ]]; then ARGS+=(--flags-solo); fi
 PTB_STATE_DIR="$DEV_DIR" exec "$REPO_ROOT/.build/debug/PokeTokenBar" "${ARGS[@]}"

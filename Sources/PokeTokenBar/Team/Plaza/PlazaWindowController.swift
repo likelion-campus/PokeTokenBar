@@ -1408,6 +1408,7 @@ import Observation
         syncAuctionTable(now: now)
         syncRace(now: now)
         syncFlags(now: now)
+        syncPaint(now: now)
         if overlayModel.content.isGameTable {
             tableChat.expire(at: uptime())   // the only clock a bubble has
             countUnplacedBubbles()
@@ -1586,6 +1587,7 @@ import Observation
     private func openGameMenu() {
         guard scene != nil, overlayModel.content == .none, !isPhotoMode else { return }
         var menu = PlazaGameMenu()
+        menu.kinds = PlazaGameKind.offered(paintUnlocked: paintUnlocked)
         if subject().speciesID == nil {
             menu.blocked = L(.ko).plazaGameMenuEgg
         } else if let wait = game.opensIn(now: clock()) {
@@ -2290,7 +2292,7 @@ import Observation
 
     /// 가장 가까운 빈 자리에 앉아 집중을 시작한다. 이미 앉아 있거나 빈 자리가 없으면 아무것도 안 한다.
     func startFocus(minutes: Int) {
-        guard let scene, focus == nil, !isFlagSeated,   // a flag game holds me on my seat
+        guard let scene, focus == nil, !isFlagSeated, !isPaintPlaying,   // a flag game holds me on my seat; a paint game wants me on my feet
               let seat = PlazaCampfire.nearestFreeSeat(from: scene.walker.tile, occupied: scene.occupiedTiles()) else { return }
         let started = PlazaFocus(endsAt: clock().addingTimeInterval(TimeInterval(minutes * 60)), minutes: minutes, seat: seat.tile)
         focus = started
@@ -3122,6 +3124,8 @@ import Observation
     private var flagArt: PlazaFlagArt?
     /// The team game the shown play belongs to; nil for the solo try.
     private var teamFlagGame: String?
+    /// The paint game whose first tile (the one I stand on when my play clock reaches 0) I already reported.
+    private var paintStandReported: String?
     /// My uptime when I first held the play of an ended game whose copy had no results (an old app's relay).
     private var flagResultlessEndSince: TimeInterval?
     /// The same for a race whose end came without its payload.
@@ -4228,5 +4232,50 @@ extension PlazaWindowController {
         play.take(playing: Set(here.map(\.memberID)),
                   reports: Dictionary(uniqueKeysWithValues: here.compactMap { m in m.gameFlag.map { (m.memberID, $0) } }))
         if s.endedAt != nil { play.end(with: s.flags?.results ?? []) }   // the end is final, so handing it over each step changes nothing
+    }
+}
+
+// MARK: - 색칠 땅따먹기
+
+extension PlazaWindowController {
+    /// The paint game's menu row and joining stay hidden until this is on (`--paint-unlock`).
+    var paintUnlocked: Bool {
+        get { game.paintUnlocked }
+        set { game.paintUnlocked = newValue }
+    }
+
+    /// I am a player of a locked, unended paint game.
+    var isPaintPlaying: Bool {
+        guard game.isPlayer, let s = game.state else { return false }
+        return s.kind == PlazaGameKind.paint.rawValue && s.startsAt != nil && s.endedAt == nil && s.paint != nil
+    }
+
+    /// The board of the paint game I hold.
+    var paintBoardForTesting: PlazaPaintBoard? { game.paintBoard }
+
+    /// A teammate's paint note. Watchers take notes too; the engine judges the sender. The 0.2 s loop sends what this queued.
+    func showPaint(from sender: String, _ note: PlazaPaintNote) {
+        guard scene != nil else { return }
+        game.paintHeard(note, from: sender, now: clock())
+    }
+
+    /// Hands my own steps to the engine exactly while I play, reports the tile I stand on once my play clock reaches 0, and sends the notes due.
+    fileprivate func syncPaint(now: Date) {
+        guard let scene else { return }
+        if isPaintPlaying {
+            if scene.onEnteredTiles == nil {
+                scene.onEnteredTiles = { [weak self] tiles in
+                    guard let self else { return }
+                    self.game.paintStepped(tiles, now: self.clock())
+                }
+            }
+            if let id = game.state?.id, paintStandReported != id, let start = game.paintPlayStart(now: now), now >= start {
+                paintStandReported = id
+                game.paintStepped([scene.walker.tile], now: now)
+            }
+        } else if scene.onEnteredTiles != nil {
+            scene.onEnteredTiles = nil
+        }
+        for note in game.paintOutbox(now: now) { session?.sendPaint(note) }
     }
 }

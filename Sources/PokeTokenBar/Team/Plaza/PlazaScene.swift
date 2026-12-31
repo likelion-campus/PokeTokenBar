@@ -91,6 +91,19 @@ struct PlazaSceneMember: Equatable, Sendable {
     var onPhotoKey: (() -> Void)?
     /// Z(점프). 판이 닫혀 있을 때만 온다. keyCode로만 판정한다.
     var onJumpKey: (() -> Void)?
+    /// Set: my walker records the tiles it enters, and every `advance` hands on what it entered (the paint game's steps).
+    /// Only my walker: a teammate's motion never goes through here.
+    var onEnteredTiles: (([TilePoint]) -> Void)? {
+        didSet {
+            walker.tracksEntered = onEnteredTiles != nil
+            _ = walker.takeEntered()
+        }
+    }
+
+    private func reportEntered() {
+        let tiles = walker.takeEntered()
+        if !tiles.isEmpty { onEnteredTiles?(tiles) }
+    }
     /// X(인사하기). 판이 닫혀 있을 때만 온다. keyCode로만 판정한다.
     var onGreetKey: (() -> Void)?
     /// C(몸통박치기). 판이 닫혀 있을 때만 온다. keyCode로만 판정한다.
@@ -2002,6 +2015,7 @@ struct PlazaSceneMember: Equatable, Sendable {
         guard isPaused else { return true }
         walker.advance(by: PlazaPond.plungeStepDuration * Double(reach), canEnterFrom: canEnterTile(occupied: occupied),
                        canPushInto: canEnter, stepDuration: pondStepDuration)
+        reportEntered()
         reportLocalPosition()   // 먼저 빠진 칸을 알려 팀원이 첨벙을 본 뒤 올라오는 것을 본다
         climbOutNowIfPaused()
         return true
@@ -2025,6 +2039,7 @@ struct PlazaSceneMember: Equatable, Sendable {
             let before = walker.tile
             walker.advance(by: 2, canEnterFrom: canEnterTile(occupied: occupied), canPushInto: canPushTile(occupied: occupied),
                            stepDuration: pondStepDuration)
+            reportEntered()
             if stepped, walker.tile == before { break }   // 길 위 물 칸에 팀원이 있어 못 간다: 더 돌지 않고 물에 남는다
         }
         reportLocalPosition()
@@ -2199,6 +2214,7 @@ struct PlazaSceneMember: Equatable, Sendable {
         let occupied = occupiedTiles()
         walker.advance(by: dt, canEnterFrom: canEnterTile(occupied: occupied), canPushInto: canPushTile(occupied: occupied),
                        stepDuration: stepDuration(hasBomb: me.hasBomb))
+        reportEntered()
         if pullerID != nil, !walker.hasPendingMove, !walker.isWalking { pullerID = nil }
         if let owed = plungeJumpOwed, let step = walker.currentStep, step.to == owed {
             plungeJumpOwed = nil
