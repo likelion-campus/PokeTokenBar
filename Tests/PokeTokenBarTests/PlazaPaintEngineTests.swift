@@ -466,14 +466,19 @@ final class PlazaPaintEngineTests: XCTestCase {
     }
 
     /// Node 1 stops seeing the host for a while, so it deals too, and their steps do not cross. Both reach 92 s in one step, before either
-    /// hears the other's end. Returns whether the host's end is the one every node kept.
-    private func twoDealers(hostCells: Int, otherCells: Int) -> Bool {
+    /// hears the other's end. Returns the net right after that step, links healed, the two ends written and their final maps sent.
+    /// `deafThird`: node 2 hears no note and learns no state.
+    private func crossedEnds(hostCells: Int, otherCells: Int, deafThird: Bool = false) -> Net {
         let net = Net(nodes: 3)
         net.start(players: 3)
         net.step(seconds: 3.4)
         net.blind.insert([1, 0])
         net.links[0][1].drop = { $0.op == .steps }
         net.links[1][0].drop = { $0.op == .steps }
+        if deafThird {
+            net.nodes[2].learns = false
+            for from in [0, 1] { net.links[from][2].drop = { _ in true } }
+        }
         net.step(seconds: 3.4)
         XCTAssertEqual(net.nodes[1].engine.paintDealer, "b")
         XCTAssertEqual(net.nodes[0].engine.paintDealer, "a")
@@ -490,14 +495,59 @@ final class PlazaPaintEngineTests: XCTestCase {
         net.links[0][1].drop = { _ in false }
         net.links[1][0].drop = { _ in false }
         XCTAssertEqual(net.nodes.map(\.endWrites), [1, 1, 0], "two ends were written")
-        let x = net.nodes[0].engine.state!.paint!, y = net.nodes[1].engine.state!.paint!
-        XCTAssertNotEqual(x.counts, y.counts)
+        XCTAssertNotEqual(net.nodes[0].engine.state!.paint!.counts, net.nodes[1].engine.state!.paint!.counts)
+        return net
+    }
+
+    /// Returns whether the host's end is the one every node kept.
+    private func twoDealers(hostCells: Int, otherCells: Int) -> Bool {
+        let net = crossedEnds(hostCells: hostCells, otherCells: otherCells)
+        let x = net.nodes[0].engine.state!.paint!
         net.step(seconds: 1.4)
         let kept = net.nodes[0].engine.state
         for n in 0..<3 { XCTAssertEqual(net.nodes[n].engine.state, kept, "node \(n) holds the one end") }
         for n in 0..<3 { XCTAssertEqual(net.board(n).counts, kept!.paint!.counts, "node \(n) shows the winning end's map") }
         sameOwners(net, [0, 1, 2])
         return kept?.paint == x
+    }
+
+    func testAHeldFinalMapSurvivesAnotherSeatsFinalMap() async {
+        // 4/3 cells: the host's end E2 wins the merge and node 1's end E1 loses. Node 2 holds E1, hears the winner's final map F2 first
+        // (it is held: its counts are not E1's), then the loser's F1 (applied at once). F2 must survive that, for when E2 arrives.
+        let net = crossedEnds(hostCells: 4, otherCells: 3, deafThird: true)
+        let e2 = net.nodes[0].engine.state!, e1 = net.nodes[1].engine.state!
+        let f2 = net.sent.last { $0.from == 0 && $0.note.final == true }!.note
+        let f1 = net.sent.last { $0.from == 1 && $0.note.final == true }!.note
+        let x = net.nodes[2]
+        x.engine.learn(e1, from: "b", now: net.now)
+        XCTAssertEqual(x.engine.state, e1)
+        x.engine.paintHeard(f2, from: "a", now: net.now)
+        XCTAssertNotEqual(net.board(2).counts, e2.paint!.counts, "the winner's final map waits: it is not E1's")
+        XCTAssertNotEqual(net.board(2).counts, e1.paint!.counts)
+        x.engine.paintHeard(f1, from: "b", now: net.now)
+        XCTAssertEqual(net.board(2).counts, e1.paint!.counts, "the loser's final map matches the end X holds")
+        x.engine.learn(e2, from: "a", now: net.now)
+        XCTAssertEqual(x.engine.state, e2)
+        XCTAssertEqual(net.board(2).counts, e2.paint!.counts, "the winner's final map was kept")
+        XCTAssertEqual(net.board(2).owners, net.board(0).owners)
+    }
+
+    func testAfterTheEndTheLeftSeatsComeFromThePayload() async {
+        let net = Net(nodes: 4)
+        net.nodes[3].inPlaza = false
+        net.start(players: 3)
+        net.step(seconds: 3.4)
+        net.close(2)
+        net.step(seconds: 89.6)
+        net.nodes[3].inPlaza = true
+        net.step(seconds: 1)
+        XCTAssertNil(net.nodes[3].engine.state?.endedAt)
+        XCTAssertTrue(net.nodes[3].engine.paintLeft.isEmpty, "before the end: the local view, which has not waited long enough")
+        net.step(seconds: 3)
+        let s = net.nodes[3].engine.state!
+        XCTAssertNotNil(s.endedAt)
+        XCTAssertEqual(s.paint!.left, [net.seat(of: 2)!])
+        XCTAssertEqual(net.nodes[3].engine.paintLeft, ["c"])
     }
 
     func testTwoDealersBothEndingKeepOneEnd() async {

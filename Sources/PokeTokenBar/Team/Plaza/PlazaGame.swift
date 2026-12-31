@@ -1738,7 +1738,14 @@ extension PlazaGameEngine {
     var paintDealer: String? { heldPaint?.dealer }
 
     /// The players who left, for good.
-    var paintLeft: Set<String> { heldPaint?.left ?? [] }
+    var paintLeft: Set<String> {
+        guard let c = heldPaint, let s = state else { return [] }
+        // After the end, the end's own list: a PC that came late or returned has no better view than the one that wrote it.
+        if s.endedAt != nil, let paint = s.paint, !paint.counts.isEmpty {
+            return Set(paint.left.compactMap { s.players.indices.contains($0) ? s.players[$0] : nil })
+        }
+        return c.left
+    }
 
     /// My play clock's zero: my first sight of the lock plus the countdown. nil unless I play, or this engine saw the game recruit.
     func paintPlayStart(now: Date) -> Date? {
@@ -1785,11 +1792,9 @@ extension PlazaGameEngine {
             if note.final == true {
                 var counts = [Int](repeating: 0, count: s.players.count)
                 for o in bytes where o != PlazaPaintBoard.unpainted { counts[Int(o)] += 1 }
-                // One note, the newest arrival; judged now if the end is here, and again whenever the end I hold changes.
-                c.held = PlazaPaintLocal.Held(note: note, counts: counts, sender: sender)
-                if s.endedAt != nil, let paint = s.paint, !paint.counts.isEmpty, paint.counts == counts {
-                    c.applyFinal(note, owners: bytes, included: included, sender: sender)
-                }
+                // One note per sending player, the newest of that player's; every note is judged against the end I hold.
+                c.held[sender] = PlazaPaintLocal.Held(note: note, counts: counts)
+                if s.endedAt != nil { c.judgeFinals(s.paint) }
             } else {
                 guard s.endedAt == nil, note.seq > c.board.mapSeq || sender != c.lastMapSender else { return }
                 c.board.apply(owners: bytes, included: included, seq: note.seq)
@@ -1849,11 +1854,7 @@ extension PlazaGameEngine {
         c.queued = []
         c.resends = []
         c.sent = [:]
-        if let h = c.held {
-            if let paint = s.paint, !paint.counts.isEmpty, paint.counts == h.counts, let owners = h.note.ownerBytes, let included = h.note.included {
-                c.applyFinal(h.note, owners: owners, included: included, sender: h.sender)
-            }
-        }
+        c.judgeFinals(s.paint)
         paintLocal = c
     }
 
@@ -1904,7 +1905,17 @@ extension PlazaPaintLocal {
         queued = []
         resends = []
         sent = [:]
-        held = nil
+    }
+
+    /// Judges every held final map (by sender, in id order) against the ended payload: the one whose counts are the payload's is applied,
+    /// unless the board already shows counts equal to it. Held notes stay: the end I hold may change again.
+    fileprivate mutating func judgeFinals(_ paint: PlazaPaintState?) {
+        guard let paint, !paint.counts.isEmpty, board.counts != paint.counts else { return }
+        for sender in held.keys.sorted() {
+            guard let h = held[sender], h.counts == paint.counts, let owners = h.note.ownerBytes, let included = h.note.included else { continue }
+            applyFinal(h.note, owners: owners, included: included, sender: sender)
+            return
+        }
     }
 
     /// My batches above what the map included, first sent a second ago or more, lowest first, at most eight, as resends; none once three maps

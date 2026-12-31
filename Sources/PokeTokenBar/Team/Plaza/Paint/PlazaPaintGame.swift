@@ -59,11 +59,10 @@ extension PlazaPaint {
 
 /// What one PC keeps for the paint game it holds. Never sent.
 struct PlazaPaintLocal {
-    /// The newest final map that has not been applied (it came before the end, or disagrees with the end I hold): one note, judged again whenever the ended state changes.
+    /// Final maps heard, one per sending player (the newest of each), judged again whenever the ended state changes. Bounded by the players.
     struct Held: Equatable, Sendable {
         var note: PlazaPaintNote
         var counts: [Int]
-        var sender: String
     }
 
     var game: String
@@ -91,7 +90,7 @@ struct PlazaPaintLocal {
     var watchedIncluded: Int?
     var watchedMaps = 0
     var resends: [PlazaPaintBatch] = []
-    var held: Held?
+    var held: [String: Held] = [:]
     /// The ended payload I already sent a final map for.
     var finalSentFor: PlazaPaintState?
 
